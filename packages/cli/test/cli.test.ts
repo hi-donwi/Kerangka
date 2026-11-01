@@ -56,7 +56,7 @@ describe("Kerangka CLI Commands", () => {
     expect(success).toBe(true);
     expect(fs.existsSync(outSql)).toBe(true);
     const sql = fs.readFileSync(outSql, "utf-8");
-    expect(sql).toContain("CREATE TABLE IF NOT EXISTS invoice");
+    expect(sql).toContain('CREATE TABLE IF NOT EXISTS "invoice"');
   });
 
   it("openapiCommand generates OpenAPI spec file", () => {
@@ -379,7 +379,33 @@ describe("Kerangka CLI Commands", () => {
     expect(ok).toBe(true);
     expect(fs.existsSync(outSql)).toBe(true);
     const sql = fs.readFileSync(outSql, "utf-8");
-    expect(sql).toContain("ADD COLUMN kind TEXT");
+    expect(sql).toContain('ADD COLUMN "kind" TEXT');
+  });
+
+  it("dbDiffCommand refuses SQLite expression-default additions instead of writing a no-op", async () => {
+    const oldModel = path.join(tmpDir, "sqlite-default-old.kerangka.json");
+    const newModel = path.join(tmpDir, "sqlite-default-new.kerangka.json");
+    const outSql = path.join(tmpDir, "sqlite-default-migration.sql");
+    fs.writeFileSync(
+      oldModel,
+      JSON.stringify({
+        kerangka: "0.1",
+        app: "sqlite-default-migration",
+        entities: { Widget: { fields: { name: "string!" } } },
+      })
+    );
+    fs.writeFileSync(
+      newModel,
+      JSON.stringify({
+        kerangka: "0.1",
+        app: "sqlite-default-migration",
+        entities: { Widget: { fields: { name: "string!", createdAt: "datetime! = now()" } } },
+      })
+    );
+
+    const ok = await dbDiffCommand(oldModel, newModel, { dialect: "sqlite", output: outSql });
+    expect(ok).toBe(false);
+    expect(fs.existsSync(outSql)).toBe(false);
   });
 
   it("dbDiffCommand fails on invalid dialect, missing file, and bad phase", async () => {
@@ -419,8 +445,13 @@ describe("Kerangka CLI Commands", () => {
       })
     );
 
-    const gated = await dbDiffCommand(oldModel, newModel, { checkDestructive: true });
+    const gatedOutput = path.join(tmpDir, "drop-gated-migration.sql");
+    const gated = await dbDiffCommand(oldModel, newModel, {
+      checkDestructive: true,
+      output: gatedOutput,
+    });
     expect(gated).toBe(false);
+    expect(fs.existsSync(gatedOutput)).toBe(false);
 
     const allowed = await dbDiffCommand(oldModel, newModel, {
       checkDestructive: true,

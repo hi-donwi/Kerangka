@@ -11,22 +11,22 @@ describe("SQL DDL Generator", () => {
     const kir = compile(raw);
     const ddl = generateDDL(kir, { dialect: "postgres" });
 
-    expect(ddl).toContain("CREATE TABLE IF NOT EXISTS customer");
-    expect(ddl).toContain("CREATE TABLE IF NOT EXISTS invoice");
-    expect(ddl).toContain("CREATE TABLE IF NOT EXISTS line");
+    expect(ddl).toContain('CREATE TABLE IF NOT EXISTS "customer"');
+    expect(ddl).toContain('CREATE TABLE IF NOT EXISTS "invoice"');
+    expect(ddl).toContain('CREATE TABLE IF NOT EXISTS "line"');
 
     // Exact decimal types
-    expect(ddl).toContain("credit_limit NUMERIC(12, 2)");
-    expect(ddl).toContain("unit_price NUMERIC(12, 2)");
+    expect(ddl).toContain('"credit_limit" NUMERIC(12, 2)');
+    expect(ddl).toContain('"unit_price" NUMERIC(12, 2)');
 
     // Enum check constraint
-    expect(ddl).toContain("CHECK (status IN ('draft', 'sent', 'paid', 'void'))");
+    expect(ddl).toContain('CHECK ("status" IN (\'draft\', \'sent\', \'paid\', \'void\'))');
 
     // Foreign key constraint
-    expect(ddl).toContain("CONSTRAINT fk_invoice_customer FOREIGN KEY (customer) REFERENCES customer (id)");
+    expect(ddl).toContain('CONSTRAINT "fk_invoice_customer" FOREIGN KEY ("customer") REFERENCES "customer" ("id")');
 
     // Audit columns
-    expect(ddl).toContain("created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP");
+    expect(ddl).toContain('"created_at" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP');
   });
 
   it("generates SQLite DDL for multitenant inventory model", () => {
@@ -34,17 +34,186 @@ describe("SQL DDL Generator", () => {
     const kir = compile(raw);
     const ddl = generateDDL(kir, { dialect: "sqlite" });
 
-    expect(ddl).toContain("CREATE TABLE IF NOT EXISTS stock_item");
+    expect(ddl).toContain('CREATE TABLE IF NOT EXISTS "stock_item"');
 
     // Multitenant composite primary key
-    expect(ddl).toContain("tenant_id VARCHAR(64) NOT NULL");
-    expect(ddl).toContain("CONSTRAINT pk_stock_item PRIMARY KEY (tenant_id, sku)");
-    expect(ddl).toContain("CREATE INDEX IF NOT EXISTS idx_stock_item_tenant ON stock_item (tenant_id);");
+    expect(ddl).toContain('"tenant_id" VARCHAR(64) NOT NULL');
+    expect(ddl).toContain('CONSTRAINT "pk_stock_item" PRIMARY KEY ("tenant_id", "sku")');
+    expect(ddl).toContain('CREATE INDEX IF NOT EXISTS "idx_stock_item_tenant" ON "stock_item" ("tenant_id");');
 
     // Check constraint on min
-    expect(ddl).toContain("quantity INTEGER NOT NULL CHECK (quantity >= 0)");
+    expect(ddl).toContain('"quantity" INTEGER NOT NULL CHECK ("quantity" >= 0)');
 
     // SQLite audit timestamp
-    expect(ddl).toContain("created_at TEXT NOT NULL DEFAULT (datetime('now'))");
+    expect(ddl).toContain('"created_at" TEXT NOT NULL DEFAULT (datetime(\'now\'))');
+  });
+
+  it("maps temporal SQL types and function defaults consistently", async () => {
+    const raw = JSON.stringify({
+      kerangka: "0.1",
+      app: "ddl-compatibility",
+      meta: { title: "DDL Compatibility" },
+      roles: ["system"],
+      entities: {
+        LogEntry: {
+          fields: {
+            id: "uuid!",
+            occurredOn: "date! = today()",
+            recordedAt: "datetime! = now()",
+            observedAt: "instant! = now()",
+            localTime: "time",
+          },
+        },
+      },
+    });
+    const ddl = generateDDL(compile(raw), { dialect: "sqlite" });
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(":memory:");
+
+    try {
+      db.exec(ddl);
+      db.prepare("INSERT INTO log_entry (id) VALUES (?)").run("entry-1");
+
+      const row = db.prepare("SELECT occurred_on, recorded_at, observed_at, local_time FROM log_entry").get() as {
+        occurred_on: string;
+        recorded_at: string;
+        observed_at: string;
+        local_time: string | null;
+      };
+      expect(row.occurred_on).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      expect(row.recorded_at).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+      expect(row.observed_at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+      expect(row.local_time).toBeNull();
+      const postgresDdl = generateDDL(compile(raw), { dialect: "postgres" });
+      expect(postgresDdl).toContain('"observed_at" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP');
+      expect(postgresDdl).toContain('"local_time" TIME');
+      expect(ddl).toContain('DEFAULT (strftime(\'%Y-%m-%dT%H:%M:%fZ\', \'now\'))');
+    } finally {
+      db.close();
+    }
+  });
+
+  it("quotes reserved SQL identifiers in SQLite DDL", async () => {
+    const raw = JSON.stringify({
+      kerangka: "0.1",
+      app: "ddl-identifier-compatibility",
+      meta: { title: "DDL Identifier Compatibility" },
+      roles: ["system"],
+      entities: {
+        LogEntry: {
+          fields: {
+            id: "uuid!",
+            values: "json",
+          },
+        },
+      },
+    });
+    const ddl = generateDDL(compile(raw), { dialect: "sqlite" });
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(":memory:");
+
+    try {
+      db.exec(ddl);
+      db.prepare('INSERT INTO log_entry (id, "values") VALUES (?, ?)').run("entry-1", "{}");
+      const row = db.prepare('SELECT "values" AS option_values FROM log_entry').get() as {
+        option_values: string;
+      };
+      expect(row.option_values).toBe("{}");
+    } finally {
+      db.close();
+    }
+  });
+
+  it("omits PostgreSQL CASCADE syntax from SQLite drop statements", () => {
+    const raw = readFileSync(resolve(examplesDir, "inventory.kerangka.json"), "utf8");
+    const kir = compile(raw);
+    const sqliteDdl = generateDDL(kir, { dialect: "sqlite", includeDrop: true });
+    const postgresDdl = generateDDL(kir, { dialect: "postgres", includeDrop: true });
+
+    expect(sqliteDdl).toContain('DROP TABLE IF EXISTS "stock_item";');
+    expect(sqliteDdl).not.toContain(" CASCADE;");
+    expect(postgresDdl).toContain('DROP TABLE IF EXISTS "stock_item" CASCADE;');
+  });
+
+  it("escapes quotes in SQL enum values and string defaults", async () => {
+    const raw = JSON.stringify({
+      kerangka: "0.1",
+      app: "ddl-string-literal-compatibility",
+      meta: { title: "DDL String Literal Compatibility" },
+      roles: ["system"],
+      entities: {
+        LogEntry: {
+          fields: {
+            id: "uuid!",
+            state: { type: "enum", values: ["draft", "owner's"], default: "owner's" },
+            label: { type: "string", default: "O'Reilly" },
+            callableLabel: { type: "string", default: "literal()" },
+          },
+        },
+      },
+    });
+    const kir = compile(raw);
+    const sqliteDdl = generateDDL(kir, { dialect: "sqlite" });
+    const postgresDdl = generateDDL(kir, { dialect: "postgres" });
+
+    expect(sqliteDdl).toContain(`CHECK ("state" IN ('draft', 'owner''s'))`);
+    expect(sqliteDdl).toContain(`DEFAULT 'owner''s'`);
+    expect(sqliteDdl).toContain(`DEFAULT 'O''Reilly'`);
+    expect(sqliteDdl).toContain(`DEFAULT 'literal()'`);
+    expect(postgresDdl).toContain(`CHECK ("state" IN ('draft', 'owner''s'))`);
+    expect(postgresDdl).toContain(`DEFAULT 'O''Reilly'`);
+    expect(postgresDdl).toContain(`DEFAULT 'literal()'`);
+
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(":memory:");
+    try {
+      db.exec(sqliteDdl);
+      db.prepare("INSERT INTO log_entry (id) VALUES (?)").run("entry-1");
+      const row = db.prepare("SELECT state, label, callable_label FROM log_entry").get() as {
+        state: string;
+        label: string;
+        callable_label: string;
+      };
+      expect(row).toEqual({ state: "owner's", label: "O'Reilly", callable_label: "literal()" });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("does not duplicate generated audit columns declared by the model", async () => {
+    const raw = JSON.stringify({
+      kerangka: "0.1",
+      app: "ddl-audit-columns",
+      meta: { title: "DDL Audit Columns" },
+      roles: ["system"],
+      entities: {
+        Record: {
+          fields: {
+            id: "uuid!",
+            createdAt: "datetime! = now()",
+            updatedAt: "datetime! = now()",
+            createdBy: "string",
+            updatedBy: "string",
+          },
+        },
+      },
+    });
+    const ddl = generateDDL(compile(raw), { dialect: "sqlite" });
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(":memory:");
+
+    try {
+      db.exec(ddl);
+      const columns = db.prepare('PRAGMA table_info("record")').all() as Array<{ name: string }>;
+      expect(columns.map((column) => column.name)).toEqual([
+        "id",
+        "created_at",
+        "updated_at",
+        "created_by",
+        "updated_by",
+      ]);
+    } finally {
+      db.close();
+    }
   });
 });

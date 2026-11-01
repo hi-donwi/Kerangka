@@ -60,7 +60,7 @@ describe("SQL Migration Differ", () => {
     expect(add).toBeDefined();
     expect(add!.destructive).toBe(false);
     expect(add!.phase).toBe("expand");
-    expect(add!.sql).toContain("ADD COLUMN discount_code TEXT");
+    expect(add!.sql).toContain('ADD COLUMN "discount_code" TEXT');
   });
 
   it("marks a required column without default as destructive", () => {
@@ -87,6 +87,28 @@ describe("SQL Migration Differ", () => {
     expect(result.summary.columnsModified).toBeGreaterThanOrEqual(2);
   });
 
+  it("rejects SQLite type changes until table-rebuild migrations are supported", () => {
+    const oldKir = compileExample("invoicing.kerangka.json");
+    const newKir = JSON.parse(JSON.stringify(oldKir)) as KIRDocument;
+    newKir.entities["Invoice"]!.fields["paidAt"] = { type: "int", required: false };
+
+    expect(() => DBMigrationDiffer.diff(oldKir, newKir, { dialect: "sqlite" })).toThrow(
+      /SQLite table recreation is required to change the type of column "paid_at"/
+    );
+    expect(() => DBMigrationDiffer.diff(oldKir, newKir, { dialect: "sqlite", phase: "expand" })).not.toThrow();
+  });
+
+  it("rejects SQLite nullability changes instead of writing comment-only migrations", () => {
+    const oldKir = compileExample("invoicing.kerangka.json");
+    const newKir = JSON.parse(JSON.stringify(oldKir)) as KIRDocument;
+    newKir.entities["Invoice"]!.fields["dueDate"]!.required = false;
+
+    expect(() => DBMigrationDiffer.diff(oldKir, newKir, { dialect: "sqlite" })).toThrow(
+      /SQLite table recreation is required to change the nullability of column "due_date"/
+    );
+    expect(() => DBMigrationDiffer.diff(oldKir, newKir, { dialect: "sqlite", phase: "contract" })).not.toThrow();
+  });
+
   it("generates CREATE INDEX for added reference columns", () => {
     const oldKir = compileExample("invoicing.kerangka.json");
     const newKir = JSON.parse(JSON.stringify(oldKir)) as KIRDocument;
@@ -102,7 +124,7 @@ describe("SQL Migration Differ", () => {
     );
 
     expect(index).toBeDefined();
-    expect(index!.sql).toContain("CREATE INDEX IF NOT EXISTS idx_invoice_approver ON invoice (approver);");
+    expect(index!.sql).toContain('CREATE INDEX IF NOT EXISTS "idx_invoice_approver" ON "invoice" ("approver");');
   });
 
   it("drops the reference index when a reference column is removed", () => {
@@ -131,7 +153,7 @@ describe("SQL Migration Differ", () => {
     expect(result.summary.columnsRenamed).toBe(1);
     const rename = result.steps.find((s) => s.type === "rename_column");
     expect(rename).toBeDefined();
-    expect(rename!.sql).toContain("ALTER TABLE invoice RENAME COLUMN paid_at TO remarks;");
+    expect(rename!.sql).toContain('ALTER TABLE "invoice" RENAME COLUMN "paid_at" TO "remarks";');
     expect(result.steps.some((s) => s.type === "add_column" && s.column === "remarks")).toBe(false);
     expect(result.steps.some((s) => s.type === "drop_column" && s.column === "paid_at")).toBe(false);
   });
@@ -169,7 +191,32 @@ describe("SQL Migration Differ", () => {
     const add = result.steps.find((s) => s.type === "add_column" && s.column === "archived_at");
 
     expect(add).toBeDefined();
-    expect(add!.sql).toContain("archived_at TEXT");
+    expect(add!.sql).toContain('"archived_at" TEXT');
+
+    newKir.entities["Invoice"]!.fields["createdOn"] = {
+      type: "date",
+      required: true,
+      default: "today()",
+    };
+    expect(() => DBMigrationDiffer.diff(oldKir, newKir, { dialect: "sqlite" })).toThrow(
+      /SQLite cannot add column "created_on" to "invoice" with a dynamic default/
+    );
+    const contractOnly = DBMigrationDiffer.diff(oldKir, newKir, {
+      dialect: "sqlite",
+      phase: "contract",
+    });
+    expect(contractOnly.steps).toEqual([]);
+  });
+
+  it("rejects required SQLite columns without a default until a backfill migration is available", () => {
+    const oldKir = compileExample("invoicing.kerangka.json");
+    const newKir = JSON.parse(JSON.stringify(oldKir)) as KIRDocument;
+    newKir.entities["Invoice"]!.fields["taxId"] = { type: "string", required: true };
+
+    expect(() => DBMigrationDiffer.diff(oldKir, newKir, { dialect: "sqlite" })).toThrow(
+      /SQLite cannot add required column "tax_id" to "invoice" without a default/
+    );
+    expect(() => DBMigrationDiffer.diff(oldKir, newKir, { dialect: "sqlite", phase: "contract" })).not.toThrow();
   });
 
   it("supports enum values and unique constraints on added columns", () => {
@@ -187,8 +234,35 @@ describe("SQL Migration Differ", () => {
     };
 
     const result = DBMigrationDiffer.diff(oldKir, newKir, { dialect: "postgres" });
-    expect(result.sql).toContain("CHECK (priority IN ('low', 'high'))");
-    expect(result.sql).toContain("external_ref TEXT UNIQUE");
+    expect(result.sql).toContain('CHECK ("priority" IN (\'low\', \'high\'))');
+    expect(result.sql).toContain('"external_ref" TEXT UNIQUE');
+  });
+
+  it("escapes quotes in added enum values and string defaults", () => {
+    const oldKir = compileExample("invoicing.kerangka.json");
+    const newKir = JSON.parse(JSON.stringify(oldKir)) as KIRDocument;
+    newKir.entities["Invoice"]!.fields["paymentState"] = {
+      type: "enum",
+      required: false,
+      values: ["draft", "owner's"],
+      default: "owner's",
+    };
+    newKir.entities["Invoice"]!.fields["supplierNote"] = {
+      type: "string",
+      required: false,
+      default: "O'Reilly",
+    };
+    newKir.entities["Invoice"]!.fields["callableLabel"] = {
+      type: "string",
+      required: false,
+      default: "literal()",
+    };
+
+    const result = DBMigrationDiffer.diff(oldKir, newKir, { dialect: "postgres" });
+    expect(result.sql).toContain(`CHECK ("payment_state" IN ('draft', 'owner''s'))`);
+    expect(result.sql).toContain(`DEFAULT 'owner''s'`);
+    expect(result.sql).toContain(`"supplier_note" TEXT DEFAULT 'O''Reilly'`);
+    expect(result.sql).toContain(`"callable_label" TEXT DEFAULT 'literal()'`);
   });
 
   it("reports a summary and no-op migration for identical models", () => {
@@ -236,6 +310,26 @@ CREATE TABLE IF NOT EXISTS line (
     expect(total.default).toBe("0");
   });
 
+  it("parses double-quoted table and reserved column identifiers", () => {
+    const tables = parseSqlSchema(`
+CREATE TABLE IF NOT EXISTS "select" (
+  "id" TEXT NOT NULL,
+  "values" TEXT,
+  CONSTRAINT "pk_select" PRIMARY KEY ("id")
+);
+`);
+
+    expect(tables).toEqual([
+      {
+        name: "select",
+        columns: [
+          { name: "id", type: "TEXT", notNull: true },
+          { name: "values", type: "TEXT", notNull: false },
+        ],
+      },
+    ]);
+  });
+
   it("maps SQL types onto Kerangka field types", () => {
     expect(sqlTypeToFieldType("INTEGER", "quantity").type).toBe("int");
     expect(sqlTypeToFieldType("NUMERIC(12, 2)", "total").type).toBe("decimal");
@@ -254,10 +348,9 @@ CREATE TABLE IF NOT EXISTS line (
     expect(toPascalCase("stock_item")).toBe("StockItem");
   });
 
-  it("drafts a KIR document from a SQL schema and diffs it against a model", () => {
+  it("refuses a SQL-schema diff when SQLite cannot apply an added expression default", () => {
     const sql = `
 CREATE TABLE invoice (
-  id TEXT PRIMARY KEY,
   status TEXT NOT NULL,
   total NUMERIC(12, 2)
 );
@@ -265,9 +358,25 @@ CREATE TABLE invoice (
     const kir = loadSqlSchemaSource(sql);
     expect(Object.keys(kir.entities)).toEqual(["Invoice"]);
 
-    const newKir = compileExample("invoicing.kerangka.json");
-    const result = DBMigrationDiffer.diff(kir, newKir, { dialect: "sqlite" });
-    expect(result.sql).toContain("ALTER TABLE invoice ADD COLUMN");
+    const newKir = compile(
+      JSON.stringify({
+        kerangka: "0.1",
+        app: "invoice",
+        meta: { title: "Invoice" },
+        entities: {
+          Invoice: {
+            fields: {
+              status: "string!",
+              total: "decimal(12,2)",
+              issuedOn: "date! = today()",
+            },
+          },
+        },
+      })
+    );
+    expect(() => DBMigrationDiffer.diff(kir, newKir, { dialect: "sqlite" })).toThrow(
+      /SQLite cannot add column "issued_on" to "invoice" with a dynamic default/
+    );
   });
 });
 
