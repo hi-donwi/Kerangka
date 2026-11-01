@@ -136,6 +136,13 @@ export async function dbDiffCommand(
 
     const result = diffDatabaseSchema(oldKir, newKir, { dialect, phase });
 
+    // Safety gate must run before writing an output file or printing a script
+    // that has not been approved for destructive execution.
+    if (options.checkDestructive && result.hasDestructiveSteps && !options.allowDestructive) {
+      console.error("\nERROR: Destructive operations detected while --check-destructive is enabled.");
+      return false;
+    }
+
     if (format === "json") {
       const payload = {
         old: oldSource,
@@ -165,12 +172,6 @@ export async function dbDiffCommand(
       } else {
         process.stdout.write(result.sql + "\n");
       }
-    }
-
-    // Safety gate (R19): --check-destructive fails on unapproved destructive steps.
-    if (options.checkDestructive && result.hasDestructiveSteps && !options.allowDestructive) {
-      console.error("\nERROR: Destructive operations detected while --check-destructive is enabled.");
-      return false;
     }
 
     return true;

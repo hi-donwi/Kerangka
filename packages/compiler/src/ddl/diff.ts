@@ -11,7 +11,15 @@
  */
 
 import { FieldDefinition, KIRDocument } from "../types.js";
-import { DDLGenerator, SQLDialect, toSnakeCase } from "./generator.js";
+import {
+  DDLGenerator,
+  formatSqlDefault,
+  isSqlExpressionDefault,
+  quoteIdentifier,
+  quoteSqlString,
+  SQLDialect,
+  toSnakeCase,
+} from "./generator.js";
 
 export type MigrationPhase = "all" | "expand" | "contract";
 
@@ -61,6 +69,15 @@ export interface DBMigrationResult {
     indexesDropped: number;
     destructiveCount: number;
   };
+}
+
+export class UnsupportedSqlMigrationError extends Error {
+  readonly code = "UNSUPPORTED_SQL_MIGRATION";
+
+  constructor(message: string) {
+    super(message);
+    this.name = "UnsupportedSqlMigrationError";
+  }
 }
 
 /** Infers a Kerangka field definition from a SQL column type declaration. */
@@ -191,12 +208,20 @@ export function parseSqlSchema(sql: string): ParsedSqlTable[] {
     .join("\n");
 
   const tables: ParsedSqlTable[] = [];
-  const createRegex = /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([A-Za-z_][A-Za-z0-9_.]*)\s*\(/gi;
+  const sqlIdentifier = '(?:"(?:[^"]|"")*"|[A-Za-z_][A-Za-z0-9_]*)';
+  const createRegex = new RegExp(
+    `CREATE\\s+TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(${sqlIdentifier}(?:\\s*\\.\\s*${sqlIdentifier})?)\\s*\\(`,
+    "gi"
+  );
   let match: RegExpExecArray | null;
 
   while ((match = createRegex.exec(withoutComments)) !== null) {
     const fullName = match[1]!;
-    const tableName = fullName.includes(".") ? fullName.split(".").pop()! : fullName;
+    const nameParts = fullName.match(/"(?:[^"]|"")*"|[A-Za-z_][A-Za-z0-9_]*/g) ?? [];
+    const tableIdentifier = nameParts.at(-1) ?? fullName;
+    const tableName = tableIdentifier.startsWith('"')
+      ? tableIdentifier.slice(1, -1).replace(/""/g, '"')
+      : tableIdentifier;
 
     // Walk to the matching closing paren, respecting string literals.
     let depth = 1;
@@ -450,8 +475,8 @@ export class DBMigrationDiffer {
       if (newEntities[entityName]) continue;
       const tableName = toSnakeCase(entityName);
       const dropSql = isPg
-        ? `DROP TABLE IF EXISTS ${tableName} CASCADE;`
-        : `DROP TABLE IF EXISTS ${tableName};`;
+        ? `DROP TABLE IF EXISTS ${quoteIdentifier(tableName)} CASCADE;`
+        : `DROP TABLE IF EXISTS ${quoteIdentifier(tableName)};`;
 
       allSteps.push({
         type: "drop_table",
@@ -488,7 +513,7 @@ export class DBMigrationDiffer {
           column: newCol,
           destructive: false,
           phase: "expand",
-          sql: `ALTER TABLE ${tableName} RENAME COLUMN ${oldCol} TO ${newCol};`,
+          sql: `ALTER TABLE ${quoteIdentifier(tableName)} RENAME COLUMN ${quoteIdentifier(oldCol)} TO ${quoteIdentifier(newCol)};`,
           description: `Rename column '${oldCol}' to '${newCol}' via renamedFrom on '${tableName}'`,
         });
 
@@ -502,6 +527,23 @@ export class DBMigrationDiffer {
 
         const colName = toSnakeCase(newFieldName);
         const colDef = this.formatColumnDefinition(colName, newField);
+        const sqliteDynamicDefault = !isPg && isSqlExpressionDefault(newField);
+        if (sqliteDynamicDefault && this.options.phase !== "contract") {
+          throw new UnsupportedSqlMigrationError(
+            `SQLite cannot add column ${quoteIdentifier(colName)} to ${quoteIdentifier(tableName)} with a dynamic default using ALTER TABLE; rebuild the table and backfill it in a separate migration.`
+          );
+        }
+        if (
+          !isPg &&
+          newField.required &&
+          newField.default === undefined &&
+          this.options.phase !== "contract"
+        ) {
+          throw new UnsupportedSqlMigrationError(
+            `SQLite cannot add required column ${quoteIdentifier(colName)} to ${quoteIdentifier(tableName)} without a default to an existing table; add it nullable, backfill rows, then enforce the constraint in a separate table-rebuild migration.`
+          );
+        }
+        const addColumnSql = `ALTER TABLE ${quoteIdentifier(tableName)} ADD COLUMN ${colDef};`;
 
         // Required field added without default is destructive in-place
         const isDestructive = Boolean(newField.required && newField.default === undefined);
@@ -512,7 +554,7 @@ export class DBMigrationDiffer {
           column: colName,
           destructive: isDestructive,
           phase: "expand",
-          sql: `ALTER TABLE ${tableName} ADD COLUMN ${colDef};`,
+          sql: addColumnSql,
           description: `Add column '${colName}' to '${tableName}'${isDestructive ? " [NOT NULL without default]" : ""}`,
         });
 
@@ -524,7 +566,7 @@ export class DBMigrationDiffer {
             column: colName,
             destructive: false,
             phase: "expand",
-            sql: `CREATE INDEX IF NOT EXISTS ${idxName} ON ${tableName} (${colName});`,
+            sql: `CREATE INDEX IF NOT EXISTS ${quoteIdentifier(idxName)} ON ${quoteIdentifier(tableName)} (${quoteIdentifier(colName)});`,
             description: `Create index '${idxName}' for reference field '${colName}' on '${tableName}'`,
           });
         }
@@ -536,8 +578,8 @@ export class DBMigrationDiffer {
 
         const colName = toSnakeCase(oldFieldName);
         const dropColSql = isPg
-          ? `ALTER TABLE ${tableName} DROP COLUMN IF EXISTS ${colName} CASCADE;`
-          : `ALTER TABLE ${tableName} DROP COLUMN ${colName};`;
+          ? `ALTER TABLE ${quoteIdentifier(tableName)} DROP COLUMN IF EXISTS ${quoteIdentifier(colName)} CASCADE;`
+          : `ALTER TABLE ${quoteIdentifier(tableName)} DROP COLUMN ${quoteIdentifier(colName)};`;
 
         allSteps.push({
           type: "drop_column",
@@ -558,7 +600,7 @@ export class DBMigrationDiffer {
             column: colName,
             destructive: false,
             phase: "contract",
-            sql: `DROP INDEX IF EXISTS ${idxName};`,
+            sql: `DROP INDEX IF EXISTS ${quoteIdentifier(idxName)};`,
             description: `Drop index '${idxName}' for removed reference column '${colName}' on '${tableName}'`,
           });
         }
@@ -578,8 +620,14 @@ export class DBMigrationDiffer {
           oldField.scale !== newField.scale
         ) {
           const typeSql = this.mapTypeOnly(newField);
+          const typeChangeIsIncluded = this.options.phase !== "expand";
+          if (!isPg && typeChangeIsIncluded) {
+            throw new UnsupportedSqlMigrationError(
+              `SQLite table recreation is required to change the type of column ${quoteIdentifier(colName)} on ${quoteIdentifier(tableName)}; the generated migration was not written.`
+            );
+          }
           const alterTypeSql = isPg
-            ? `ALTER TABLE ${tableName} ALTER COLUMN ${colName} TYPE ${typeSql} USING ${colName}::${typeSql};`
+            ? `ALTER TABLE ${quoteIdentifier(tableName)} ALTER COLUMN ${quoteIdentifier(colName)} TYPE ${typeSql} USING ${quoteIdentifier(colName)}::${typeSql};`
             : `-- SQLite requires table recreation to alter column type for '${tableName}.${colName}' to ${typeSql};`;
 
           allSteps.push({
@@ -597,8 +645,15 @@ export class DBMigrationDiffer {
         if (oldField.required !== newField.required) {
           if (newField.required) {
             // Became NOT NULL (Destructive without a default)
+            const nullabilityChangeIsIncluded =
+              this.options.phase === "all" || this.options.phase === "contract";
+            if (!isPg && nullabilityChangeIsIncluded) {
+              throw new UnsupportedSqlMigrationError(
+                `SQLite table recreation is required to change the nullability of column ${quoteIdentifier(colName)} on ${quoteIdentifier(tableName)}; the generated migration was not written.`
+              );
+            }
             const alterNullSql = isPg
-              ? `ALTER TABLE ${tableName} ALTER COLUMN ${colName} SET NOT NULL;`
+              ? `ALTER TABLE ${quoteIdentifier(tableName)} ALTER COLUMN ${quoteIdentifier(colName)} SET NOT NULL;`
               : `-- SQLite: enforce NOT NULL for '${tableName}.${colName}' via table recreation;`;
 
             allSteps.push({
@@ -612,8 +667,15 @@ export class DBMigrationDiffer {
             });
           } else {
             // Became NULLABLE (Expand phase, non-destructive)
+            const nullabilityChangeIsIncluded =
+              this.options.phase === "all" || this.options.phase === "expand";
+            if (!isPg && nullabilityChangeIsIncluded) {
+              throw new UnsupportedSqlMigrationError(
+                `SQLite table recreation is required to change the nullability of column ${quoteIdentifier(colName)} on ${quoteIdentifier(tableName)}; the generated migration was not written.`
+              );
+            }
             const alterDropNullSql = isPg
-              ? `ALTER TABLE ${tableName} ALTER COLUMN ${colName} DROP NOT NULL;`
+              ? `ALTER TABLE ${quoteIdentifier(tableName)} ALTER COLUMN ${quoteIdentifier(colName)} DROP NOT NULL;`
               : `-- SQLite: remove NOT NULL on '${tableName}.${colName}' via table recreation;`;
 
             allSteps.push({
@@ -672,7 +734,6 @@ export class DBMigrationDiffer {
   }
 
   private formatColumnDefinition(colName: string, field: FieldDefinition): string {
-    const isPg = this.options.dialect === "postgres";
     const typeSql = this.mapTypeOnly(field);
     const constraints: string[] = [];
 
@@ -685,31 +746,14 @@ export class DBMigrationDiffer {
     }
 
     if (field.type === "enum" && field.values && field.values.length > 0) {
-      const valList = field.values.map((v) => `'${v}'`).join(", ");
-      constraints.push(`CHECK (${colName} IN (${valList}))`);
+      const valList = field.values.map(quoteSqlString).join(", ");
+      constraints.push(`CHECK (${quoteIdentifier(colName)} IN (${valList}))`);
     }
 
-    if (field.default !== undefined) {
-      let defValSql = "";
-      if (typeof field.default === "string") {
-        if (field.default.endsWith("()")) {
-          if (isPg) {
-            defValSql = field.default.startsWith("today") ? "CURRENT_DATE" : "CURRENT_TIMESTAMP";
-          } else {
-            defValSql = field.default.startsWith("today") ? "date('now')" : "datetime('now')";
-          }
-        } else {
-          defValSql = `'${field.default}'`;
-        }
-      } else if (typeof field.default === "boolean") {
-        defValSql = isPg ? (field.default ? "TRUE" : "FALSE") : field.default ? "1" : "0";
-      } else {
-        defValSql = String(field.default);
-      }
-      constraints.push(`DEFAULT ${defValSql}`);
-    }
+    const defaultSql = formatSqlDefault(field, this.options.dialect);
+    if (defaultSql !== undefined) constraints.push(`DEFAULT ${defaultSql}`);
 
-    return `${colName} ${typeSql}${constraints.length > 0 ? " " + constraints.join(" ") : ""}`;
+    return `${quoteIdentifier(colName)} ${typeSql}${constraints.length > 0 ? " " + constraints.join(" ") : ""}`;
   }
 
   private mapTypeOnly(field: FieldDefinition): string {
