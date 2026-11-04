@@ -14,6 +14,12 @@ import { fileURLToPath } from "node:url";
 import { compile } from "../src/index.js";
 import { CompilerError } from "../src/types.js";
 import {
+  INVARIANT_KEYS as PUBLIC_INVARIANT_KEYS,
+  TEMPLATE_INSTANCE_KEYS as PUBLIC_TEMPLATE_INSTANCE_KEYS,
+  VIEW_KEYS as PUBLIC_VIEW_KEYS,
+  VIEW_KINDS as PUBLIC_VIEW_KINDS,
+} from "../src/index.js";
+import {
   validateModelStructure,
   modelSchema,
   ROOT_KEYS,
@@ -992,6 +998,10 @@ describe("the model meta-schema", () => {
       }
     });
 
+    it("does not publish a root key that the compiler structural checks do not know", () => {
+      expect(Object.keys(schema.properties).sort()).toEqual([...ROOT_KEYS].sort());
+    });
+
     it("permits unknown root keys, and says why in the schema itself", () => {
       // The checks report an unknown key as a diagnostic. A validator that *rejected* one
       // would be wrong the moment the language gains a key, and the language gains them
@@ -1026,5 +1036,16 @@ describe("the published schema file", () => {
   it("is the same document the compiler validates against", () => {
     const published = JSON.parse(fs.readFileSync(schemaPath, "utf-8"));
     expect(published).toEqual(modelSchema());
+  });
+});
+
+describe("public authoring key inventories", () => {
+  it("exports view, invariant, and template-instance fields through the compiler entry", () => {
+    expect(PUBLIC_VIEW_KINDS).toEqual(["dashboard", "list", "form"]);
+    expect(PUBLIC_VIEW_KEYS).toEqual([
+      "dashboard", "list", "form", "columns", "filters", "open", "actions", "sections", "sectionTitles", "presentation",
+    ]);
+    expect(PUBLIC_INVARIANT_KEYS).toEqual(["id", "message", "assert"]);
+    expect(PUBLIC_TEMPLATE_INSTANCE_KEYS).toEqual(["use", "with"]);
   });
 });

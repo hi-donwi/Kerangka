@@ -9,9 +9,15 @@ export const editorThemes = [defaultLightTheme, defaultDarkTheme, meridianLightT
 export function editorCatalog() {
   return {
     components: Object.fromEntries(defaultRegistry.list().map((widget) => [widget.type, {
+      category: widget.category,
       acceptsChildren: widget.acceptsChildren,
       slots: widget.slots ?? [],
       props: widget.propDescriptors ?? [],
+      events: widget.events ?? [],
+      eventDescriptors: widget.eventDescriptors ?? [],
+      ...(widget.defaultProps ? { defaultProps: widget.defaultProps } : {}),
+      ...(widget.propSchema ? { propSchema: widget.propSchema } : {}),
+      ...(widget.hideFromPalette === undefined ? {} : { hideFromPalette: widget.hideFromPalette }),
     }])),
     themes: editorThemes.map((theme) => ({
       id: theme.id,
