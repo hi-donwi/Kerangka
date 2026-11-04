@@ -2,9 +2,22 @@ import { readFileSync } from "node:fs";
 
 export interface EditorCatalog {
   components: Record<string, {
+    category?: string;
     acceptsChildren: boolean;
     slots: string[];
-    props: Array<{ name: string; type: string; values?: readonly string[]; bindable?: boolean }>;
+    props: Array<{
+      name: string;
+      type: string;
+      description?: string;
+      values?: readonly string[];
+      required?: boolean;
+      bindable?: boolean;
+    }>;
+    defaultProps?: Record<string, unknown>;
+    propSchema?: Record<string, unknown>;
+    events?: string[];
+    eventDescriptors?: Array<{ name: string; description?: string; payload?: string }>;
+    hideFromPalette?: boolean;
   }>;
   themes: Array<{ id: string; variants: Record<string, string[]> }>;
 }
