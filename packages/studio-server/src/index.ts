@@ -9,3 +9,4 @@ export * from "./save.js";
 export * from "./journey.js";
 export * from "./scenario.js";
 export * from "./uidl-document.js";
+export * from "./editor-state.js";

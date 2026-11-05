@@ -1,6 +1,8 @@
 import type {
   DraftRequest,
   DraftResponse,
+  EditorSaveRequest,
+  EditorState,
   SaveRequest,
   SaveResponse,
   SourceText,
@@ -91,6 +93,53 @@ export function submitDraft(token: string, request: DraftRequest, signal?: Abort
 
 export function saveProject(token: string, request: SaveRequest, signal?: AbortSignal): Promise<SaveResponse> {
   return post<SaveResponse>("api/save", request, token, signal);
+}
+
+/** A layout write that lost a compare-and-swap, with the positions that won. */
+export class StudioEditorConflict extends Error {
+  constructor(
+    message: string,
+    readonly revision: string,
+    readonly positions: Record<string, { x: number; y: number }>,
+  ) {
+    super(message);
+    this.name = "StudioEditorConflict";
+  }
+}
+
+export async function readEditorLayout(token: string, signal?: AbortSignal): Promise<EditorState> {
+  const response = await fetch(`${studioBase()}api/editor`, {
+    headers: { Authorization: `Bearer ${token}` },
+    signal,
+    credentials: "omit",
+    cache: "no-store",
+    referrerPolicy: "no-referrer",
+  });
+  if (!response.ok) throw new Error("The canvas layout could not be read.");
+  return (await response.json()) as EditorState;
+}
+
+export async function saveEditorLayout(token: string, request: EditorSaveRequest): Promise<EditorState> {
+  const response = await fetch(`${studioBase()}api/editor`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    body: JSON.stringify(request),
+    credentials: "omit",
+    cache: "no-store",
+    referrerPolicy: "no-referrer",
+  });
+  const body = (await response.json().catch(() => null)) as
+    | { message?: string; revision?: string; positions?: Record<string, { x: number; y: number }> }
+    | null;
+  if (response.status === 409) {
+    throw new StudioEditorConflict(
+      body?.message ?? "The canvas layout changed elsewhere.",
+      typeof body?.revision === "string" ? body.revision : "",
+      body?.positions && typeof body.positions === "object" ? body.positions : {},
+    );
+  }
+  if (!response.ok) throw new Error(body?.message ?? "The canvas layout could not be saved.");
+  return body as EditorState;
 }
 
 export function runScenarioRequest(
