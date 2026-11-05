@@ -99,6 +99,23 @@ export interface StudioResponse extends InspectionResult {
   writable?: boolean;
 }
 
+/**
+ * Editor-only canvas layout.
+ *
+ * It is not a source and it is not part of the bundle revision: moving a card must never
+ * look like a model change. The revision here is a compare-and-swap token for layout
+ * updates only, kept separate from `StudioBundle.revision`.
+ */
+export interface EditorState {
+  revision: string;
+  positions: Record<string, { x: number; y: number }>;
+}
+
+export interface EditorSaveRequest {
+  expectedRevision: string;
+  positions: Record<string, { x: number; y: number }>;
+}
+
 /** A raw field definition: the Kerangka shorthand string or its object form. */
 export type FieldDefinitionInput = string | Record<string, unknown>;
 
@@ -217,6 +234,8 @@ const messages = {
   STUDIO_SAVE_NOT_DOCUMENT: "A page source must be a UIDL document the runtime can render.",
   STUDIO_SAVE_NO_DIRECTORY: "The directory for a new page has to exist already.",
   STUDIO_WRITE_UNSUPPORTED: "Only existing JSON sources can be edited in this version. YAML stays source-only.",
+  STUDIO_EDITOR_REQUEST: "The Studio editor-layout request is not a supported write.",
+  STUDIO_EDITOR_INVALID: "The editor-layout file is not a valid Studio layout document.",
 } as const;
 
 export class StudioError extends Error {

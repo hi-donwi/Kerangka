@@ -49,8 +49,9 @@ import type { JourneyRunResult } from "./JourneyRunner.js";
 import type { WorkbenchMode } from "./workbench-modes.js";
 import { findPage, firstActionPointer } from "./journey-pointer.js";
 import { Diagnostics } from "./Diagnostics";
-import { StudioConflict, StudioSaveRefused } from "./studio-api";
-import type { SourceText, StudioResponse, UidlDraftOperation } from "../../../packages/studio-server/src/contracts.js";
+import { readEditorLayout, saveEditorLayout, StudioConflict, StudioEditorConflict, StudioSaveRefused } from "./studio-api";
+import type { EditorPositions } from "./layout-keys.js";
+import type { EditorState, SourceText, StudioResponse, UidlDraftOperation } from "../../../packages/studio-server/src/contracts.js";
 
 type Tab = "definition" | "openapi" | "postgres" | "sqlite" | "preview";
 const tabs: Array<[Tab, string]> = [
@@ -79,6 +80,7 @@ interface ConflictState {
 }
 
 const emptyDraft: DraftState = { busy: false, spent: false, baseRevision: null, sources: null, error: null, notice: null };
+const EMPTY_POSITIONS: EditorPositions = {};
 
 export function App() {
   const studio = useStudio();
@@ -95,6 +97,10 @@ export function App() {
   const [awaitingDisk, setAwaitingDisk] = useState(false);
   /** The node selected inside the preview, so the console can show where the author is. */
   const [previewSelection, setPreviewSelection] = useState<string | null>(null);
+  /** Saved canvas layout. It is editor metadata, never a source revision. */
+  const [layout, setLayout] = useState<EditorState | null>(null);
+  const layoutRef = useRef<EditorState | null>(null);
+  const layoutQueue = useRef<Promise<void>>(Promise.resolve());
   /** Which way of working the console is showing. It never changes the source. */
   const [mode, setMode] = useState<WorkbenchMode>("page");
   /** The workflow state picked on the canvas. It is a view of the model, not an edit. */
@@ -123,6 +129,50 @@ export function App() {
     setConflict(null);
     setFlash(null);
     studio.reload();
+  };
+  const adoptLayout = (next: EditorState) => {
+    layoutRef.current = next;
+    setLayout(next);
+  };
+  // Layout is a separate, optional store. A host without it still renders the canvas
+  // from the source; only persistence is unavailable.
+  useEffect(() => {
+    if (!token || !response) return;
+    const controller = new AbortController();
+    void readEditorLayout(token, controller.signal)
+      .then((next) => {
+        if (!controller.signal.aborted) adoptLayout(next);
+      })
+      .catch(() => {
+        // The canvas already has computed positions, so a missing sidecar is not fatal.
+      });
+    return () => controller.abort();
+  }, [token, response?.bundle.revision]);
+  // A drag is editor state. It is queued so two quick drags send revisions in order,
+  // and a conflict adopts the winner instead of overwriting it.
+  const moveCanvasNode = (key: string, position: { x: number; y: number }) => {
+    const current = layoutRef.current;
+    if (!writable || !current) return;
+    adoptLayout({ ...current, positions: { ...current.positions, [key]: position } });
+    layoutQueue.current = layoutQueue.current.then(async () => {
+      const latest = layoutRef.current;
+      if (!latest) return;
+      try {
+        adoptLayout(
+          await saveEditorLayout(token, {
+            expectedRevision: latest.revision,
+            positions: latest.positions,
+          }),
+        );
+      } catch (error) {
+        if (error instanceof StudioEditorConflict) {
+          adoptLayout({ revision: error.revision, positions: error.positions });
+          setFlash("Canvas layout changed elsewhere. Loaded the saved positions.");
+        } else {
+          setFlash(error instanceof Error ? error.message : "Canvas layout was not saved.");
+        }
+      }
+    });
   };
   useEffect(() => {
     if (!response || studio.loading || history || awaitingDisk) return;
@@ -840,6 +890,8 @@ export function App() {
                     inspection={inspection ?? null}
                     selectedState={workflowState}
                     onSelectState={setWorkflowState}
+                    positions={layout?.positions ?? EMPTY_POSITIONS}
+                    onMoveNode={moveCanvasNode}
                   />
                 ) : null}
               </section>
@@ -861,6 +913,8 @@ export function App() {
                     onRun={runJourney}
                     runBusy={journeyRunBusy}
                     runResult={journeyRun}
+                    positions={layout?.positions ?? EMPTY_POSITIONS}
+                    onMoveNode={moveCanvasNode}
                   />
                 ) : null}
               </section>

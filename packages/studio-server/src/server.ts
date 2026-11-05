@@ -11,6 +11,7 @@ import {
   type JourneyDraftOperation,
   type UidlDraftOperation,
   type DraftRequest,
+  type EditorSaveRequest,
   type FieldDefinitionInput,
   type InspectionResult,
   type SaveRequest,
@@ -26,6 +27,7 @@ import { sourceRevision } from "./revision.js";
 import { saveSources } from "./save.js";
 import { runScenario } from "./scenario.js";
 import { exportBundle, parseImportedBundle } from "./export.js";
+import { EDITOR_BYTES, parseEditorPositions, readEditorState, saveEditorState } from "./editor-state.js";
 import { serveAsset } from "./assets.js";
 
 export interface StudioOptions {
@@ -413,6 +415,41 @@ async function readSaveBody(request: IncomingMessage): Promise<string> {
   return Buffer.concat(chunks).toString("utf8");
 }
 
+/** Read an editor-layout body, capped at the sidecar budget rather than the project budget. */
+async function readEditorBody(request: IncomingMessage): Promise<string> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of request) {
+    const buffer = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+    size += buffer.length;
+    if (size > EDITOR_BYTES) {
+      request.destroy();
+      throw new StudioError("STUDIO_EDITOR_REQUEST");
+    }
+    chunks.push(buffer);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+/** Parse and strictly bound an untrusted editor-layout request. */
+function parseEditorRequest(raw: string): EditorSaveRequest {
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    throw new StudioError("STUDIO_EDITOR_REQUEST");
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    throw new StudioError("STUDIO_EDITOR_REQUEST");
+  const candidate = value as Record<string, unknown>;
+  if (Object.keys(candidate).some((key) => key !== "expectedRevision" && key !== "positions"))
+    throw new StudioError("STUDIO_EDITOR_REQUEST");
+  const expectedRevision = candidate.expectedRevision;
+  if (typeof expectedRevision !== "string" || expectedRevision.length < 1 || expectedRevision.length > 200)
+    throw new StudioError("STUDIO_EDITOR_REQUEST");
+  return { expectedRevision, positions: parseEditorPositions(candidate.positions) };
+}
+
 /** Parse and strictly bound an untrusted save request into the engine's shape. */
 function parseSaveRequest(raw: string): SaveRequest {
   let value: unknown;
@@ -690,6 +727,43 @@ export async function startStudio(options: StudioOptions): Promise<StudioHost> {
           const contentType = request.headers["content-type"] ?? "";
           if (!contentType.startsWith("application/json")) throw new StudioError("STUDIO_SAVE_REQUEST");
           await handleSave(request, response);
+          return;
+        }
+        if (request.url === `${prefix}/api/editor`) {
+          if (request.method === "GET") {
+            json(response, 200, await readEditorState(project.root));
+            return;
+          }
+          if (request.method !== "POST") {
+            response.setHeader("Allow", "GET, POST");
+            response.setHeader("Connection", "close");
+            json(response, 405, {
+              code: "STUDIO_READ_ONLY",
+              message: "Studio accepts GET or POST for editor layout only.",
+            });
+            return;
+          }
+          if (options.writable !== true) {
+            json(response, 501, {
+              code: "STUDIO_SAVE_UNAVAILABLE",
+              message: "Saving is not enabled for this Studio session.",
+            });
+            return;
+          }
+          const contentType = request.headers["content-type"] ?? "";
+          if (!contentType.startsWith("application/json")) throw new StudioError("STUDIO_EDITOR_REQUEST");
+          const editorRequest = parseEditorRequest(await readEditorBody(request));
+          const outcome = await saveEditorState(project.root, editorRequest);
+          if (outcome.status === "conflict") {
+            json(response, 409, {
+              code: "STUDIO_EDITOR_CONFLICT",
+              message: "The canvas layout changed since it was opened. Refresh and retry.",
+              revision: outcome.state.revision,
+              positions: outcome.state.positions,
+            });
+            return;
+          }
+          json(response, 200, outcome.state);
           return;
         }
         if (request.url !== `${prefix}/api/project`) throw new StudioError("STUDIO_NOT_FOUND");

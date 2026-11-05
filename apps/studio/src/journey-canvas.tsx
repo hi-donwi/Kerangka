@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Background,
   Controls,
@@ -16,6 +16,7 @@ import {
 } from "@xyflow/react";
 import type { JourneyInfo } from "../../../packages/studio-server/src/contracts.js";
 import { journeyGraph, journeyPositions } from "./journey-graph.js";
+import { journeyKey, type EditorPositions } from "./layout-keys.js";
 
 /**
  * The journey canvas.
@@ -75,19 +76,41 @@ export interface JourneyCanvasProps {
   onConnect?: (from: string, to: string) => void;
   /** Called when a person removes a step or a link. */
   onRemove?: (kind: "step" | "link", id: string) => void;
+  /** Saved positions from the host layout sidecar, keyed by `journeyKey`. */
+  positions?: EditorPositions;
+  /** Persist a moved step under its layout key. */
+  onMoveNode?: (key: string, position: { x: number; y: number }) => void;
 }
 
-export function JourneyCanvas({ journey, onSelectStep, onConnect, onRemove }: JourneyCanvasProps) {
+export function JourneyCanvas({
+  journey,
+  onSelectStep,
+  onConnect,
+  onRemove,
+  positions: savedPositions,
+  onMoveNode,
+}: JourneyCanvasProps) {
   const graph = useMemo(() => journeyGraph(journey), [journey]);
   const positions = useMemo(() => journeyPositions(graph), [graph]);
   const [nodes, setNodes] = useState<Node[]>(() =>
     graph.nodes.map((node) => ({
       id: node.id,
       type: "journey",
-      position: positions.get(node.id) ?? { x: 0, y: 0 },
+      position: savedPositions?.[journeyKey(journey.id, node.id)] ?? positions.get(node.id) ?? { x: 0, y: 0 },
       data: { node },
     })),
   );
+
+  // A saved layout can arrive after this canvas mounts; apply it without disturbing a
+  // step that has never been moved.
+  useEffect(() => {
+    setNodes((current) =>
+      current.map((node) => {
+        const stored = savedPositions?.[journeyKey(journey.id, node.id)];
+        return stored ? { ...node, position: stored } : node;
+      }),
+    );
+  }, [savedPositions, journey.id]);
   const [edges, setEdges] = useState<Edge[]>(() =>
     graph.edges.map((edge) => ({
       id: edge.id,
@@ -120,6 +143,7 @@ export function JourneyCanvas({ journey, onSelectStep, onConnect, onRemove }: Jo
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onNodeClick={(_, node) => onSelectStep?.(node.id)}
+        onNodeDragStop={(_, node) => onMoveNode?.(journeyKey(journey.id, node.id), node.position)}
         onConnect={(connection) => {
           if (connection.source && connection.target) onConnect?.(connection.source, connection.target);
         }}

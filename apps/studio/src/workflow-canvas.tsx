@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Background,
   Controls,
@@ -16,6 +16,7 @@ import {
 } from "@xyflow/react";
 import type { EntityInfo } from "../../../packages/studio-server/src/contracts.js";
 import { workflowGraph, workflowPositions } from "./workflow-graph.js";
+import { workflowKey, type EditorPositions } from "./layout-keys.js";
 
 /**
  * The workflow canvas.
@@ -69,19 +70,40 @@ export interface WorkflowCanvasProps {
   onSelectState?: (state: string) => void;
   /** Called when a state is moved. The position is editor metadata, not behavior. */
   onMoveState?: (state: string, position: { x: number; y: number }) => void;
+  /** Saved positions from the host layout sidecar, keyed by `workflowKey`. */
+  positions?: EditorPositions;
+  /** Persist a moved state under its layout key. */
+  onMoveNode?: (key: string, position: { x: number; y: number }) => void;
 }
 
-export function WorkflowCanvas({ entity, onSelectState, onMoveState }: WorkflowCanvasProps) {
+export function WorkflowCanvas({
+  entity,
+  onSelectState,
+  onMoveState,
+  positions: savedPositions,
+  onMoveNode,
+}: WorkflowCanvasProps) {
   const graph = useMemo(() => workflowGraph(entity), [entity]);
   const positions = useMemo(() => workflowPositions(graph), [graph]);
   const [nodes, setNodes] = useState<Node[]>(() =>
     graph.states.map((state) => ({
       id: state.id,
       type: "state",
-      position: positions.get(state.id) ?? { x: 0, y: 0 },
+      position: savedPositions?.[workflowKey(entity.name, state.id)] ?? positions.get(state.id) ?? { x: 0, y: 0 },
       data: { state },
     })),
   );
+
+  // The layout arrives after the canvas, so apply saved positions when it does. A saved
+  // position is preferred; a card without one keeps the computed flow position.
+  useEffect(() => {
+    setNodes((current) =>
+      current.map((node) => {
+        const stored = savedPositions?.[workflowKey(entity.name, node.id)];
+        return stored ? { ...node, position: stored } : node;
+      }),
+    );
+  }, [savedPositions, entity.name]);
   const [edges, setEdges] = useState<Edge[]>(() =>
     graph.transitions.map((transition) => ({
       id: transition.id,
@@ -121,6 +143,7 @@ export function WorkflowCanvas({ entity, onSelectState, onMoveState }: WorkflowC
         onNodesChange={onNodesChange}
         onEdgesChange={(changes) => setEdges((current) => applyEdgeChanges(changes, current))}
         onNodeClick={(_, node) => onSelectState?.(node.id)}
+        onNodeDragStop={(_, node) => onMoveNode?.(workflowKey(entity.name, node.id), node.position)}
         nodeTypes={nodeTypes}
         fitView
         minZoom={0.2}

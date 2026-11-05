@@ -2,6 +2,7 @@ import { lazy, Suspense, useMemo, useState, type KeyboardEvent } from "react";
 import { defaultRegistry, type WidgetManifest } from "uidl-runtime";
 import type { Inspection, JourneyInfo, ScreenInfo, StudioResponse } from "../../../packages/studio-server/src/contracts.js";
 import { findDocumentNode, nodeSummary, WORKBENCH_MODES, type WorkbenchMode } from "./workbench-modes.js";
+import type { EditorPositions } from "./layout-keys.js";
 import { JourneyRunner, type JourneyRunResult } from "./JourneyRunner.js";
 import { PageDesigner } from "./PageDesigner.js";
 import { buildContextAtlasSnapshot } from "./context-atlas.js";
@@ -188,10 +189,14 @@ export function ModelWorkbench({
   inspection,
   selectedState,
   onSelectState,
+  positions,
+  onMoveNode,
 }: {
   inspection: Inspection | null;
   selectedState?: string | null;
   onSelectState?: (state: string) => void;
+  positions?: EditorPositions;
+  onMoveNode?: (key: string, position: { x: number; y: number }) => void;
 }) {
   const withWorkflow = inspection?.entities.find((entity) =>
     entity.operations.some((operation) => operation.kind === "transition"),
@@ -208,7 +213,12 @@ export function ModelWorkbench({
             {selectedState ? <span className="snapshot-id">{selectedState}</span> : null}
           </div>
           <Suspense fallback={<p className="muted" role="status">Loading the canvas...</p>}>
-            <WorkflowCanvasHost entity={withWorkflow} onSelectState={onSelectState} />
+            <WorkflowCanvasHost
+              entity={withWorkflow}
+              onSelectState={onSelectState}
+              positions={positions}
+              onMoveNode={onMoveNode}
+            />
           </Suspense>
         </section>
       ) : null}
@@ -245,6 +255,8 @@ export function JourneyWorkbench({
   onRun,
   runBusy,
   runResult,
+  positions,
+  onMoveNode,
 }: {
   inspection: Inspection | null;
   selectedStep?: string | null;
@@ -254,6 +266,8 @@ export function JourneyWorkbench({
   onRun?: (journey: JourneyInfo, record: Record<string, unknown>, actor?: Record<string, unknown>) => void;
   runBusy?: boolean;
   runResult?: JourneyRunResult | null;
+  positions?: EditorPositions;
+  onMoveNode?: (key: string, position: { x: number; y: number }) => void;
 }) {
   const journeys = inspection?.journeys ?? [];
   return (
@@ -297,6 +311,8 @@ export function JourneyWorkbench({
               onSelectStep={onSelectStep}
               onConnect={(from, to) => onConnect?.(journey, from, to)}
               onRemove={(kind, id) => onRemove?.(journey, kind, id)}
+              positions={positions}
+              onMoveNode={onMoveNode}
             />
           </Suspense>
         </section>
