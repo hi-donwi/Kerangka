@@ -214,3 +214,45 @@ describe("a dashboard screen", () => {
     expect(await kpisOf({})).toEqual({});
   });
 });
+
+describe("navigation and landing for the actor (ADR-0052)", () => {
+  const port = 3986;
+  const base = `http://localhost:${port}`;
+  const leave = compile({
+    kerangka: "0.1",
+    app: "leave",
+    roles: ["employee", "manager"],
+    entities: {
+      Request: { fields: { reason: "string" } },
+      Approval: { fields: { note: "string" }, permissions: { read: ["manager"] } },
+    },
+    views: { requests: { list: "Request" }, approvals: { list: "Approval" } },
+    navigation: [{ view: "approvals", roles: ["manager"] }, "requests"],
+  } as never);
+  const server = new KerangkaServer(leave, { port, store: new MemoryStore(), quiet: true });
+  const get = (p: string, headers: Record<string, string> = {}) => fetch(`${base}${p}`, { headers });
+  const navIds = (doc: unknown) => [...new Set((JSON.stringify(doc).match(/-nav-[a-z]+"/g) ?? []).map((id) => id.slice(5, -1)))];
+
+  beforeAll(async () => {
+    await server.start();
+  });
+  afterAll(async () => {
+    await server.stop();
+  });
+
+  it("names where each actor lands, and null for one that sees no entry", async () => {
+    const landing = async (headers: Record<string, string>) => ((await (await get("/screens", headers)).json()) as { landing: unknown }).landing;
+    expect(await landing(as("manager"))).toEqual({ view: "approvals", route: "/approvals" });
+    expect(await landing(as("employee"))).toEqual({ view: "requests", route: "/requests" });
+    expect(await landing({})).toEqual({ view: "requests", route: "/requests" });
+  });
+
+  it("filters the shell of a screen for the actor's roles", async () => {
+    expect(navIds(await (await get("/screens/requests", as("employee"))).json())).toEqual(["requests"]);
+    expect(navIds(await (await get("/screens/requests", as("manager"))).json())).toEqual(["approvals", "requests"]);
+  });
+
+  it("still authorizes the screen itself by the entity's permissions", async () => {
+    expect((await get("/screens/approvals", as("employee"))).status).toBe(403);
+  });
+});

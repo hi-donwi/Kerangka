@@ -23,6 +23,7 @@ export * from "./infra/compose.js";
 export * from "./workspace.js";
 export * from "./lint/linter.js";
 export * from "./verify/verifier.js";
+export * from "./navigation.js";
 export * from "./packages/index.js";
 export { suggestion } from "./diagnostics.js";
 
@@ -138,6 +139,7 @@ export {
   TEMPLATE_INSTANCE_KEYS,
   VIEW_KINDS,
   VIEW_KEYS,
+  NAVIGATION_ENTRY_KEYS,
   RULE_KEYS,
   INVARIANT_KEYS,
   VERSION_KEYS

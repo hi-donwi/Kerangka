@@ -21,6 +21,7 @@
  */
 
 import { FieldDefinition, KIRDocument } from "../types.js";
+import { navigationEntries } from "../navigation.js";
 
 export interface UIDLNode {
   id: string;
@@ -723,9 +724,15 @@ export class UIDLGenerator {
    * A per-view Navbar listing the app's navigable dashboard/list documents. Forms are excluded —
    * they need an id before they render, and a constant route to one would be wrong. Scaffolds are
    * excluded too: they are reached from their own list, not from the top bar.
+   *
+   * These documents are built once, for no actor, so a navigation entry's role filter
+   * (ADR-0052) does not remove it here: every entry is listed. A host that compiles screens per
+   * request filters the bar for the actor (`@kerangka/uidl-projector`).
    */
   private static navbarNode(kir: KIRDocument, currentViewId: string, docs: Record<string, UIDLDocument>): UIDLNode[] {
-    const declared = (kir.navigation as string[] | undefined) || Object.keys(kir.views || {});
+    const declared = kir.navigation
+      ? navigationEntries(kir.navigation).map((entry) => entry.view)
+      : Object.keys(kir.views || {});
     const items: { navId: string; route: string }[] = [];
     for (const navId of declared) {
       const doc = docs[navId];

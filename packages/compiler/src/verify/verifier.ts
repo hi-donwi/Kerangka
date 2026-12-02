@@ -904,6 +904,76 @@ function verifyPeriods(
   return findings;
 }
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * Warns when a navigation entry is shown to a role that may not open its screen (ADR-0052).
+ * A navigation role filter is presentation, not authorization, so such an entry is a link the
+ * role sees and the host then refuses. A list view needs `read` granted without a condition,
+ * because a list cannot apply a per-record read condition; a form view's create form needs
+ * `create`, which may be conditional because it is decided when the form is submitted. A
+ * dashboard needs neither: each KPI over an entity the role may not read is withheld on its
+ * own. Entries without `roles` are shown to every role, as before, and are not checked.
+ */
+export function verifyNavigation(
+  doc: KIRDocument | Record<string, unknown>,
+  locator?: SourceLocator
+): CompilerDiagnostic[] {
+  const findings: CompilerDiagnostic[] = [];
+  if (!Array.isArray(doc.navigation)) return findings;
+  const views = isRecord(doc.views) ? doc.views : {};
+  const entities = isRecord(doc.entities) ? doc.entities : {};
+
+  doc.navigation.forEach((entry: unknown, index: number) => {
+    if (!isRecord(entry) || typeof entry.view !== "string" || !Array.isArray(entry.roles)) return;
+    const view = views[entry.view];
+    if (!isRecord(view)) return;
+    const need =
+      typeof view.list === "string"
+        ? { entity: view.list, operation: "read", conditional: false }
+        : typeof view.form === "string"
+        ? { entity: view.form, operation: "create", conditional: true }
+        : undefined;
+    if (!need) return;
+
+    const entity = entities[need.entity];
+    for (const role of entry.roles) {
+      if (typeof role !== "string" || roleMayOpen(entity, need.operation, role, need.conditional)) continue;
+      const path = pointer("navigation", String(index), "roles");
+      const position = locator?.locate(path);
+      findings.push({
+        severity: "warning",
+        code: "NAVIGATION_ROLE_CANNOT_OPEN",
+        message: `Navigation shows view '${entry.view}' to role '${role}', but '${need.operation}' on '${need.entity}' is not granted to '${role}', so the screen will be refused.`,
+        path,
+        line: position?.line,
+        column: position?.column,
+        hint: `Grant '${need.operation}' on '${need.entity}' to '${role}', or remove '${role}' from this entry.`,
+      });
+    }
+  });
+
+  return findings;
+}
+
+/**
+ * Whether one role is granted an entity operation, read as the engine reads it: an operation
+ * the model does not mention is open, a list grants the roles it names, and a map grants a role
+ * mapped to `true` (or to a condition, when the caller decides the condition later).
+ */
+function roleMayOpen(entity: unknown, operation: string, role: string, conditionalAllowed: boolean): boolean {
+  const permissions = isRecord(entity) ? entity.permissions : undefined;
+  if (!isRecord(permissions) || !Object.prototype.hasOwnProperty.call(permissions, operation)) return true;
+  const declared = permissions[operation];
+  if (Array.isArray(declared)) return declared.includes(role);
+  if (isRecord(declared)) {
+    const grant = declared[role];
+    return grant === true || (conditionalAllowed && typeof grant === "string");
+  }
+  return false;
+}
+
 /** A period boundary as a date, because an epoch in a diagnostic helps nobody. */
 function day(ms: number): string {
   return new Date(ms).toISOString().slice(0, 10);
@@ -932,6 +1002,7 @@ export function verifyDocument(
     ...verifyEvents(doc, locator),
     ...verifyPolicyTargets(doc, locator),
     ...verifyEffectiveDated(doc, locator),
+    ...verifyNavigation(doc, locator),
   ];
 
   const errors = findings.filter((f) => f.severity === "error");

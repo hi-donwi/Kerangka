@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Navigation entries can be filtered by role (ADR-0052).** A `navigation` entry is a view id,
+  shown to every role as before, or `{ "view": "approvals", "roles": ["manager"] }`. The compiler
+  refuses an object entry that names an undeclared view (`NAVIGATION_UNKNOWN_VIEW`) or role
+  (`NAVIGATION_UNKNOWN_ROLE`), and `kerangka verify` warns when an entry shows a role a screen its
+  permissions would refuse (`NAVIGATION_ROLE_CANNOT_OPEN`). Per-request screens filter the shell
+  for the actor's roles, and `GET /screens` names the actor's `landing` route: the first entry it
+  sees, or `null`. The filter is presentation; screens stay authorized by entity permissions.
+  Static UIDL documents list every entry, because they are built for no actor.
+
 ### Security
 - **Hono request context is host-owned (KX-01, ADR-0047).** `resolveContext(request)` provides the
   verified actor and tenant once per data request. Context headers and `?tenantId=` are ignored

@@ -230,3 +230,49 @@ describe("fieldMeta", () => {
     expect(f("string", { default: "actor.id" })).not.toHaveProperty("default");
   });
 });
+
+describe("navigation for a viewer (ADR-0052)", () => {
+  const kir = compile(JSON.stringify({
+    kerangka: "0.1",
+    app: "leave",
+    roles: ["employee", "manager"],
+    entities: {
+      Request: { fields: { reason: "string" } },
+      Approval: { fields: { note: "string" }, permissions: { read: ["manager"] } },
+    },
+    views: {
+      requests: { list: "Request" },
+      approvals: { list: "Approval" },
+      home: { dashboard: [{ kpi: "Requests", count: "Request" }] },
+    },
+    navigation: [{ view: "approvals", roles: ["manager"] }, { view: "requests", roles: ["employee", "manager"] }, "home"],
+  }));
+  const projector = new RecipeProjector(kir);
+  const navIds = (screen: Screen) => [...new Set((JSON.stringify(screen).match(/-nav-[a-z]+"/g) ?? []).map((id) => id.slice(5, -1)))];
+
+  it("lists every item without a viewer, and only the viewer's items with one", () => {
+    expect(projector.navigation().map((item) => item.view)).toEqual(["approvals", "requests", "home"]);
+    expect(projector.navigation({ roles: ["employee"] })).toEqual([
+      { view: "requests", route: "/requests" },
+      { view: "home", route: "/" },
+    ]);
+    expect(projector.navigation({ roles: [] })).toEqual([{ view: "home", route: "/" }]);
+  });
+
+  it("lands each role on the first item it sees", () => {
+    expect(projector.landing({ roles: ["manager"] })).toEqual({ view: "approvals", route: "/approvals" });
+    expect(projector.landing({ roles: ["employee"] })).toEqual({ view: "requests", route: "/requests" });
+    expect(projector.landing({ roles: [] })).toEqual({ view: "home", route: "/" });
+    expect(new RecipeProjector(compile(JSON.stringify({ kerangka: "0.1", app: "bare", entities: { Thing: { fields: { name: "string" } } } }))).landing({ roles: [] })).toBeUndefined();
+  });
+
+  it("filters the shell of every screen kind for the viewer", () => {
+    const employee = { roles: ["employee"] };
+    expect(navIds(projector.list("requests", employee))).toEqual(["requests", "home"]);
+    expect(navIds(projector.list("requests", { roles: ["manager"] }))).toEqual(["approvals", "requests", "home"]);
+    expect(navIds(projector.dashboard("home", [{ value: 1 }], employee))).toEqual(["requests", "home"]);
+    expect(navIds(projector.form("request-form", undefined, employee))).toEqual(["requests", "home"]);
+    expect(navIds(projector.list("requests"))).toEqual(["approvals", "requests", "home"]);
+    expect(DocumentSchema.safeParse(projector.list("requests", employee)).success).toBe(true);
+  });
+});

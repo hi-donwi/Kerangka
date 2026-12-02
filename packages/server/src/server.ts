@@ -28,7 +28,7 @@ import {
 } from "@kerangka/ports";
 import { CloudEvent, Effect, Engine, type ActorContext } from "@kerangka/engine-ts";
 import { equalityConstraints, evaluateWhereInMemory } from "@kerangka/adapter-hono";
-import { RecipeProjector, type KpiResult } from "@kerangka/uidl-projector";
+import { RecipeProjector, type KpiResult, type Viewer } from "@kerangka/uidl-projector";
 import { SchedulerRunner } from "./scheduler-runner.js";
 import { SessionStoreLike } from "./session-store.js";
 import type { HostEffectEntry, OutboxEntry } from "./session-store.js";
@@ -143,6 +143,14 @@ interface ChangeSubscriber {
   res: http.ServerResponse;
   /** When set, the subscriber only receives changes committed under the same tenant. */
   tenantId?: string;
+}
+
+/**
+ * Whom a screen is projected for: the actor's roles, which filter its navigation (ADR-0052).
+ * A request with no actor sees only the entries shown to every role.
+ */
+function viewerOf(actor: ActorContext | undefined): Viewer {
+  return { roles: Array.isArray(actor?.roles) ? actor.roles : [] };
 }
 
 function versionOf(record: unknown): number | undefined {
@@ -1054,9 +1062,15 @@ export class KerangkaServer {
     owner.sendJson(res, 200, doc);
   }
 
-  private handleListScreens({ res, server }: OperationalContext): void {
+  /**
+   * Every screen, and where this actor lands: the first navigation entry its roles see
+   * (ADR-0052), or `null` when it sees none. Landing names a route; opening it is still
+   * authorized by the entity's permissions.
+   */
+  private handleListScreens({ req, res, server, url }: OperationalContext): void {
     const owner = server as KerangkaServer;
-    owner.sendJson(res, 200, { screens: owner.screens.views() });
+    const landing = owner.screens.landing(viewerOf(owner.actorOf(req, url)));
+    owner.sendJson(res, 200, { screens: owner.screens.views(), landing: landing ?? null });
   }
 
   /**
@@ -1078,7 +1092,7 @@ export class KerangkaServer {
     }
     if (view.kind === "list") {
       if (!owner.authorize(res, view.entity, "read", actor, undefined, { listing: true })) return;
-      owner.sendJson(res, 200, owner.screens.list(viewId));
+      owner.sendJson(res, 200, owner.screens.list(viewId, viewerOf(actor)));
       return;
     }
     // A conditional create grant is decided when the form is submitted, against what it sends.
@@ -1087,7 +1101,7 @@ export class KerangkaServer {
       owner.sendProblem(res, 403, "Forbidden", decision.reason, decision.code);
       return;
     }
-    owner.sendJson(res, 200, owner.screens.form(viewId));
+    owner.sendJson(res, 200, owner.screens.form(viewId, undefined, viewerOf(actor)));
   }
 
   /**
@@ -1114,7 +1128,7 @@ export class KerangkaServer {
       const outcome = this.engine.kpiValue(kpi, records, actor);
       results.push(outcome.ok ? { value: outcome.value } : { error: outcome.reason });
     }
-    return this.screens.dashboard(viewId, results);
+    return this.screens.dashboard(viewId, results, viewerOf(actor));
   }
 
   /** Every record of an entity this actor may read, or nothing when it may read none. */
@@ -1147,7 +1161,7 @@ export class KerangkaServer {
       return;
     }
     if (!owner.authorizeRecordRead(res, view.entity, actor, record)) return;
-    owner.sendJson(res, 200, owner.screens.form(viewId, { id, data: record, version: versionOf(record) }));
+    owner.sendJson(res, 200, owner.screens.form(viewId, { id, data: record, version: versionOf(record) }, viewerOf(actor)));
   }
 
   /** What a handler is given: the route it is serving, and the request's own parts. */

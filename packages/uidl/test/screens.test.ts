@@ -29,6 +29,22 @@ describe("createScreensClient", () => {
     expect(screens[1]).toEqual({ id: "invoices", kind: "list", entity: "Invoice", route: "/invoices" });
   });
 
+  it("reads where the caller lands from /screens, and null from a server without landing", async () => {
+    const respond = (body: unknown) => vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: new Headers({ "content-type": "application/json" }),
+      json: async () => body,
+    });
+    const landing = (fetchImpl: ReturnType<typeof respond>) =>
+      createScreensClient({ baseUrl: "http://localhost:3000", fetchImpl: fetchImpl as unknown as typeof fetch }).landing();
+
+    expect(await landing(respond({ screens: [], landing: { view: "approvals", route: "/approvals" } })))
+      .toEqual({ view: "approvals", route: "/approvals" });
+    expect(await landing(respond({ screens: [], landing: null }))).toBeNull();
+    expect(await landing(respond({ screens: [] }))).toBeNull();
+  });
+
   it("fetches a screen document without record id", async () => {
     const fakeDoc = {
       version: "1.0.0",

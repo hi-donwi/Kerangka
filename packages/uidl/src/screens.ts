@@ -2,7 +2,7 @@
  * Screens client for loading dynamic UIDL screens compiled by a Kerangka server (ADR-0045).
  *
  * It consumes:
- * - GET /screens -> { screens: ScreenView[] }
+ * - GET /screens -> { screens: ScreenView[], landing: ScreenLanding | null }
  * - GET /screens/{viewId} -> compiled UIDL document (list, form create, or dynamic dashboard)
  * - GET /screens/{viewId}/{id} -> compiled UIDL document (form edit with data & version)
  *
@@ -18,9 +18,20 @@ export interface ScreenView {
   route: string;
 }
 
+/** Where the calling actor lands: its first visible navigation entry (ADR-0052). */
+export interface ScreenLanding {
+  view: string;
+  route: string;
+}
+
 export interface ScreensClient {
   /** Lists all available screens compiled for this model. */
   list(): Promise<ScreenView[]>;
+  /**
+   * Where the calling actor lands, or `null` when its roles see no navigation entry or the
+   * server predates landing routes. Opening it is still authorized by the server.
+   */
+  landing(): Promise<ScreenLanding | null>;
   /**
    * Fetches a compiled UIDL screen document.
    * - Without `id`: fetches the view screen (list, create form, or dynamic dashboard).
@@ -43,6 +54,14 @@ export function createScreensClient(options: KerangkaHttpOptions): ScreensClient
         path: "/screens",
       });
       return res.screens ?? [];
+    },
+
+    async landing(): Promise<ScreenLanding | null> {
+      const res = await request<{ landing?: ScreenLanding | null }>({
+        method: "GET",
+        path: "/screens",
+      });
+      return res.landing ?? null;
     },
 
     async get(viewId: string, id?: string): Promise<Record<string, unknown>> {

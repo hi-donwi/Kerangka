@@ -156,6 +156,8 @@ export const TEMPLATE_INSTANCE_KEYS = ["use", "with"] as const;
  */
 export const VIEW_KINDS = ["dashboard", "list", "form"] as const;
 export const VIEW_KEYS = [...VIEW_KINDS, "columns", "filters", "open", "actions", "sections", "sectionTitles", "presentation"] as const;
+/** The keys of an object entry in `navigation` (ADR-0052). */
+export const NAVIGATION_ENTRY_KEYS = ["view", "roles"] as const;
 
 /** The keys one rule may declare. */
 export const RULE_KEYS = ["id", "field", "message", "check", "versions", "effectiveDate"] as const;
@@ -355,6 +357,7 @@ class StructuralValidator {
 
     this.validateEntities(doc.entities);
     this.validateViews(doc.views);
+    this.validateNavigation(doc.navigation, doc.views, doc.roles);
     return this.diagnostics;
   }
 
@@ -427,6 +430,67 @@ class StructuralValidator {
         );
       }
     }
+  }
+
+  /**
+   * Check each `navigation` entry (ADR-0052). A view id is shown to every role, as it always
+   * was, and is not checked here. An object entry names a declared view and, optionally, the
+   * declared roles that see it. Its filter is presentation, so it takes no condition: a role
+   * that may not open the screen is still refused by the entity's permissions.
+   */
+  private validateNavigation(navigation: unknown, views: unknown, roles: unknown): void {
+    if (!Array.isArray(navigation)) return; // already reported by checkList
+    const viewIds = isPlainObject(views) ? Object.keys(views) : [];
+    const declaredRoles = Array.isArray(roles) ? roles.filter((role): role is string => typeof role === "string") : [];
+    navigation.forEach((entry, index) => {
+      const at = pointer("navigation", String(index));
+      if (typeof entry === "string") return;
+      if (!isPlainObject(entry)) {
+        this.error(
+          "SCHEMA_INVALID",
+          `'navigation[${index}]' must be a view id or an object, not ${describe(entry)}.`,
+          at,
+          'Write "home", or { "view": "approvals", "roles": [ "manager" ] }.'
+        );
+        return;
+      }
+      this.unknownKeys(entry, NAVIGATION_ENTRY_KEYS, (key) => `${at}/${key}`, "navigation entry key");
+      if (typeof entry.view !== "string" || entry.view.length === 0) {
+        this.error(
+          "SCHEMA_INVALID",
+          `'navigation[${index}]' must name its view in 'view'.`,
+          `${at}/view`,
+          'Write { "view": "approvals", "roles": [ "manager" ] }.'
+        );
+      } else if (!viewIds.includes(entry.view)) {
+        this.error(
+          "NAVIGATION_UNKNOWN_VIEW",
+          `Navigation entry ${index} names view '${entry.view}', which is not declared in 'views'.`,
+          `${at}/view`,
+          suggestion(entry.view, viewIds, "views")
+        );
+      }
+      if (entry.roles === undefined) return;
+      if (!Array.isArray(entry.roles) || entry.roles.length === 0
+        || entry.roles.some((role) => typeof role !== "string")) {
+        this.error(
+          "SCHEMA_INVALID",
+          `'navigation[${index}].roles' must be a nonempty list of role names.`,
+          `${at}/roles`,
+          "Name at least one role, or remove 'roles' to show the entry to every role."
+        );
+        return;
+      }
+      entry.roles.forEach((role, roleIndex) => {
+        if (declaredRoles.includes(role as string)) return;
+        this.error(
+          "NAVIGATION_UNKNOWN_ROLE",
+          `Navigation entry ${index} shows view '${String(entry.view)}' to role '${String(role)}', which is not declared in 'roles'.`,
+          `${at}/roles/${roleIndex}`,
+          suggestion(String(role), declaredRoles, "roles")
+        );
+      });
+    });
   }
 
   private validateEntities(entities: unknown): void {
@@ -1227,7 +1291,23 @@ export function modelSchema(): Record<string, unknown> {
           properties: { sectionTitles: { type: "array", items: { type: "string", minLength: 1 }, uniqueItems: true } }
         }
       },
-      navigation: { type: "array" },
+      navigation: {
+        type: "array",
+        items: {
+          oneOf: [
+            { type: "string" },
+            {
+              type: "object",
+              required: ["view"],
+              properties: {
+                view: { type: "string", minLength: 1 },
+                roles: { type: "array", minItems: 1, items: { type: "string" } }
+              },
+              additionalProperties: false
+            }
+          ]
+        }
+      },
       examples: { type: "array" },
       lint: { type: "object", additionalProperties: true },
       defs: { type: "object", additionalProperties: { type: "string" } }

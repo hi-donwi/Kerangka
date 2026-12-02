@@ -59,8 +59,10 @@ logic of its own. The only new construct is a role filter on navigation entries.
 3. A role's landing page is the first entry that role can see. A role that can see no entry
    has no landing page and no Navbar entries.
 4. A role filter on navigation is presentation, not authorization. Screens stay authorized
-   by the entity's permissions. The compiler warns when an entry is shown to a role that
-   lacks the permission its screen requires.
+   by the entity's permissions. `kerangka verify` warns when an entry that names roles shows
+   one of them a screen it lacks the permission to open: a list needs `read` without a
+   condition, and a create form needs `create`, which may be conditional. Entries without
+   roles are not checked, so existing models verify as before.
 5. A navigation entry accepts no condition, guard, or expression.
 
 ## Alternatives

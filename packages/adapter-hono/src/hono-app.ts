@@ -51,14 +51,26 @@ function parseWhereParam(value: string | undefined): unknown {
   }
 }
 
+/** Whom a screen is projected for: the actor's roles, which filter its navigation (ADR-0052). */
+export interface ScreenViewer {
+  roles: readonly string[];
+}
+
 export interface ScreensProjectorLike {
   views(): Array<{ id: string; kind: "list" | "form" | "dashboard"; entity?: string; route: string }>;
   view(id: string): { id: string; kind: "list" | "form" | "dashboard"; entity?: string; route: string } | undefined;
-  list(viewId: string): unknown;
-  form(viewId: string, record?: { id: string; data: Record<string, unknown>; version?: number }): unknown;
+  list(viewId: string, viewer?: ScreenViewer): unknown;
+  form(viewId: string, record?: { id: string; data: Record<string, unknown>; version?: number }, viewer?: ScreenViewer): unknown;
   kpis(viewId: string): Array<{ kpi?: string; count?: string; sum?: string; avg?: string; where?: string }>;
-  dashboard(viewId: string, results: Array<{ value: number } | { withheld: true } | { error: string }>): unknown;
+  dashboard(viewId: string, results: Array<{ value: number } | { withheld: true } | { error: string }>, viewer?: ScreenViewer): unknown;
+  /** Where a viewer lands: its first visible navigation entry (ADR-0052). Optional for older projectors. */
+  landing?(viewer: ScreenViewer): { view: string; route: string } | undefined;
 }
+
+/** A request with no actor sees only the navigation entries shown to every role. */
+const viewerOf = (actor: ActorContext | undefined): ScreenViewer => ({
+  roles: Array.isArray(actor?.roles) ? actor.roles : [],
+});
 
 export interface KerangkaHonoOptions {
   store?: StorePort;
@@ -420,13 +432,17 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
       const outcome = engine.kpiValue(kpi, records, actor);
       results.push(outcome.ok ? { value: outcome.value } : { error: outcome.reason });
     }
-    return screensProj.dashboard(viewId, results);
+    return screensProj.dashboard(viewId, results, viewerOf(actor));
   }
 
   const screens = options.screens;
 
   if (screens) {
-    app.get("/screens", (c) => c.json({ screens: screens.views() }));
+    // Every screen, and where this actor lands (ADR-0052): `null` when it sees no entry.
+    app.get("/screens", (c) => {
+      const landing = screens.landing?.(viewerOf(getActorContext(c)));
+      return c.json({ screens: screens.views(), landing: landing ?? null });
+    });
 
     app.get("/screens/:viewId", async (c) => {
       const viewId = c.req.param("viewId");
@@ -440,12 +456,12 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
         return c.json(await computeDashboardScreen(screens, viewId, actor, tenantId));
       }
       if (view.kind === "list") {
-        if (!view.entity) return c.json(screens.list(viewId));
+        if (!view.entity) return c.json(screens.list(viewId, viewerOf(actor)));
         const canRead = engine.canOperate(view.entity, "read", actor);
         if (!canRead.allowed) {
           return sendProblem(c, 403, canRead.code ?? "PERMISSION_DENIED", listDenial(canRead));
         }
-        return c.json(screens.list(viewId));
+        return c.json(screens.list(viewId, viewerOf(actor)));
       }
       if (view.entity) {
         const decision = engine.canOperate(view.entity, "create", actor);
@@ -453,7 +469,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
           return sendProblem(c, 403, decision.code ?? "PERMISSION_DENIED", decision.reason);
         }
       }
-      return c.json(screens.form(viewId));
+      return c.json(screens.form(viewId, undefined, viewerOf(actor)));
     });
 
     app.get("/screens/:viewId/:id", async (c) => {
@@ -474,7 +490,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
         return sendProblem(c, 403, readCheck.code ?? "PERMISSION_DENIED", readCheck.reason);
       }
       const version = typeof record.version === "number" ? record.version : 1;
-      return c.json(screens.form(viewId, { id, data: record, version }));
+      return c.json(screens.form(viewId, { id, data: record, version }, viewerOf(actor)));
     });
   }
 

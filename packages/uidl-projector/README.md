@@ -41,6 +41,27 @@ What it maps:
 | A form view, or an entity with none | Create form; edit form for a given record |
 | Workflow transitions | Buttons that show only in the states they leave from |
 | Actions without input | Header buttons |
-| `navigation` | A shell (sidebar and top bar) around every screen |
+| `navigation` | A shell (sidebar and top bar) around every screen, filtered for the viewer's roles |
 
 The projector does no I/O and evaluates nothing: the host computes the KPIs and passes them in.
+
+## Navigation and landing (ADR-0052)
+
+A `navigation` entry is a view id, shown to every role, or an object that names the roles that
+see it:
+
+```json
+"navigation": [{ "view": "approvals", "roles": ["manager"] }, "requests", "home"]
+```
+
+Pass the caller's roles as the last argument of `list`, `form`, or `dashboard` and the shell
+lists only the entries that caller sees. `navigation(viewer)` returns those items, and
+`landing(viewer)` returns the first one, which is where the caller lands; the hosts in this
+repository answer it as `landing` on `GET /screens`. Without a viewer every entry is listed. The
+filter is presentation: the host still authorizes each screen by the entity's permissions.
+
+```ts
+const viewer = { roles: actor.roles };
+projector.landing(viewer); // { view: "approvals", route: "/approvals" } for a manager
+projector.list("requests", viewer); // the shell shows only this viewer's entries
+```

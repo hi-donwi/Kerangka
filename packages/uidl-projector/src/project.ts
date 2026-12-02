@@ -15,7 +15,13 @@
  * the bridge can express is enough to compute, so the server evaluates it and this prints it.
  */
 
-import type { FieldDefinition, KIRDocument, PresentationPresetReference } from "@kerangka/compiler";
+import {
+  visibleNavigation,
+  type FieldDefinition,
+  type KIRDocument,
+  type NavigationViewer,
+  type PresentationPresetReference,
+} from "@kerangka/compiler";
 import {
   compileDashboardPage,
   compileFormPage,
@@ -42,6 +48,19 @@ export interface ProjectorOptions {
 }
 
 export type ScreenKind = "list" | "form" | "dashboard";
+
+/**
+ * Whom a screen is projected for. The viewer's roles filter the shell's navigation entries
+ * (ADR-0052) and authorize nothing: the host has already decided whether this viewer may open
+ * the screen. A screen projected without a viewer shows every entry.
+ */
+export type Viewer = NavigationViewer;
+
+/** One item of the shell's navigation: the view it opens and the route the shell links. */
+export interface NavigationItem {
+  view: string;
+  route: string;
+}
 
 export type ScreenView =
   | {
@@ -127,7 +146,7 @@ export class RecipeProjector {
    * The dashboard screen for a dashboard view, with one result per KPI in `kpis(viewId)`. The
    * values are the caller's: the host computed each over the records that caller may read.
    */
-  dashboard(viewId: string, results: KpiResult[]): Screen {
+  dashboard(viewId: string, results: KpiResult[], viewer?: Viewer): Screen {
     const view = this.require(viewId, "dashboard");
     const entries = this.kpis(viewId);
     if (results.length !== entries.length) {
@@ -147,11 +166,11 @@ export class RecipeProjector {
       { name: viewId, label: both(humanize(viewId)), kpis },
       { hostCapabilities: this.capabilities(), uiPolicy: { lang: this.lang }, docId: viewId }
     );
-    return this.inShell(this.withPresentationPreset({ ...document, route: view.route }, view.presentationPreset), view.route);
+    return this.inShell(this.withPresentationPreset({ ...document, route: view.route }, view.presentationPreset), view.route, viewer);
   }
 
   /** The list screen for a list view. */
-  list(viewId: string): Screen {
+  list(viewId: string, viewer?: Viewer): Screen {
     const view = this.require(viewId, "list");
     const entity = this.kir.entities[view.entity]!;
     const declared = (this.kir.views?.[viewId] ?? {}) as ViewDef;
@@ -178,7 +197,7 @@ export class RecipeProjector {
       rowOpenActions: [{ navigate: { route: { $bind: "event.route" } } }],
       createNewActions: formView ? [{ navigate: { route: `/${formView.id}/new` } }] : [],
     });
-    return this.inShell(this.withPresentationPreset({ ...document, route: view.route }, view.presentationPreset), `/${viewId}`);
+    return this.inShell(this.withPresentationPreset({ ...document, route: view.route }, view.presentationPreset), `/${viewId}`, viewer);
   }
 
   /**
@@ -186,7 +205,7 @@ export class RecipeProjector {
    * the record given. Its workflow transitions and its input-free actions become buttons that
    * `mutate` the record; each shows only in the states the transition leaves from.
    */
-  form(viewId: string, record?: RecordToEdit): Screen {
+  form(viewId: string, record?: RecordToEdit, viewer?: Viewer): Screen {
     const view = this.require(viewId, "form");
     const entity = this.kir.entities[view.entity]!;
     const declared = (this.kir.views?.[viewId] ?? {}) as ViewDef;
@@ -211,7 +230,7 @@ export class RecipeProjector {
       extraHeaderActions: record ? this.actionButtons(view.entity, entity) : [],
     });
     const route = record ? `/${viewId}/${record.id}` : `/${viewId}/new`;
-    return this.inShell(this.withPresentationPreset({ ...document, route }, view.presentationPreset), listView ? `/${listView.id}` : route);
+    return this.inShell(this.withPresentationPreset({ ...document, route }, view.presentationPreset), listView ? `/${listView.id}` : route, viewer);
   }
 
   // ------------------------------------------------------------------ internals
@@ -395,12 +414,30 @@ export class RecipeProjector {
       }));
   }
 
-  private inShell(document: Screen, currentRoute: string): Screen {
+  /**
+   * The navigation items a viewer sees, in the model's order (ADR-0052). Without a viewer every
+   * item is returned. An empty list means the shell has nothing to link for this viewer.
+   */
+  navigation(viewer?: Viewer): NavigationItem[] {
+    return visibleNavigation(this.kir.navigation, viewer).map(({ view }) => ({
+      view,
+      route: view === "home" ? "/" : `/${view}`,
+    }));
+  }
+
+  /**
+   * Where a viewer lands: the first navigation item it sees (ADR-0052), or none when the model
+   * declares no navigation or the viewer sees no entry. The host still authorizes the screen
+   * when it is requested.
+   */
+  landing(viewer: Viewer): NavigationItem | undefined {
+    return this.navigation(viewer)[0];
+  }
+
+  private inShell(document: Screen, currentRoute: string, viewer?: Viewer): Screen {
     const navigation = this.kir.navigation;
     if (!Array.isArray(navigation) || navigation.length === 0) return document;
-    const items = navigation
-      .filter((id): id is string => typeof id === "string")
-      .map((id) => ({ id, label: both(humanize(id)), route: id === "home" ? "/" : `/${id}` }));
+    const items = this.navigation(viewer).map(({ view, route }) => ({ id: view, label: both(humanize(view)), route }));
     const meta: ShellMeta = {
       name: this.kir.app,
       title: both(String(this.kir.meta?.title ?? humanize(this.kir.app))),

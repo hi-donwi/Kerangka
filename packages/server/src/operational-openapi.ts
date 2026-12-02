@@ -498,7 +498,9 @@ const ROUTE_SPECS: Array<Omit<OperationalRoute, "pattern">> = [
     summary: "List the screens compiled per request through UIDL page recipes",
     description:
       "Each dashboard view, and one list screen and one form screen per entity view (declared or " +
-      "scaffolded), compiled through uidl-runtime's recipes when asked for (ADR-0045).",
+      "scaffolded), compiled through uidl-runtime's recipes when asked for (ADR-0045). `landing` is " +
+      "the first navigation entry the caller's roles see (ADR-0052), or null when it sees none; " +
+      "opening it is still authorized by the entity's permissions.",
     document: { included: true }
   },
   {
@@ -662,6 +664,17 @@ export function operationalOpenAPI(withQueues: boolean): {
                       route: { type: "string" }
                     }
                   }
+                },
+                landing: {
+                  description: "Where the caller lands: its first visible navigation entry (ADR-0052).",
+                  oneOf: [
+                    {
+                      type: "object",
+                      required: ["view", "route"],
+                      properties: { view: { type: "string" }, route: { type: "string" } }
+                    },
+                    { type: "null" }
+                  ]
                 }
               }
             }
