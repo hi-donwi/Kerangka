@@ -169,7 +169,33 @@ export type JourneyDraftOperation =
     }
   | { op: "journeyRemoveLink"; journey: string; link: string };
 
+/** A validation rule as the canvas edits it: the plain-expression form only. */
+export interface RuleInput {
+  id: string;
+  field?: string;
+  check: string;
+  message: string;
+}
+
+/** The CRUD operations an entity's access block grants. */
+export type PermissionOperation = "create" | "read" | "update" | "delete";
+
+/**
+ * Who may run one operation: a list of roles, or a condition per role. An empty list
+ * means nobody may.
+ */
+export type PermissionGrant = string[] | Record<string, string>;
+
+/** Table, column, rule, and access edits the data and API canvases propose. */
+export type EntityDraftOperation =
+  | { op: "addEntity"; entity: string; fields: Record<string, FieldDefinitionInput> }
+  | { op: "removeEntityField"; entity: string; field: string }
+  | { op: "setEntityRule"; entity: string; rule: RuleInput }
+  | { op: "removeEntityRule"; entity: string; rule: string }
+  | { op: "setEntityPermission"; entity: string; operation: PermissionOperation; grant: PermissionGrant };
+
 export type DraftOperation =
+  | EntityDraftOperation
   | { op: "addEntityField"; entity: string; field: string; definition: FieldDefinitionInput }
   | { op: "setEntityField"; entity: string; field: string; definition: FieldDefinitionInput }
   | { op: "setFormSections"; view: string; sections: string[][]; sectionTitles: string[] }

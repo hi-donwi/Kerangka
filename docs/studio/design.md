@@ -1,34 +1,49 @@
 # Studio Console Design
 
-The console is a restrained engineering workbench, not an application-dashboard template.
-Use a warm paper surface, charcoal text/rail, and a dark rust accent. The source explorer,
-inspector, projection tabs, and diagnostics are the hierarchy; no decorative KPI cards,
-gradients, remote fonts, or generic marketing header. UIDL preview keeps the runtime's
-presentation styles in its own frame rather than leaking them into the console.
+The console is a set of node canvases in the manner of a workflow editor, not an
+application-dashboard template. A top bar holds the canvas switch and the draft toolbar; each
+canvas is a graph surface with a details panel beside it. The cards on a canvas are real
+model constructs (screens, endpoint groups, tables, request steps), never decoration. There
+are no KPI cards, gradients, remote fonts, or marketing headers. The UIDL preview keeps the
+runtime's presentation styles in its own frame rather than leaking them into the console.
 
 | Role | Value / rule |
 |---|---|
-| Canvas / surface | `#f5f2eb` / `#fffdf8` |
-| Text / muted | `#27251f` / `#625b50` on light surfaces |
-| Rail | `#27251f` with `#fffdf8` text |
-| Accent / focus | `#a33819`, always paired with light surface/text |
-| Border | `#d9d2c6`; focus/active state also uses text and a strong outline |
-| Type | System sans for navigation/content; system monospace for code, counts, and IDs |
-| Density | 4px primitive spacing scale; semantic panel/control/code tokens |
-| Shape | Small radius, thin dividers; no interchangeable rounded-card grid |
-| Touch | Primary controls at least 44px; minimum controls 24px |
+| Ground / surface | `#f4f1ea` / `#ffffff`, with `#efe9df` for sunken and selected rows |
+| Text / muted | `#1c1b19` / `#5f5a51` on light surfaces |
+| Working colour | Deep teal `#0b6e64` (soft `#d5ebe6`) for selection, primary actions, and tables |
+| Attention | Burnt orange `#a34a00` for drafts and warnings; red `#b42318` for errors and refusals |
+| Card kinds | Blue `#2456c7` for screens, purple `#6a3fc0` for the API, teal for tables |
+| Border | `#d8d1c4`; focus and selection also use a strong outline and text, never colour alone |
+| Type | System sans for navigation and content; system monospace for paths, SQL, ids, and counts |
+| Shape | 8px radius on cards and panels, thin dividers, a dotted canvas background |
+| Status | Textual badges only: `WRITABLE`, `READ-ONLY`, `ERROR`, `WARN`, `INFO`, `PASS`, `FAIL` |
 
-Declare raw values only in primitive CSS tokens. Semantic tokens reference them; components
-consume semantic/component tokens. Foreground/accent pairs must meet 4.5:1 for normal text;
-verify those pairs alongside keyboard/browser tests. Color is never the only state cue.
+Declare raw values only as custom properties at the root; components consume them. Text and
+accent pairs must meet 4.5:1 for normal text. Icons are inline stroke SVGs with a text label
+or an accessible name; there are no emoji, icon fonts, or remote images, because the page's
+Content Security Policy loads nothing from another origin.
 
-At desktop width use explorer + flexible inspector, with diagnostics below the inspector.
-At narrow widths stack the explorer and inspector, bound the explorer's scroll area, and
-keep code scrolling inside a labelled focusable region. No page-wide horizontal overflow
-at 320px; long filenames and pointers must wrap or truncate without changing source data.
-Source rendering uses a few text nodes, not a DOM node per line in a 512 KiB source.
+## Layout
 
-Loading, missing access, invalid access, missing selection, invalid source, stale refresh,
-no diagnostics, unsupported preview, and empty model states have explicit text. Selection
-uses buttons and labelled tabs; diagnostics open the correct source/line. No business
-mutation or source-save control is presented in P1.
+At desktop width each canvas fills the space between the top bar and a 360px details panel.
+The API flow canvas adds a 260px endpoint list on its left and a test runner below the
+graph. Below 1100px the API flow details panel moves under the graph; below 900px every
+canvas stacks its panels below the graph and the endpoint list becomes a bounded scroll
+area; below 480px the top bar and the toolbar wrap. There is no page-wide horizontal
+overflow at 320px. Long paths wrap rather than truncate, so two action endpoints are never
+shown as the same text.
+
+Every card on a canvas is also reachable without the pointer: each canvas has a chip list of
+its cards (and the API flow canvas a numbered step list) as plain buttons, and selecting one
+opens the same details panel as clicking the card. Canvas controls (zoom and fit) come from
+the graph library and keep their accessible names.
+
+## States
+
+Loading, missing access, invalid access, a failed load, an empty model, a canvas with no
+cards, a selection with nothing to edit, and a read-only host each have explicit text. Draft
+state is always visible in the toolbar: the number of unsaved changes, undo and redo, the
+problem count, and a Save control that is disabled unless the host is writable and a draft
+exists. A save that loses to an outside change opens a conflict panel that shows both
+versions and makes the author choose; nothing is overwritten silently.

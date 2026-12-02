@@ -13,3 +13,9 @@ export type EditorPositions = EditorState["positions"];
 export const workflowKey = (entity: string, state: string): string => `workflow:${entity}:${state}`;
 
 export const journeyKey = (journey: string, step: string): string => `journey:${journey}:${step}`;
+
+/** A card on the system map: a screen, an API group, or a table, already prefixed by kind. */
+export const mapKey = (node: string): string => `map:${node}`;
+
+/** A table card on the data canvas. */
+export const tableKey = (entity: string): string => `erd:${entity}`;

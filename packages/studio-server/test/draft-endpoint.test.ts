@@ -215,6 +215,35 @@ describe("Studio draft endpoint", () => {
     expect(await onDisk()).toBe(model);
   });
 
+  it("applies table, rule, and access edits and refuses a malformed one", async () => {
+    const before = await revision();
+    const response = await post({
+      expectedRevision: before,
+      operations: [
+        { op: "addEntity", entity: "Comment", fields: { id: "uuid!", body: "text!" } },
+        { op: "setEntityRule", entity: "Request", rule: { id: "days-cap", field: "days", check: "days <= 20", message: "At most 20 days" } },
+        { op: "setEntityPermission", entity: "Request", operation: "delete", grant: ["manager"] },
+      ],
+    });
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.applied).toEqual(["addEntity Comment", "setEntityRule Request.days-cap", "setEntityPermission Request.delete"]);
+    expect(body.inspection.entities.map((item: { name: string }) => item.name)).toContain("Comment");
+    expect(body.inspection.outputs.postgres).toContain("CREATE TABLE IF NOT EXISTS comment");
+    expect(await onDisk()).toBe(model);
+
+    for (const operation of [
+      { op: "addEntity", entity: "Comment", fields: {} },
+      { op: "setEntityRule", entity: "Request", rule: { id: "bad id!", check: "true", message: "x" } },
+      { op: "setEntityPermission", entity: "Request", operation: "approve", grant: [] },
+      { op: "removeEntityRule", entity: "Request" },
+    ]) {
+      const refused = await post({ expectedRevision: before, operations: [operation] });
+      expect(refused.status).toBe(422);
+      expect((await refused.json()).code).toBe("STUDIO_DRAFT_REQUEST");
+    }
+  });
+
   it("requires a capability, the right origin, and the POST method", async () => {
     const noCapability = await fetch(`${host.origin}/studio/api/draft`, {
       method: "POST",

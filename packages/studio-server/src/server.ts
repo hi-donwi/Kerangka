@@ -8,6 +8,7 @@ import {
   StudioError,
   sourcePath,
   type DraftOperation,
+  type EntityDraftOperation,
   type JourneyDraftOperation,
   type UidlDraftOperation,
   type DraftRequest,
@@ -23,6 +24,7 @@ import {
 import { openProject } from "./project.js";
 import { inspectProject } from "./inspection.js";
 import { applyDraftOperations, changedSources, overlaySources } from "./draft.js";
+import { ENTITY_OPERATIONS } from "./entity-edit.js";
 import { sourceRevision } from "./revision.js";
 import { saveSources } from "./save.js";
 import { runScenario } from "./scenario.js";
@@ -275,6 +277,74 @@ function parseUidlOperation(entry: Record<string, unknown>): UidlDraftOperation 
   return { op: "uidlRemoveNode", source, node };
 }
 
+const boundedString = (value: unknown, max: number): value is string =>
+  typeof value === "string" && value.length >= 1 && value.length <= max;
+
+function fieldDefinitionInput(value: unknown): FieldDefinitionInput {
+  if (typeof value === "string" && value.length <= DRAFT_DEFINITION) return value;
+  if (typeof value === "object" && value !== null && !Array.isArray(value) && JSON.stringify(value).length <= DRAFT_DEFINITION)
+    return value as Record<string, unknown>;
+  throw new StudioError("STUDIO_DRAFT_REQUEST");
+}
+
+/**
+ * Read one table, column, rule, or access operation from the request.
+ *
+ * Only the shape and the bounds are checked here. Whether the edit makes sense is the
+ * compiler's call, and it answers with diagnostics on the draft.
+ */
+function parseEntityOperation(entry: Record<string, unknown>): EntityDraftOperation {
+  const entity = entry.entity;
+  if (!boundedString(entity, 128)) throw new StudioError("STUDIO_DRAFT_REQUEST");
+  if (entry.op === "addEntity") {
+    const fields = entry.fields;
+    if (typeof fields !== "object" || fields === null || Array.isArray(fields)) throw new StudioError("STUDIO_DRAFT_REQUEST");
+    const names = Object.keys(fields);
+    if (names.length < 1 || names.length > 64) throw new StudioError("STUDIO_DRAFT_REQUEST");
+    const parsed: Record<string, FieldDefinitionInput> = {};
+    for (const name of names) {
+      if (!boundedString(name, 128)) throw new StudioError("STUDIO_DRAFT_REQUEST");
+      parsed[name] = fieldDefinitionInput((fields as Record<string, unknown>)[name]);
+    }
+    return { op: "addEntity", entity, fields: parsed };
+  }
+  if (entry.op === "removeEntityField") {
+    if (!boundedString(entry.field, 128)) throw new StudioError("STUDIO_DRAFT_REQUEST");
+    return { op: "removeEntityField", entity, field: entry.field };
+  }
+  if (entry.op === "removeEntityRule") {
+    if (!boundedString(entry.rule, 64)) throw new StudioError("STUDIO_DRAFT_REQUEST");
+    return { op: "removeEntityRule", entity, rule: entry.rule };
+  }
+  if (entry.op === "setEntityRule") {
+    const rule = entry.rule;
+    if (typeof rule !== "object" || rule === null || Array.isArray(rule)) throw new StudioError("STUDIO_DRAFT_REQUEST");
+    const { id, field, check, message } = rule as Record<string, unknown>;
+    if (!boundedString(id, 64) || !/^[A-Za-z0-9_-]+$/.test(id)) throw new StudioError("STUDIO_DRAFT_REQUEST");
+    if (!boundedString(check, 2048) || !boundedString(message, 512)) throw new StudioError("STUDIO_DRAFT_REQUEST");
+    if (field !== undefined && !boundedString(field, 128)) throw new StudioError("STUDIO_DRAFT_REQUEST");
+    return { op: "setEntityRule", entity, rule: field === undefined ? { id, check, message } : { id, field, check, message } };
+  }
+  if (entry.op !== "setEntityPermission") throw new StudioError("STUDIO_DRAFT_REQUEST");
+  const operation = entry.operation;
+  if (operation !== "create" && operation !== "read" && operation !== "update" && operation !== "delete")
+    throw new StudioError("STUDIO_DRAFT_REQUEST");
+  const grant = entry.grant;
+  if (Array.isArray(grant)) {
+    if (grant.length > 32 || !grant.every((role) => boundedString(role, 64))) throw new StudioError("STUDIO_DRAFT_REQUEST");
+    return { op: "setEntityPermission", entity, operation, grant: [...grant] as string[] };
+  }
+  if (typeof grant !== "object" || grant === null) throw new StudioError("STUDIO_DRAFT_REQUEST");
+  const conditions = Object.entries(grant as Record<string, unknown>);
+  if (conditions.length > 32) throw new StudioError("STUDIO_DRAFT_REQUEST");
+  const parsed: Record<string, string> = {};
+  for (const [role, condition] of conditions) {
+    if (!boundedString(role, 64) || !boundedString(condition, 2048)) throw new StudioError("STUDIO_DRAFT_REQUEST");
+    parsed[role] = condition;
+  }
+  return { op: "setEntityPermission", entity, operation, grant: parsed };
+}
+
 function parseDraftRequest(raw: string): DraftRequest {
   let value: unknown;
   try {
@@ -309,6 +379,10 @@ function parseDraftRequest(raw: string): DraftRequest {
     }
     if (typeof entry.op === "string" && entry.op.startsWith("journey")) {
       operations.push(parseJourneyOperation(entry));
+      continue;
+    }
+    if (typeof entry.op === "string" && ENTITY_OPERATIONS.has(entry.op as EntityDraftOperation["op"])) {
+      operations.push(parseEntityOperation(entry));
       continue;
     }
     if (entry.op !== "addEntityField" && entry.op !== "setEntityField") throw new StudioError("STUDIO_DRAFT_REQUEST");

@@ -1,15 +1,50 @@
 # Kerangka Studio
 
-Status: CP0 accepted on 2026-10-16. P1 supplies a local read-only workbench; see the
-[launch guide and verified boundary](read-only.md). P0 design acceptance and P1 local tests
-are not production-readiness or writable/shared-preview approval.
+Status: CP0 accepted on 2026-10-16. The console is now a set of node canvases (Map, Data,
+and API flow) over the same source bundle; see [The Canvas Console](#the-canvas-console)
+and the [launch guide and verified boundary](read-only.md). P0 design acceptance and local
+tests are not production-readiness or writable/shared-preview approval.
+
+## The Canvas Console
+
+Every canvas reads the compiler's own outputs for the open source bundle: the model, the
+generated OpenAPI document, and the generated PostgreSQL DDL. No canvas keeps a second copy
+of the model, and every edit is a draft operation applied by the host to the source text.
+A draft never touches disk; **Save** writes it only on a host launched writable, and only
+when the file on disk still has the revision the draft started from.
+
+| Canvas | Shows | Edits |
+|---|---|---|
+| Map | Screens, the API group each one calls, and the table behind it | None; opens the other canvases |
+| Data | Tables with columns, keys, generated system columns, and references | Add a table; add, change, or delete a column |
+| API flow | Each generated endpoint as steps (request, find record, access, state check, validate, change, respond) with the refusals each step can return | Access grants, transitions, and entity rules; a test runner sends a synthetic record and actor to the engine |
+| Frontend | Planned for phase 2: screens, page structure, and the isolated preview | None yet |
+| Automations | Planned for phase 3 | None yet |
+
+The draft operations behind those edits are `addEntity`, `addEntityField`, `setEntityField`,
+`removeEntityField`, `setEntityRule`, `removeEntityRule`, `setEntityPermission`, and
+`setTransition`. Each one is bounded and validated by the host before it is applied, and
+the compiler then checks the result; problems appear in the toolbar, and undo returns to
+the previous draft. Card positions are kept in the [editor layout](editor-layout.md).
+
+Known limits of this phase:
+
+- The test runner exercises transitions and actions only. The engine's scenario runner does
+  not execute generic create, read, update, or delete, and it does not enforce field rules.
+- A table cannot be deleted and a column cannot be renamed from the canvas. List-shaped
+  fields and YAML entries are edited in source; a YAML model opens read-only.
+- The previous workbench (source explorer, page designer, journey and workflow canvases,
+  and Context map) was removed with its browser tests. The server keeps its preview and
+  journey contracts. The Frontend canvas must restore the preview isolation browser tests
+  before it embeds the preview again.
 
 ## Decisions and Artifacts
 
 | Artifact | Purpose |
 |---|---|
 | [Read-only guide](read-only.md) | Launch, implemented profile, verification, and unsupported/remaining gates |
-| [Console design](design.md) | Workbench structure, tokens, responsiveness, and accessible states |
+| [Console design](design.md) | Canvas structure, tokens, responsiveness, and accessible states |
+| [Editor layout](editor-layout.md) | Where canvas card positions are kept and how they are revised |
 | [ADR-0049](../adr/0049-studio-is-an-authoring-host-not-a-second-engine.md) | Ownership, source-backed reuse audit, app/service boundaries, and graph strategy |
 | [Source-bundle contract](source-bundle.md) | Version, raw sources, page ownership, routes, revisions, and validation stages |
 | [JSON Schema](../../spec/studio/source-bundle.schema.json) | Offline structural authoring envelope, distinct from runtime/authorization validation |

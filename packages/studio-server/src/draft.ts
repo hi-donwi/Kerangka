@@ -22,6 +22,7 @@ import {
   type JsonNode,
 } from "./json-edit.js";
 import { journeyInternalErrors, parseJourney } from "./journey.js";
+import { applyEntityOperation, entityOperationLabel, isEntityOperation } from "./entity-edit.js";
 import { sourceRevision } from "./revision.js";
 import { uidlDocument } from "./uidl-document.js";
 
@@ -973,6 +974,15 @@ export function applyDraftOperations(
       continue;
     }
     const source = sources[snapshot.entry]!;
+    if (isEntityOperation(operation)) {
+      const editedText = applyEntityOperation(snapshot.entry, source, operation, diagnostics);
+      if (editedText !== undefined) {
+        sources[snapshot.entry] = { format: "json", text: editedText };
+        edited.add(snapshot.entry);
+        applied.push(entityOperationLabel(operation));
+      }
+      continue;
+    }
     if (operation.op === "setTransition") {
       const editedText = applyTransition(
         snapshot.entry,

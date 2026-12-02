@@ -1,10 +1,12 @@
 # Read-Only Studio (P1)
 
-P1 provides a local source/entity/screen explorer, sanitized source-linked diagnostics,
-projected OpenAPI/PostgreSQL/SQLite output, a static synthetic UIDL preview, and a
-metadata-only Context map. It does not edit sources from the Context map, execute business
-actions there, apply SQL, install model packages, connect to an identity provider/database,
-or expose the modeled business API.
+The host serves the canvas console (Map, Data, and API flow; see the
+[Studio overview](README.md#the-canvas-console)) over one operator-selected project, with
+sanitized diagnostics and the generated OpenAPI and PostgreSQL output. Launched without
+`--studio-writable` it never writes a source: edits stay drafts in the browser session. It does not
+apply SQL, install model packages, connect to an identity provider or database, or expose
+the modeled business API. The test runner on the API flow canvas calls the engine's
+scenario runner with a synthetic record and actor; it touches no store.
 
 ## Launch a Local Build
 
@@ -35,35 +37,24 @@ published in a registry release or deployed anywhere.
 
 ## Inspect Without Changing Files
 
-1. Select a source to read its exact JSON/YAML text. It is not normalized or saved.
-2. Select an entity to inspect fields, computed/required metadata, operation roles, guards,
-   and source pointers. These are model facts, not an authorization decision for Studio.
-3. Select REST API or a SQL dialect to read generated output. Endpoints are not mounted
-   and SQL is not applied.
-4. Select a screen to view generated/authored UIDL or its admitted read-only preview.
-5. Click a diagnostic to select the relative source and highlight its line where available.
-   Fix the file externally and use Refresh source. Failed refresh explicitly retains a
-   previous snapshot; it is not presented as a current successful build.
-6. Select **Context** to map declared pages, journeys, entity operations, entities, fields,
-   and relative source references. Choose Overview, Architecture, Journeys, Operations, or
-   Data model to change perspective. Select a node to inspect its declared details. Use a
-   source reference to return to that file in Pages.
+1. **Map** shows each screen, the API group it calls, and the table behind it. A link is
+   drawn only where the model says which entity a screen shows; nothing is linked by name.
+2. **Data** shows each table from the generated PostgreSQL DDL, including the system columns
+   the compiler adds, with keys and references. Select a column to read its definition.
+3. **API flow** lists the generated endpoints. Select one to see its steps and the refusal
+   each step can return. Endpoints are not mounted and SQL is not applied.
+4. On a transition or action endpoint, **Test** sends a synthetic record and actor to the
+   engine's scenario runner and shows `PASS` with the state change or `FAIL` with the code.
+5. The toolbar shows the compiler's problems for the current draft. Fix a file externally
+   and reload; a failed load is reported, not presented as a current successful build.
 
-The Context map is a local projection of Context Atlas snapshot schema 1.0. Its API view
-summarizes generated endpoint methods and paths, parameters, request fields, and response
-shapes. Page details summarize UIDL component types, element ids, event names, and routes.
-It contains inspection metadata and relative source paths only; it does not copy source
-text, UIDL prop values, state/data-source values, preview records, OpenAPI descriptions or
-examples, generated OpenAPI/SQL documents, or draft write handlers. Detailed REST and
-database contracts remain available in their existing Studio views.
+Edits on a read-only host are drafts: the host applies them to an in-memory copy of the
+source and recompiles it, and the toolbar counts them until they are undone or the page is
+reloaded. See [Context Atlas Studio examples](../../examples/context-atlas-examples.md) for
+API-only, web-only, and full-stack sample projects and local launch instructions.
 
-See [Context Atlas Studio examples](../../examples/context-atlas-examples.md) for API-only,
-web-only, and full-stack sample projects and local launch instructions.
-
-The desktop workbench and stacked narrow layout use the same source snapshot. Code is
-a labelled, keyboard-scrollable text region, not raw HTML or a node per source line.
-Unsupported selections/preview features have explicit source-only states; no source
-construct is silently rewritten to make the preview work.
+The desktop and stacked narrow layouts use the same source snapshot. A YAML entry opens
+read-only, from the inspection alone; no source construct is silently rewritten.
 
 ## Source and Inspection Boundaries
 
@@ -75,8 +66,10 @@ invalid UTF-8, excess depth/count/bytes, and more than 10000 visited entries fai
 The host is intended for the tested POSIX profile, not a Windows filesystem certification.
 
 Refreshes are coalesced to one job and cached by content revision for this host only.
-They are snapshots, not a live filesystem watch or a transactional multi-file save.
-Source writes, revision conflict resolution, undo/redo, and exports belong to later stages.
+They are snapshots, not a live filesystem watch. A read that arrives while a refresh is
+running receives that refresh's snapshot, so a file changed during it is seen on the next
+read; a draft started from the older snapshot is refused as stale and the console asks for
+a reload. Saving (on a writable host only) compares the revision before it writes.
 
 Inspection runs built trusted code in a separate process with a 5 s deadline, 128 MiB
 V8 heap ceiling, bounded input/output, sanitized environment, and no filesystem-write or
@@ -93,6 +86,10 @@ Diagnostics expose relative pointers/codes/positions, not raw process errors, st
 absolute host paths, or stack traces.
 
 ## Preview Boundary
+
+The canvas console does not embed the preview in this phase; the host still serves it, and
+this boundary applies when the Frontend canvas embeds it again. The browser tests that
+exercised it were removed with the previous console and must be restored first.
 
 The real pinned `uidl-runtime@0.1.8` renderer runs in an opaque frame with both iframe
 and response sandbox policy. The host uses public DocumentStateStore/DataAdapter seams,
@@ -136,10 +133,14 @@ Browser binaries stay in ignored node_modules; synthetic screenshots/traces stay
 ignored `.local/studio-test-results`. CI installs Chromium in its disposable environment
 and runs the same browser suite. A new remote CI result is not implied by local success.
 
-Tests cover source confinement/limits, auth/Host/Origin/write rejection, actual launcher
-and custom prefix, sanitized diagnostics, external-fix refresh, list/form rendering,
-opaque parent-DOM denial, blocked local-sink fetch, ignored forged messages, preview reload,
-unsupported network documents, keyboard navigation, color pairs, and 320px overflow.
+Unit and host tests cover source confinement/limits, auth/Host/Origin/write rejection,
+actual launcher and custom prefix, sanitized diagnostics, draft operations and their
+bounds, saves and revision conflicts, and the canvas projections against the compiler's
+real OpenAPI and DDL output. Browser tests cover access denial, the Map, Data, and API flow
+canvases, drafting without writing, the engine test runner, save and conflict recovery on a
+writable host, and 320px overflow. Preview isolation in the browser (opaque parent-DOM
+denial, blocked local-sink fetch, ignored forged messages, preview reload, and unsupported
+network documents) is not covered until the Frontend canvas restores those tests.
 The 50-entity/500-field/100-screen fixture passes functional inspection. That is not a
 30-sample p95 latency, memory, full WCAG, general-race, or production isolation certification.
 

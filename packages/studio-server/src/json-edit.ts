@@ -340,3 +340,23 @@ export function removeArrayItem(text: string, array: JsonNode, index: number): s
   if (lastComma < 0) return `${text.slice(0, open + 1)}${text.slice(close)}`;
   return `${text.slice(0, open + 1 + lastComma)}${text.slice(item.end)}`;
 }
+
+/**
+ * Remove one key from a JSON object, keeping the author's formatting.
+ *
+ * A key in the middle takes its separator and the space up to the next key with it,
+ * so the next key keeps its place. The last key takes the comma before it.
+ */
+export function removeEntry(text: string, node: JsonNode, key: string): string {
+  if (node.kind !== "object") throw new JsonEditError("Remove target is not a JSON object");
+  const index = node.entries.findIndex((entry) => entry.key === key);
+  if (index < 0) throw new JsonEditError("No such object key");
+  const entry = node.entries[index]!;
+  if (node.entries.length === 1) {
+    return `${text.slice(0, node.start + 1)}${text.slice(node.end - 1)}`;
+  }
+  const next = node.entries[index + 1];
+  if (next) return `${text.slice(0, entry.start)}${text.slice(next.start)}`;
+  const previous = node.entries[index - 1]!;
+  return `${text.slice(0, previous.end)}${text.slice(entry.end)}`;
+}

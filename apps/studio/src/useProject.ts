@@ -1,0 +1,192 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type {
+  DraftOperation,
+  SourceText,
+  StudioDiagnostic,
+  StudioResponse,
+} from "../../../packages/studio-server/src/contracts.js";
+import { StudioConflict, StudioSaveRefused, readProject, saveProject, submitDraft } from "./studio-api";
+import { canRedo, canUndo, current, openHistory, pendingEdits, push, rebase, redo, undo, type History } from "./model/history";
+
+export type Notice = { tone: "ok" | "warn" | "error"; text: string } | null;
+
+/** A save that lost to a change on disk: both versions are kept until the author picks one. */
+export interface SaveConflict {
+  revision: string;
+  mine: Record<string, SourceText>;
+  theirs: Record<string, SourceText>;
+}
+
+export interface Project {
+  token: string;
+  setToken: (token: string) => void;
+  loading: boolean;
+  loadError: string | null;
+  response: StudioResponse | null;
+  writable: boolean;
+  busy: boolean;
+  notice: Notice;
+  dismissNotice: () => void;
+  saveProblems: StudioDiagnostic[];
+  conflict: SaveConflict | null;
+  pending: number;
+  canUndo: boolean;
+  canRedo: boolean;
+  undoLabel?: string;
+  redoLabel?: string;
+  apply: (label: string, operations: DraftOperation[]) => Promise<boolean>;
+  undo: () => void;
+  redo: () => void;
+  save: () => Promise<void>;
+  reload: () => void;
+  keepDisk: () => void;
+  keepMine: () => void;
+}
+
+const errorText = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
+
+export function useProject(): Project {
+  const [token, setToken] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get("token") ?? "");
+  const [history, setHistory] = useState<History | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<Notice>(null);
+  const [saveProblems, setSaveProblems] = useState<StudioDiagnostic[]>([]);
+  const [conflict, setConflict] = useState<SaveConflict | null>(null);
+  const [refresh, setRefresh] = useState(0);
+  const historyRef = useRef<History | null>(null);
+  historyRef.current = history;
+
+  useEffect(() => {
+    if (!token) return;
+    const controller = new AbortController();
+    setLoading(true);
+    setLoadError(null);
+    readProject(token, controller.signal)
+      .then((response) => {
+        if (controller.signal.aborted) return;
+        setHistory(openHistory(response));
+        setLoading(false);
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        setLoadError(errorText(error, "The project could not be read."));
+        setLoading(false);
+      });
+    return () => controller.abort();
+  }, [token, refresh]);
+
+  const apply = useCallback(
+    async (label: string, operations: DraftOperation[]): Promise<boolean> => {
+      const state = historyRef.current;
+      if (!state || busy) return false;
+      const shown = current(state).response;
+      const draftOnTop = shown.bundle.revision !== state.baseRevision;
+      setBusy(true);
+      setNotice(null);
+      try {
+        const next = await submitDraft(token, {
+          expectedRevision: state.baseRevision,
+          operations,
+          ...(draftOnTop ? { sources: shown.bundle.sources } : {}),
+        });
+        const errors = next.diagnostics.filter((item) => item.severity === "error");
+        if (next.applied.length === 0) {
+          setNotice({ tone: "error", text: errors[0]?.message ?? "The change was not applied." });
+          return false;
+        }
+        setHistory((value) => (value ? push(value, { label, response: next }) : value));
+        setNotice(
+          errors.length
+            ? { tone: "warn", text: `${label}: applied, but the model now has ${errors.length} problem${errors.length === 1 ? "" : "s"}.` }
+            : null,
+        );
+        return true;
+      } catch (error) {
+        if (error instanceof StudioConflict) {
+          setNotice({ tone: "error", text: "The file changed on disk since it was opened. Reload to continue." });
+        } else {
+          setNotice({ tone: "error", text: errorText(error, "The change could not be applied.") });
+        }
+        return false;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [busy, token],
+  );
+
+  const save = useCallback(async () => {
+    const state = historyRef.current;
+    if (!state || busy) return;
+    const shown = current(state).response;
+    setBusy(true);
+    setNotice(null);
+    setSaveProblems([]);
+    try {
+      const saved = await saveProject(token, { expectedRevision: state.baseRevision, sources: shown.bundle.sources });
+      setHistory(rebase(saved));
+      setConflict(null);
+      setNotice({ tone: "ok", text: saved.saved.length ? `Saved ${saved.saved.join(", ")} to disk.` : "Nothing to save." });
+    } catch (error) {
+      if (error instanceof StudioConflict) {
+        setConflict({ revision: error.revision, mine: shown.bundle.sources, theirs: error.sources ?? {} });
+      } else if (error instanceof StudioSaveRefused) {
+        setSaveProblems(error.diagnostics);
+        setNotice({ tone: "error", text: "Not saved: the model does not compile. Fix the problems listed, then save again." });
+      } else {
+        setNotice({ tone: "error", text: errorText(error, "The draft could not be saved.") });
+      }
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, token]);
+
+  const reload = useCallback(() => {
+    setConflict(null);
+    setNotice(null);
+    setSaveProblems([]);
+    setRefresh((value) => value + 1);
+  }, []);
+
+  const keepDisk = useCallback(() => {
+    reload();
+    setNotice({ tone: "ok", text: "The file on disk was kept. Your draft was discarded." });
+  }, [reload]);
+
+  // Keep the draft and take the disk revision as the new base: the next save then
+  // replaces the file on disk, which is what the author chose.
+  const keepMine = useCallback(() => {
+    setHistory((value) => (value && conflict ? { ...value, baseRevision: conflict.revision } : value));
+    setConflict(null);
+    setNotice({ tone: "warn", text: "Your draft was kept. Saving now replaces the file on disk." });
+  }, [conflict]);
+
+  const shown = history ? current(history) : null;
+  return {
+    token,
+    setToken,
+    loading,
+    loadError,
+    response: shown?.response ?? null,
+    writable: shown?.response.writable === true,
+    busy,
+    notice,
+    dismissNotice: () => setNotice(null),
+    saveProblems,
+    conflict,
+    pending: history ? pendingEdits(history) : 0,
+    canUndo: history ? canUndo(history) : false,
+    canRedo: history ? canRedo(history) : false,
+    undoLabel: history && canUndo(history) ? history.entries[history.index]!.label : undefined,
+    redoLabel: history && canRedo(history) ? history.entries[history.index + 1]!.label : undefined,
+    apply,
+    undo: () => setHistory((value) => (value ? undo(value) : value)),
+    redo: () => setHistory((value) => (value ? redo(value) : value)),
+    save,
+    reload,
+    keepDisk,
+    keepMine,
+  };
+}

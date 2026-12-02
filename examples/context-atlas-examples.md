@@ -19,25 +19,26 @@ node packages/cli/dist/bin/kerangka.js studio examples/context-atlas-web-only --
 node packages/cli/dist/bin/kerangka.js studio examples/context-atlas-full-stack --port 8080
 ```
 
-Open the private local launch link printed by the command, select **Context**, then choose
-the view for that project. Stop the host before launching another example.
+Open the private local launch link printed by the command, then switch between the **Map**,
+**Data**, and **API flow** canvases. Stop the host before launching another example.
 
 ## What each example shows
 
-| Example | Context views | What to inspect |
+| Example | Canvases | What to inspect |
 |---|---|---|
-| `context-atlas-api-only/` | Overview, Architecture, API, Data model | Generated HTTP methods and paths, query/path parameters, request fields, response shapes, model actions, and entity relationships. |
-| `context-atlas-web-only/` | Overview, Architecture | The authored `/guide` UIDL page and its nested component types, stable element ids, and relative source reference. |
-| `context-atlas-full-stack/` | Overview, Architecture, Request review, API, Data model | Generated list/form UIDL, a declared page-to-workflow journey, REST endpoints, entity fields, and action-to-endpoint relationships. |
+| `context-atlas-api-only/` | Map, Data, API flow | Generated HTTP methods and paths, each endpoint's steps and refusals, model actions, and the table behind them. |
+| `context-atlas-web-only/` | Map | The authored `/guide` UIDL page as a screen with no API or table behind it. |
+| `context-atlas-full-stack/` | Map, Data, API flow | Generated list and form screens linked to the REST endpoints they call and the table those endpoints store. |
 
-Studio builds the Context map from its current inspection result. The API view summarizes
+Studio builds every canvas from its current inspection result. The API flow canvas reads
 Kerangka's generated OpenAPI document; arbitrary external OpenAPI imports and arbitrary
-source-code scanning are not enabled by these examples.
+source-code scanning are not enabled by these examples. The full-stack example's journey
+file currently reports one journey diagnostic in the toolbar; journeys are not drawn on a
+canvas in this phase.
 
 ## Privacy boundary
 
-The public files here are reproducible examples only. A Context snapshot is assembled in
-the local Studio process from inspected metadata. It omits source text, UIDL prop values,
-state and data-source values, OpenAPI descriptions and examples, preview records, and raw
-generated OpenAPI or SQL. Keep real project snapshots in the project's approved private
-context storage.
+The public files here are reproducible examples only. Studio reads a project
+in the local process only and sends its source, generated OpenAPI, and SQL to the browser
+tab that holds the launch link; it publishes nothing. Keep real projects and any notes about
+them in the project's approved private context storage.

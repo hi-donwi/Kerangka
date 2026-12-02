@@ -24,7 +24,8 @@ never be read as an authored source or appear in `bundle.sources`.
   "kind": "kerangka.studio.editor",
   "version": "0.1",
   "positions": {
-    "workflow:Request:draft": { "x": 40, "y": 80 }
+    "map:table:Request": { "x": 680, "y": 0 },
+    "erd:Request": { "x": 40, "y": 80 }
   }
 }
 ```
@@ -34,9 +35,20 @@ each 1–256 characters, each value exactly `{ x, y }` with finite coordinates w
 ±1,000,000. The `__proto__`, `constructor`, and `prototype` keys are refused. The whole
 file is at most 256 KiB.
 
-Keys are canvas-scoped so one id cannot mean two cards: `workflow:<entity>:<state>` and
-`journey:<journey-id>:<step-id>` (see `apps/studio/src/layout-keys.ts`). A new canvas view
-must add a namespace rather than reuse a bare source id.
+Keys are canvas-scoped so one id cannot mean two cards (see `apps/studio/src/layout-keys.ts`):
+
+| Key | Card |
+|---|---|
+| `map:screen:<screen-id>` | A screen on the Map canvas |
+| `map:api:<entity>` | An API group on the Map canvas |
+| `map:table:<entity>` | A table on the Map canvas |
+| `erd:<entity>` | A table on the Data canvas |
+| `workflow:<entity>:<state>` | A workflow state (reserved for a later canvas) |
+| `journey:<journey-id>:<step-id>` | A journey step (reserved for a later canvas) |
+
+The API flow canvas lays out its steps from the endpoint itself and stores no positions.
+A new canvas view must add a namespace rather than reuse a bare source id. Keys that no
+canvas reads any more are kept as written; the 2,000-key bound applies to all of them.
 
 ## Revision and concurrency
 
