@@ -53,6 +53,10 @@ All notable changes to this project are documented here. The format follows
   where it used to print SQL that fails. `--check-destructive` now stops before any file is
   written or any script is printed.
 
+### Fixed
+- **`kerangka --version` reports the installed version.** The CLI read its version from a constant
+  that still said 0.1.0 after the 0.1.1 release; it now reads `packages/cli/package.json`.
+
 ### Security
 - **Hono request context is host-owned (KX-01, ADR-0047).** `resolveContext(request)` provides the
   verified actor and tenant once per data request. Context headers and `?tenantId=` are ignored
