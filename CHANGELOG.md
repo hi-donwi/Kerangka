@@ -41,6 +41,18 @@ All notable changes to this project are documented here. The format follows
   pointers. A run target, a listener, or a connector the model lacks is marked. The canvas is
   read-only and runs nothing.
 
+### Changed
+- **Generated SQL quotes every identifier.** `generateDDL` and `kerangka db diff` quote table,
+  column, constraint, index, and schema names, and escape string defaults, so a name that is a
+  reserved word or carries a quote cannot change the statement. SQLite output no longer adds
+  `CASCADE` to `DROP TABLE`, and `today()` and `now()` defaults map to each dialect's own
+  expression.
+- **`kerangka db diff` refuses SQLite migrations SQLite cannot run.** Changing a column's type or
+  nullability, or adding a required column without a default or with a dynamic default, needs a
+  table rebuild; the command now stops with `UNSUPPORTED_SQL_MIGRATION` and writes nothing,
+  where it used to print SQL that fails. `--check-destructive` now stops before any file is
+  written or any script is printed.
+
 ### Security
 - **Hono request context is host-owned (KX-01, ADR-0047).** `resolveContext(request)` provides the
   verified actor and tenant once per data request. Context headers and `?tenantId=` are ignored
