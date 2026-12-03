@@ -18,12 +18,14 @@ import {
   insertEntry,
   parseJson,
   removeArrayItem,
+  removeEntry,
   setValue,
   type JsonNode,
 } from "./json-edit.js";
 import { journeyInternalErrors, parseJourney } from "./journey.js";
 import { applyEntityOperation, entityOperationLabel, isEntityOperation } from "./entity-edit.js";
 import { applyNavigation } from "./navigation-edit.js";
+import { applyListLayout } from "./view-edit.js";
 import { sourceRevision } from "./revision.js";
 import { uidlDocument } from "./uidl-document.js";
 
@@ -149,6 +151,15 @@ function applyFormSections(
       message: `Form section refers to a field that is not on '${entity}': ${missing.join(", ")}.`,
     });
     return undefined;
+  }
+  if (sections.length === 0) {
+    // Back to the default layout: drop both keys, keeping every other byte.
+    let text = source.text;
+    for (const key of ["sections", "sectionTitles"]) {
+      const current = findPath(parseJson(text), ["views", view]);
+      if (current && current.kind === "object" && current.entries.some((item) => item.key === key)) text = removeEntry(text, current, key);
+    }
+    return text;
   }
   const sectionsJson = JSON.stringify(sections);
   const titlesJson = JSON.stringify(sectionTitles);
@@ -990,6 +1001,15 @@ export function applyDraftOperations(
         sources[snapshot.entry] = { format: "json", text: editedText };
         edited.add(snapshot.entry);
         applied.push("setNavigation");
+      }
+      continue;
+    }
+    if (operation.op === "setListColumns" || operation.op === "setListOpen") {
+      const editedText = applyListLayout(snapshot.entry, source, operation, diagnostics);
+      if (editedText !== undefined) {
+        sources[snapshot.entry] = { format: "json", text: editedText };
+        edited.add(snapshot.entry);
+        applied.push(`${operation.op} ${operation.view}`);
       }
       continue;
     }

@@ -27,6 +27,12 @@ All notable changes to this project are documented here. The format follows
   (`ScreenInfo.roleDocuments`, `Inspection.rolePreview`) only when an entry is filtered by
   role, within a fixed budget. Every screen the projector draws for the shipped examples is
   tested against the preview's safe catalog, and the preview isolation browser tests run again.
+- **Studio page structure.** The Frontend canvas's screen details edit a list's columns (add,
+  remove, reorder) and the form a row opens, and a form's sections: rename a section, move a
+  field between sections, into a new one, or off the form, and order fields within a section.
+  The new `setListColumns` and `setListOpen` draft operations write one key of the view, and
+  `setFormSections` with no sections removes `sections` and `sectionTitles`, so each part can
+  return to the projector's default.
 
 ### Security
 - **Hono request context is host-owned (KX-01, ADR-0047).** `resolveContext(request)` provides the

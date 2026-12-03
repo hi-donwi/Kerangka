@@ -70,6 +70,11 @@ export interface ModelView {
   entity?: string;
   /** The form view a list opens its rows in, when the list names one. */
   open?: string;
+  /** A list's declared columns, in order. Absent when the list shows its default columns. */
+  columns?: string[];
+  /** A form's declared sections and their titles. Absent when the form shows every field. */
+  sections?: string[][];
+  sectionTitles?: string[];
 }
 
 export interface Model {
@@ -165,15 +170,27 @@ function readEntity(name: string, value: unknown): ModelEntity {
   };
 }
 
+/** The strings of a list, or undefined when the value is not a list. */
+const stringList = (value: unknown): string[] | undefined => (Array.isArray(value) ? strings(value) : undefined);
+
 function readViews(value: unknown): ModelView[] {
   if (!isRecord(value)) return [];
   return Object.entries(value).map(([name, item]) => {
     const view = isRecord(item) ? item : {};
     for (const kind of ["list", "form", "dashboard"] as const) {
-      if (view[kind] !== undefined) {
-        const entity = typeof view[kind] === "string" ? (view[kind] as string) : undefined;
-        return typeof view.open === "string" ? { name, kind, entity, open: view.open } : { name, kind, entity };
+      if (view[kind] === undefined) continue;
+      const entity = typeof view[kind] === "string" ? (view[kind] as string) : undefined;
+      const read: ModelView = { name, kind, entity };
+      if (kind === "list") {
+        if (typeof view.open === "string") read.open = view.open;
+        const columns = stringList(view.columns);
+        if (columns) read.columns = columns;
       }
+      if (kind === "form" && Array.isArray(view.sections)) {
+        read.sections = view.sections.map((section) => stringList(section) ?? []);
+        read.sectionTitles = stringList(view.sectionTitles) ?? [];
+      }
+      return read;
     }
     return { name, kind: "other" as const };
   });

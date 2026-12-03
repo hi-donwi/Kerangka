@@ -231,6 +231,71 @@ describe("Studio draft endpoint", () => {
     expect(await onDisk()).toBe(model);
   });
 
+  it("edits a list's columns and the form it opens, and restores each default", async () => {
+    const before = await revision();
+    const edited = await post({
+      expectedRevision: before,
+      operations: [{ op: "setListColumns", view: "requests", columns: ["status", "title"] }],
+    });
+    expect(edited.status).toBe(200);
+    const body = await edited.json();
+    expect(body.applied).toEqual(["setListColumns requests"]);
+    expect(body.bundle.sources[entry].text).toContain(
+      '"requests": { "list": "Request", "columns": ["status", "title"], "open": "request" },',
+    );
+    const list = body.inspection.screens.find((item: { label: string }) => item.label === "requests");
+    // The regenerated list shows the chosen columns, in order.
+    const columns = [...JSON.stringify(list.document).matchAll(/"columns":\[(.*?)\]/g)].map((match) => match[1]).join();
+    expect([...columns.matchAll(/"key":"(\w+)"/g)].map((match) => match[1])).toEqual(["status", "title"]);
+
+    const reset = await post({
+      expectedRevision: before,
+      operations: [
+        { op: "setListColumns", view: "requests", columns: [] },
+        { op: "setListOpen", view: "requests", open: null },
+        { op: "setFormSections", view: "request", sections: [], sectionTitles: [] },
+      ],
+    });
+    const restored = await reset.json();
+    expect(restored.applied).toEqual(["setListColumns requests", "setListOpen requests", "setFormSections request"]);
+    const text = restored.bundle.sources[entry].text as string;
+    expect(text).toContain('"requests": { "list": "Request" },\n    "request": { "form": "Request" }\n');
+    expect(restored.diagnostics.filter((item: { severity: string }) => item.severity === "error")).toEqual([]);
+
+    const reopened = await post({
+      expectedRevision: before,
+      operations: [{ op: "setListOpen", view: "requests", open: "request" }],
+    });
+    expect((await reopened.json()).applied).toEqual(["setListOpen requests"]);
+    expect(await onDisk()).toBe(model);
+  });
+
+  it("refuses a column or a form the list cannot use", async () => {
+    const before = await revision();
+    for (const [operation, code] of [
+      [{ op: "setListColumns", view: "requests", columns: ["missing"] }, "STUDIO_FIELD_MISSING"],
+      [{ op: "setListOpen", view: "requests", open: "requests" }, "STUDIO_OPERATION_TARGET"],
+      [{ op: "setListColumns", view: "request", columns: ["title"] }, "STUDIO_OPERATION_TARGET"],
+    ] as const) {
+      const response = await post({ expectedRevision: before, operations: [operation] });
+      expect(response.status).toBe(200);
+      const body = await response.json();
+      expect(body.applied).toEqual([]);
+      expect(body.diagnostics.map((item: { code: string }) => item.code)).toContain(code);
+    }
+    for (const operation of [
+      { op: "setListColumns", view: "requests", columns: ["title", "title"] },
+      { op: "setListColumns", view: "requests", columns: ["bad column"] },
+      { op: "setListOpen", view: "requests" },
+      { op: "setFormSections", view: "request", sections: [], sectionTitles: ["Orphan"] },
+    ]) {
+      const refused = await post({ expectedRevision: before, operations: [operation] });
+      expect(refused.status).toBe(422);
+      expect((await refused.json()).code).toBe("STUDIO_DRAFT_REQUEST");
+    }
+    expect(await onDisk()).toBe(model);
+  });
+
   it("applies table, rule, and access edits and refuses a malformed one", async () => {
     const before = await revision();
     const response = await post({

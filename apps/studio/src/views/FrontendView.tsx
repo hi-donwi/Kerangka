@@ -36,6 +36,7 @@ import {
   type FrontendFlow,
 } from "../model/frontend";
 import { Empty, PanelHeader, Tag, count } from "../ui";
+import { PageStructure } from "./PageStructure";
 import { PreviewFrame } from "./PreviewFrame";
 import type { Workspace } from "./workspace";
 
@@ -599,6 +600,7 @@ function ScreenDetails({ workspace, flow, screen }: { workspace: Workspace; flow
           </div>
         </section>
         <NavigationSection workspace={workspace} screen={screen} />
+        <PageStructure workspace={workspace} screen={screen} />
         {screen.kind === "form" ? <ActionsSection screen={screen} /> : null}
         {screen.entity ? (
           <button type="button" className="button" onClick={() => workspace.open("api", { entity: screen.entity })}>

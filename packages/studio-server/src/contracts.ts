@@ -222,7 +222,12 @@ export type DraftOperation =
   | EntityDraftOperation
   | { op: "addEntityField"; entity: string; field: string; definition: FieldDefinitionInput }
   | { op: "setEntityField"; entity: string; field: string; definition: FieldDefinitionInput }
+  /** Empty sections and titles remove both keys, so the form shows every field in model order. */
   | { op: "setFormSections"; view: string; sections: string[][]; sectionTitles: string[] }
+  /** An empty list removes `columns`, so the list shows its first five fields. */
+  | { op: "setListColumns"; view: string; columns: string[] }
+  /** A null `open` removes the key, so a row opens the entity's first form. */
+  | { op: "setListOpen"; view: string; open: string | null }
   | { op: "setTransition"; entity: string; transition: string; from: string[]; to: string; roles: string[]; when?: string }
   | { op: "setNavigation"; entries: NavigationEntryInput[] }
   | JourneyDraftOperation

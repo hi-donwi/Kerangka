@@ -714,6 +714,96 @@ textarea {
   color: var(--ink-2);
 }
 
+/* Page structure: a list's columns and a form's sections, edited in the screen details */
+
+.structure-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.structure-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+  background: var(--surface);
+}
+
+.structure-row code {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+
+.row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.row-actions select,
+.section > select,
+.form-actions select {
+  font-size: 12px;
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--ink);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.row-actions select {
+  max-width: 130px;
+}
+
+.structure-section {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 10px;
+}
+
+.structure-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+}
+
+.structure-title {
+  flex: 1;
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.structure-title input {
+  width: 100%;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.structure-title .callout-error {
+  margin: 0;
+  font-size: 12px;
+}
+
 /* Frontend preview: the isolated frame and the controls that pick what it draws */
 
 .preview-stage {

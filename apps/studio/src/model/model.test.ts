@@ -43,8 +43,14 @@ describe("model source", () => {
       when: "employeeId != actor.id",
     });
     expect(model.views).toEqual([
-      { name: "requests", kind: "list", entity: "Request", open: "request" },
-      { name: "request", kind: "form", entity: "Request" },
+      { name: "requests", kind: "list", entity: "Request", open: "request", columns: ["title", "employeeId", "days", "status"] },
+      {
+        name: "request",
+        kind: "form",
+        entity: "Request",
+        sections: [["employeeId", "title"], ["days"]],
+        sectionTitles: ["Identity", "Request"],
+      },
     ]);
     expect(model.navigation).toEqual([]);
   });

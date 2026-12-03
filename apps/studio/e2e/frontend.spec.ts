@@ -113,3 +113,66 @@ test("opens a screen picked on the Map in the Frontend canvas", async ({ page })
   await expect(details(page).getByRole("heading", { name: "requests", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Screen requests", exact: true })).toHaveAttribute("aria-pressed", "true");
 });
+
+test("edits a list's columns and the form a row opens, and saves them to the view", async ({ page }) => {
+  await openFrontend(page);
+  await page.getByRole("button", { name: "Screen requests", exact: true }).click();
+  const columns = details(page).getByRole("region", { name: "Columns" });
+  await expect(columns.locator("code")).toHaveText(["title", "employeeId", "days", "status"]);
+  await columns.getByRole("button", { name: "Remove column days" }).click();
+  await expect(page.getByText("1 unsaved change", { exact: true })).toBeVisible();
+  await columns.getByRole("button", { name: "Move column status up" }).click();
+  await expect(page.getByText("2 unsaved changes", { exact: true })).toBeVisible();
+  await expect(columns.locator("code")).toHaveText(["title", "status", "employeeId"]);
+  await details(page).screenshot({ path: test.info().outputPath("list-columns.png") });
+  await details(page).getByLabel("Form a row opens").selectOption("");
+  await expect(page.getByText("3 unsaved changes", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "No problems" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("status")).toContainText("to disk");
+  const saved = JSON.parse(await readFile(join(root, "app.kerangka.json"), "utf8"));
+  expect(saved.views.requests).toEqual({ list: "Request", columns: ["title", "status", "employeeId"] });
+});
+
+test("arranges a form's sections, refuses a repeated title, and restores the default layout", async ({ page }) => {
+  await openFrontend(page);
+  await page.getByRole("button", { name: "Screen request", exact: true }).click();
+  const sections = details(page).getByRole("region", { name: "Sections" });
+  await expect(sections.getByLabel("Title of section 1")).toHaveValue("Identity");
+
+  const second = sections.getByLabel("Title of section 2");
+  await second.fill("Duration");
+  await second.press("Enter");
+  await expect(page.getByText("1 unsaved change", { exact: true })).toBeVisible();
+  await expect(sections.getByLabel("Title of section 2")).toHaveValue("Duration");
+
+  await sections.getByLabel("Section of title").selectOption("new");
+  await expect(page.getByText("2 unsaved changes", { exact: true })).toBeVisible();
+  await expect(sections.getByLabel("Title of section 3")).toHaveValue("Section 3");
+  await details(page).screenshot({ path: test.info().outputPath("form-sections.png") });
+
+  const first = sections.getByLabel("Title of section 1");
+  await first.fill("duration");
+  await first.press("Enter");
+  await expect(sections.getByRole("alert")).toHaveText("Another section already has this title.");
+  await first.press("Escape");
+  await expect(page.getByText("2 unsaved changes", { exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("status")).toContainText("to disk");
+  const saved = JSON.parse(await readFile(join(root, "app.kerangka.json"), "utf8"));
+  expect(saved.views.request).toEqual({
+    form: "Request",
+    sections: [["employeeId"], ["days"], ["title"]],
+    sectionTitles: ["Identity", "Duration", "Section 3"],
+  });
+
+  await sections.getByRole("button", { name: "Use default layout" }).click();
+  await expect(sections).toContainText("Not arranged, so the form shows every field in model order.");
+  await expect(page.getByText("1 unsaved change", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect
+    .poll(async () => JSON.parse(await readFile(join(root, "app.kerangka.json"), "utf8")).views.request)
+    .toEqual({ form: "Request" });
+});

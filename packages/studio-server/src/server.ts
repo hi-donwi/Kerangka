@@ -405,6 +405,10 @@ function parseDraftRequest(raw: string): DraftRequest {
       operations.push(parseNavigation(entry));
       continue;
     }
+    if (entry.op === "setListColumns" || entry.op === "setListOpen") {
+      operations.push(parseListLayout(entry));
+      continue;
+    }
     if (typeof entry.op === "string" && entry.op.startsWith("uidl")) {
       operations.push(parseUidlOperation(entry));
       continue;
@@ -434,13 +438,33 @@ function parseDraftRequest(raw: string): DraftRequest {
   return sources ? { expectedRevision, operations, sources } : { expectedRevision, operations };
 }
 
+const VIEW_ID = /^[A-Za-z_][A-Za-z0-9_-]*$/;
+const COLUMN = /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$/;
+
+/** A list recipe's columns or the form its rows open in. An empty list or null restores the default. */
+function parseListLayout(entry: Record<string, unknown>): DraftOperation {
+  const { op, view } = entry;
+  if (!boundedString(view, 128) || !VIEW_ID.test(view)) throw new StudioError("STUDIO_DRAFT_REQUEST");
+  if (op === "setListColumns") {
+    const columns = entry.columns;
+    if (!Array.isArray(columns) || columns.length > 32) throw new StudioError("STUDIO_DRAFT_REQUEST");
+    if (!columns.every((column) => boundedString(column, 128) && COLUMN.test(column))) throw new StudioError("STUDIO_DRAFT_REQUEST");
+    if (new Set(columns).size !== columns.length) throw new StudioError("STUDIO_DRAFT_REQUEST");
+    return { op, view, columns: [...columns] as string[] };
+  }
+  const open = entry.open;
+  if (open !== null && (!boundedString(open, 128) || !VIEW_ID.test(open))) throw new StudioError("STUDIO_DRAFT_REQUEST");
+  return { op: "setListOpen", view, open };
+}
+
 function parseFormSections(entry: Record<string, unknown>): DraftOperation {
   const view = entry.view;
   const sections = entry.sections;
   const sectionTitles = entry.sectionTitles;
   if (typeof view !== "string" || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(view) || view.length > 128)
     throw new StudioError("STUDIO_DRAFT_REQUEST");
-  if (!Array.isArray(sections) || sections.length < 1 || sections.length > 8) throw new StudioError("STUDIO_DRAFT_REQUEST");
+  // No sections at all returns the form to its default layout: every field in model order.
+  if (!Array.isArray(sections) || sections.length > 8) throw new StudioError("STUDIO_DRAFT_REQUEST");
   if (!Array.isArray(sectionTitles) || sectionTitles.length !== sections.length) throw new StudioError("STUDIO_DRAFT_REQUEST");
   const seen = new Set<string>();
   const titles = new Set<string>();
