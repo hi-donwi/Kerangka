@@ -9,6 +9,7 @@
 
 import { pointer, SourceLocator } from "../diagnostics.js";
 import { CompilerDiagnostic, KIRDocument } from "../types.js";
+import { roleGranted, screenRequirement } from "../navigation.js";
 
 export interface VerificationResult {
   ok: boolean;
@@ -927,19 +928,13 @@ export function verifyNavigation(
 
   doc.navigation.forEach((entry: unknown, index: number) => {
     if (!isRecord(entry) || typeof entry.view !== "string" || !Array.isArray(entry.roles)) return;
-    const view = views[entry.view];
-    if (!isRecord(view)) return;
-    const need =
-      typeof view.list === "string"
-        ? { entity: view.list, operation: "read", conditional: false }
-        : typeof view.form === "string"
-        ? { entity: view.form, operation: "create", conditional: true }
-        : undefined;
+    const need = screenRequirement(views[entry.view]);
     if (!need) return;
 
     const entity = entities[need.entity];
+    const permissions = isRecord(entity) ? entity.permissions : undefined;
     for (const role of entry.roles) {
-      if (typeof role !== "string" || roleMayOpen(entity, need.operation, role, need.conditional)) continue;
+      if (typeof role !== "string" || roleGranted(permissions, need.operation, role, need.conditional)) continue;
       const path = pointer("navigation", String(index), "roles");
       const position = locator?.locate(path);
       findings.push({
@@ -955,23 +950,6 @@ export function verifyNavigation(
   });
 
   return findings;
-}
-
-/**
- * Whether one role is granted an entity operation, read as the engine reads it: an operation
- * the model does not mention is open, a list grants the roles it names, and a map grants a role
- * mapped to `true` (or to a condition, when the caller decides the condition later).
- */
-function roleMayOpen(entity: unknown, operation: string, role: string, conditionalAllowed: boolean): boolean {
-  const permissions = isRecord(entity) ? entity.permissions : undefined;
-  if (!isRecord(permissions) || !Object.prototype.hasOwnProperty.call(permissions, operation)) return true;
-  const declared = permissions[operation];
-  if (Array.isArray(declared)) return declared.includes(role);
-  if (isRecord(declared)) {
-    const grant = declared[role];
-    return grant === true || (conditionalAllowed && typeof grant === "string");
-  }
-  return false;
 }
 
 /** A period boundary as a date, because an epoch in a diagnostic helps nobody. */

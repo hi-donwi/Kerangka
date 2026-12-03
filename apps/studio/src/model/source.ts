@@ -1,5 +1,6 @@
 import { normalizeField } from "../../../../packages/compiler/src/shorthand.js";
 import type { FieldDefinition } from "../../../../packages/compiler/src/types.js";
+import { navigationEntries, type NavigationEntry } from "../../../../packages/compiler/src/navigation.js";
 import type {
   Inspection,
   PermissionGrant,
@@ -67,6 +68,8 @@ export interface ModelView {
   name: string;
   kind: "list" | "form" | "dashboard" | "other";
   entity?: string;
+  /** The form view a list opens its rows in, when the list names one. */
+  open?: string;
 }
 
 export interface Model {
@@ -75,6 +78,8 @@ export interface Model {
   roles: string[];
   entities: ModelEntity[];
   views: ModelView[];
+  /** The navigation entries in order (ADR-0052). Empty when the model declares none. */
+  navigation: NavigationEntry[];
 }
 
 type Json = Record<string, unknown>;
@@ -166,7 +171,8 @@ function readViews(value: unknown): ModelView[] {
     const view = isRecord(item) ? item : {};
     for (const kind of ["list", "form", "dashboard"] as const) {
       if (view[kind] !== undefined) {
-        return { name, kind, entity: typeof view[kind] === "string" ? (view[kind] as string) : undefined };
+        const entity = typeof view[kind] === "string" ? (view[kind] as string) : undefined;
+        return typeof view.open === "string" ? { name, kind, entity, open: view.open } : { name, kind, entity };
       }
     }
     return { name, kind: "other" as const };
@@ -174,10 +180,11 @@ function readViews(value: unknown): ModelView[] {
 }
 
 function fromInspection(inspection: Inspection | null): Model {
-  if (!inspection) return { editable: false, roles: [], entities: [], views: [] };
+  if (!inspection) return { editable: false, roles: [], entities: [], views: [], navigation: [] };
   return {
     editable: false,
     roles: inspection.roles,
+    navigation: navigationEntries(inspection.navigation),
     // A generated screen is labelled with its view name; an authored page has no view.
     views: inspection.screens.map((screen) => ({
       name: screen.kind === "authored" ? screen.id : screen.label,
@@ -233,6 +240,7 @@ export function readModel(source: SourceText | undefined, inspection: Inspection
     roles,
     entities: Object.entries(entities).map(([name, value]) => readEntity(name, value)),
     views: readViews(document.views),
+    navigation: navigationEntries(document.navigation),
   };
 }
 

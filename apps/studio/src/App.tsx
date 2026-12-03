@@ -9,21 +9,20 @@ import { useProject, type Project } from "./useProject";
 import { DiagnosticList, Tag } from "./ui";
 import { ApiView } from "./views/ApiView";
 import { DataView } from "./views/DataView";
+import { FrontendView } from "./views/FrontendView";
 import { MapView } from "./views/MapView";
-import type { Workspace } from "./views/workspace";
+import type { Canvas, Workspace } from "./views/workspace";
 
-type Tab = "map" | "data" | "api";
+type Tab = Canvas;
 
 const TABS: Array<{ id: Tab; label: string; icon: typeof MapIcon }> = [
   { id: "map", label: "Map", icon: MapIcon },
   { id: "data", label: "Data", icon: DatabaseIcon },
   { id: "api", label: "API flow", icon: ApiIcon },
+  { id: "frontend", label: "Frontend", icon: ScreenIcon },
 ];
 
-const LATER = [
-  { label: "Frontend", icon: ScreenIcon },
-  { label: "Automations", icon: BoltIcon },
-];
+const LATER = [{ label: "Automations", icon: BoltIcon }];
 
 export function App() {
   const project = useProject();
@@ -80,7 +79,7 @@ function Studio({ project }: { project: Project }) {
   const response = project.response!;
   const layout = useLayout(project.token, project.writable);
   const [tab, setTab] = useState<Tab>("map");
-  const [focus, setFocus] = useState<{ entity?: string; endpoint?: string }>({});
+  const [focus, setFocus] = useState<{ entity?: string; endpoint?: string; screen?: string }>({});
   const [problemsOpen, setProblemsOpen] = useState(false);
 
   const entry = response.bundle.entry;
@@ -241,6 +240,7 @@ function Studio({ project }: { project: Project }) {
           {tab === "map" ? <MapView workspace={workspace} /> : null}
           {tab === "data" ? <DataView workspace={workspace} focus={focus.entity} /> : null}
           {tab === "api" ? <ApiView workspace={workspace} focusEntity={focus.entity} focusEndpoint={focus.endpoint} /> : null}
+          {tab === "frontend" ? <FrontendView workspace={workspace} focusScreen={focus.screen} /> : null}
         </main>
         {problemsOpen ? (
           <aside id="problems" className="problems-panel" aria-label="Problems">

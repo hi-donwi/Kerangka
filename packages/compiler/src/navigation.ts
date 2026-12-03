@@ -68,3 +68,46 @@ export function visibleNavigation(navigation: unknown, viewer?: NavigationViewer
 export function landingView(navigation: unknown, viewer: NavigationViewer): string | undefined {
   return visibleNavigation(navigation, viewer)[0]?.view;
 }
+
+/**
+ * What a role needs to open a view's screen, as the hosts decide it when the screen is
+ * requested (ADR-0045): a list needs `read` granted without a condition, because a list
+ * cannot apply a per-record read condition; a form view's create form needs `create`, which
+ * may be conditional because it is decided when the form is submitted. A dashboard needs
+ * neither: each KPI over an entity the role may not read is withheld on its own.
+ */
+export interface ScreenRequirement {
+  entity: string;
+  operation: "read" | "create";
+  conditional: boolean;
+}
+
+/** The permission a declared view's screen requires, or none for a dashboard or an unknown view. */
+export function screenRequirement(view: unknown): ScreenRequirement | undefined {
+  if (!isRecord(view)) return undefined;
+  if (typeof view.list === "string") return { entity: view.list, operation: "read", conditional: false };
+  if (typeof view.form === "string") return { entity: view.form, operation: "create", conditional: true };
+  return undefined;
+}
+
+/**
+ * Whether one role is granted an entity operation, read as the engine reads it: an operation
+ * the permissions do not mention is open, a list grants the roles it names, and a map grants
+ * a role mapped to `true`, or to a condition when `conditionalAllowed` says the condition is
+ * decided later.
+ */
+export function roleGranted(
+  permissions: unknown,
+  operation: string,
+  role: string,
+  conditionalAllowed: boolean
+): boolean {
+  if (!isRecord(permissions) || !Object.prototype.hasOwnProperty.call(permissions, operation)) return true;
+  const declared = permissions[operation];
+  if (Array.isArray(declared)) return declared.includes(role);
+  if (isRecord(declared)) {
+    const grant = declared[role];
+    return grant === true || (conditionalAllowed && typeof grant === "string");
+  }
+  return false;
+}

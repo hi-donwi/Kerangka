@@ -670,6 +670,150 @@ textarea {
   border-top: 3px solid var(--teal);
 }
 
+/* Frontend canvas: the session gate and roles are neutral, so blue stays the screen colour. */
+
+.card-gate {
+  width: 200px;
+  border-top: 3px solid var(--ink);
+}
+
+.card-role {
+  width: 220px;
+  border-top: 3px solid var(--ink-2);
+}
+
+.card.is-unreached {
+  background: var(--surface-2);
+  border-style: dashed;
+  border-top-style: solid;
+}
+
+.card-title {
+  overflow-wrap: anywhere;
+}
+
+.react-flow__edge.edge-lands path {
+  stroke: var(--teal);
+  stroke-width: 2;
+}
+
+.react-flow__edge.edge-opens path {
+  stroke: var(--blue);
+}
+
+.react-flow__edge.edge-refused path {
+  stroke: var(--red);
+  stroke-dasharray: 5 4;
+}
+
+.canvas-warn {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 16px 10px;
+  color: var(--ink-2);
+}
+
+.callout-warn,
+.callout-error {
+  display: block;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border-left: 3px solid var(--orange);
+  background: var(--orange-soft);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.callout-error {
+  border-left-color: var(--red);
+  background: var(--red-soft);
+}
+
+.nav-entries {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.nav-entries li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.table-scroll {
+  overflow-x: auto;
+}
+
+.access-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.access-table th,
+.access-table td {
+  text-align: left;
+  vertical-align: top;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line-2);
+}
+
+.access-table thead th {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.access-table th[scope="row"] {
+  padding-right: 12px;
+  font-weight: 600;
+}
+
+.access-table td p {
+  margin: 4px 0 0;
+}
+
+.role-filter {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 8px 10px;
+  min-width: 0;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius);
+}
+
+.role-filter .button {
+  justify-self: start;
+}
+
+.action-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.action-list li {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+}
+
+.tag-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
 .method-row {
   display: flex;
   gap: 6px;
@@ -1475,6 +1619,11 @@ textarea {
 
   .flow {
     margin: 0 12px;
+  }
+
+  .canvas-warn {
+    margin-left: 12px;
+    margin-right: 12px;
   }
 
   .canvas-head,

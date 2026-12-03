@@ -19,3 +19,6 @@ export const mapKey = (node: string): string => `map:${node}`;
 
 /** A table card on the data canvas. */
 export const tableKey = (entity: string): string => `erd:${entity}`;
+
+/** A card on the Frontend canvas: the session gate, a role, or a screen, already prefixed by kind. */
+export const frontendKey = (node: string): string => `frontend:${node}`;

@@ -43,9 +43,10 @@ describe("model source", () => {
       when: "employeeId != actor.id",
     });
     expect(model.views).toEqual([
-      { name: "requests", kind: "list", entity: "Request" },
+      { name: "requests", kind: "list", entity: "Request", open: "request" },
       { name: "request", kind: "form", entity: "Request" },
     ]);
+    expect(model.navigation).toEqual([]);
   });
 
   it("marks a field it cannot read instead of dropping it", () => {

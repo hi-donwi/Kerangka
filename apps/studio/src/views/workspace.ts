@@ -4,6 +4,8 @@ import type { Erd } from "../model/erd";
 import type { Model } from "../model/source";
 import type { Layout } from "../useLayout";
 
+export type Canvas = "map" | "data" | "api" | "frontend";
+
 /** What every canvas reads from the open project, and the one way it proposes a change. */
 export interface Workspace {
   token: string;
@@ -19,5 +21,5 @@ export interface Workspace {
   canEdit: boolean;
   apply: (label: string, operations: DraftOperation[]) => Promise<boolean>;
   layout: Layout;
-  open: (tab: "map" | "data" | "api", target: { entity?: string; endpoint?: string }) => void;
+  open: (tab: Canvas, target: { entity?: string; endpoint?: string; screen?: string }) => void;
 }

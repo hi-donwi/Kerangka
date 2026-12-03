@@ -6,6 +6,7 @@ import {
   CompilerError,
   generateOpenAPI,
   generateDDL,
+  navigationEntries,
   type RawKerangkaDocument,
   type FieldDefinition,
 } from "@kerangka/compiler";
@@ -319,6 +320,7 @@ function inspect(input: SourceSnapshot): InspectionResult {
         app: kir.app,
         title: String(kir.meta.title),
         roles: kir.roles ?? [],
+        navigation: navigationEntries(kir.navigation),
         synthetic,
         screens,
         journeys,

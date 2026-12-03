@@ -45,7 +45,7 @@ test("denies the console and the API without the session token", async ({ page }
 test("maps screens, the API, and tables from the real model", async ({ page }) => {
   await open(page);
   await expect(tab(page, "Map")).toHaveAttribute("aria-pressed", "true");
-  await expect(tab(page, /Frontend/)).toBeDisabled();
+  await expect(tab(page, "Frontend")).toBeEnabled();
   await expect(tab(page, /Automations/)).toBeDisabled();
   const stats = page.locator(".canvas-stats");
   await expect(stats).toContainText("2 screens");
@@ -152,10 +152,17 @@ test("reports a draft that breaks the model and clears it on undo", async ({ pag
 test("keeps every canvas usable at 320px without a horizontal scrollbar", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 800 });
   await open(page);
-  for (const name of ["Map", "Data", "API flow"]) {
+  const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+  for (const name of ["Map", "Data", "API flow", "Frontend"]) {
     await tab(page, name).click();
     await expect(tab(page, name)).toHaveAttribute("aria-pressed", "true");
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), name).toBe(true);
+    expect(await fits(), name).toBe(true);
   }
+  // The Frontend details hold the widest content: the access table and the role filter.
+  await page.getByRole("button", { name: "Screen requests", exact: true }).click();
+  await expect(page.getByRole("group", { name: "Shown to" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Screen request", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Who may open it" })).toBeVisible();
+  expect(await fits(), "Frontend details").toBe(true);
   await page.screenshot({ path: test.info().outputPath("canvas-320.png"), fullPage: true });
 });

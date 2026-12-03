@@ -14,6 +14,7 @@ import {
 } from "@xyflow/react";
 import { ApiIcon, ArrowIcon, DatabaseIcon, ScreenIcon } from "../icons";
 import { mapKey } from "../layout-keys";
+import { flowScreenId } from "../model/frontend";
 import { apiNode, buildSystemMap, screenNode, tableNode, type MapApi, type MapScreen, type MapTable } from "../model/system-map";
 import { Empty, MethodBadge, PanelHeader, Tag, count } from "../ui";
 import type { Workspace } from "./workspace";
@@ -247,12 +248,17 @@ function MapDetails({ workspace, selected, map }: { workspace: Workspace; select
             <dt>Shows</dt>
             <dd>{screen.entity ?? "No entity (authored page)"}</dd>
           </dl>
-          <p className="muted">Page flow and page structure are edited on the Frontend canvas, which is not available yet.</p>
-          {screen.entity ? (
-            <button type="button" className="button" onClick={() => workspace.open("api", { entity: screen.entity })}>
-              Open {screen.entity} API <ArrowIcon size={14} />
+          <p className="muted">Who reaches this screen, and what each role may do on it, is on the Frontend canvas.</p>
+          <div className="form-actions">
+            <button type="button" className="button" onClick={() => workspace.open("frontend", { screen: flowScreenId(screen) })}>
+              Open in Frontend <ArrowIcon size={14} />
             </button>
-          ) : null}
+            {screen.entity ? (
+              <button type="button" className="button" onClick={() => workspace.open("api", { entity: screen.entity })}>
+                Open {screen.entity} API <ArrowIcon size={14} />
+              </button>
+            ) : null}
+          </div>
         </div>
       </>
     );

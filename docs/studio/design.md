@@ -13,7 +13,7 @@ runtime's presentation styles in its own frame rather than leaking them into the
 | Text / muted | `#1c1b19` / `#5f5a51` on light surfaces |
 | Working colour | Deep teal `#0b6e64` (soft `#d5ebe6`) for selection, primary actions, and tables |
 | Attention | Burnt orange `#a34a00` for drafts and warnings; red `#b42318` for errors and refusals |
-| Card kinds | Blue `#2456c7` for screens, purple `#6a3fc0` for the API, teal for tables |
+| Card kinds | Blue `#2456c7` for screens, purple `#6a3fc0` for the API, teal for tables; neutral ink for the session gate and roles on the Frontend canvas |
 | Border | `#d8d1c4`; focus and selection also use a strong outline and text, never colour alone |
 | Type | System sans for navigation and content; system monospace for paths, SQL, ids, and counts |
 | Shape | 8px radius on cards and panels, thin dividers, a dotted canvas background |

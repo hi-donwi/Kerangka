@@ -56,7 +56,7 @@ const unescapePointer = (segment: string) => segment.replace(/~1/g, "/").replace
  * The entity a screen shows. A form screen names it; any other generated screen points at
  * its view (`/views/<name>`) or, without one, at the entity itself (`/entities/<name>`).
  */
-function screenEntity(screen: ScreenInfo, model: Model): string | undefined {
+export function screenEntity(screen: ScreenInfo, model: Model): string | undefined {
   if (screen.entity) return screen.entity;
   const [, root, name, ...rest] = (screen.pointer ?? "").split("/");
   if (rest.length || name === undefined || name === "") return undefined;

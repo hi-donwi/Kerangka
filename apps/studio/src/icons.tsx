@@ -153,3 +153,22 @@ export const ArrowIcon = (props: IconProps) => (
     <path d="M5 12h14m-5-5 5 5-5 5" />
   </Svg>
 );
+
+export const UserIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <circle cx="12" cy="8" r="3.5" />
+    <path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5" />
+  </Svg>
+);
+
+export const UpIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="m6 15 6-6 6 6" />
+  </Svg>
+);
+
+export const DownIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="m6 9 6 6 6-6" />
+  </Svg>
+);

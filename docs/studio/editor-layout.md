@@ -43,6 +43,9 @@ Keys are canvas-scoped so one id cannot mean two cards (see `apps/studio/src/lay
 | `map:api:<entity>` | An API group on the Map canvas |
 | `map:table:<entity>` | A table on the Map canvas |
 | `erd:<entity>` | A table on the Data canvas |
+| `frontend:gate` | The session gate on the Frontend canvas |
+| `frontend:role:<role>` | A role on the Frontend canvas (`*` for a model that declares none) |
+| `frontend:screen:<view-id>` | A screen on the Frontend canvas, by view id (an authored page by its screen id) |
 | `workflow:<entity>:<state>` | A workflow state (reserved for a later canvas) |
 | `journey:<journey-id>:<step-id>` | A journey step (reserved for a later canvas) |
 

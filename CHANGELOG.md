@@ -15,6 +15,12 @@ All notable changes to this project are documented here. The format follows
   for the actor's roles, and `GET /screens` names the actor's `landing` route: the first entry it
   sees, or `null`. The filter is presentation; screens stay authorized by entity permissions.
   Static UIDL documents list every entry, because they are built for no actor.
+- **Studio Frontend canvas (ADR-0052).** The Frontend tab draws the host's session gate, each
+  role and the screen it lands on, the routes its `navigation` entries give it, the list that
+  opens each form, and the actions a form offers by state. A route the host will refuse is drawn
+  as a refusal with its reason, and a screen no role reaches is marked. Editing route by role
+  edits `navigation`: the new `setNavigation` draft operation writes the whole list and keeps
+  every other byte of the source. The Map's screen details open the screen on this canvas.
 
 ### Security
 - **Hono request context is host-owned (KX-01, ADR-0047).** `resolveContext(request)` provides the

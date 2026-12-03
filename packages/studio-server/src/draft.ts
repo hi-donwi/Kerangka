@@ -23,6 +23,7 @@ import {
 } from "./json-edit.js";
 import { journeyInternalErrors, parseJourney } from "./journey.js";
 import { applyEntityOperation, entityOperationLabel, isEntityOperation } from "./entity-edit.js";
+import { applyNavigation } from "./navigation-edit.js";
 import { sourceRevision } from "./revision.js";
 import { uidlDocument } from "./uidl-document.js";
 
@@ -980,6 +981,15 @@ export function applyDraftOperations(
         sources[snapshot.entry] = { format: "json", text: editedText };
         edited.add(snapshot.entry);
         applied.push(entityOperationLabel(operation));
+      }
+      continue;
+    }
+    if (operation.op === "setNavigation") {
+      const editedText = applyNavigation(snapshot.entry, source, operation.entries, diagnostics);
+      if (editedText !== undefined) {
+        sources[snapshot.entry] = { format: "json", text: editedText };
+        edited.add(snapshot.entry);
+        applied.push("setNavigation");
       }
       continue;
     }

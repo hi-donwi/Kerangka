@@ -65,10 +65,18 @@ export interface JourneyInfo {
   diagnostics: Array<{ code: string; message: string; path?: string }>;
 }
 
+/**
+ * One `navigation` entry as the Frontend canvas edits it (ADR-0052): a view id shown to every
+ * role, or a view with the roles that see it.
+ */
+export type NavigationEntryInput = string | { view: string; roles?: string[] };
+
 export interface Inspection {
   app: string;
   title: string;
   roles: string[];
+  /** The compiled navigation, normalized: `roles` is absent when every role sees the entry. */
+  navigation?: Array<{ view: string; roles?: string[] }>;
   entities: EntityInfo[];
   screens: ScreenInfo[];
   journeys: JourneyInfo[];
@@ -200,6 +208,7 @@ export type DraftOperation =
   | { op: "setEntityField"; entity: string; field: string; definition: FieldDefinitionInput }
   | { op: "setFormSections"; view: string; sections: string[][]; sectionTitles: string[] }
   | { op: "setTransition"; entity: string; transition: string; from: string[]; to: string; roles: string[]; when?: string }
+  | { op: "setNavigation"; entries: NavigationEntryInput[] }
   | JourneyDraftOperation
   | UidlDraftOperation;
 

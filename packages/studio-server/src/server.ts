@@ -10,6 +10,7 @@ import {
   type DraftOperation,
   type EntityDraftOperation,
   type JourneyDraftOperation,
+  type NavigationEntryInput,
   type UidlDraftOperation,
   type DraftRequest,
   type EditorSaveRequest,
@@ -345,6 +346,33 @@ function parseEntityOperation(entry: Record<string, unknown>): EntityDraftOperat
   return { op: "setEntityPermission", entity, operation, grant: parsed };
 }
 
+/**
+ * Read a whole `navigation` list (ADR-0052). Only the shape and the bounds are checked here;
+ * whether each view and role exists is the compiler's call, answered on the draft.
+ */
+function parseNavigation(entry: Record<string, unknown>): DraftOperation {
+  const entries = entry.entries;
+  if (!Array.isArray(entries) || entries.length > 64) throw new StudioError("STUDIO_DRAFT_REQUEST");
+  const parsed: NavigationEntryInput[] = [];
+  for (const item of entries) {
+    if (boundedString(item, 128)) {
+      parsed.push(item);
+      continue;
+    }
+    if (typeof item !== "object" || item === null || Array.isArray(item)) throw new StudioError("STUDIO_DRAFT_REQUEST");
+    const { view, roles, ...rest } = item as Record<string, unknown>;
+    if (Object.keys(rest).length > 0 || !boundedString(view, 128)) throw new StudioError("STUDIO_DRAFT_REQUEST");
+    if (roles === undefined) {
+      parsed.push({ view });
+      continue;
+    }
+    if (!Array.isArray(roles) || roles.length < 1 || roles.length > 32 || !roles.every((role) => boundedString(role, 64)))
+      throw new StudioError("STUDIO_DRAFT_REQUEST");
+    parsed.push({ view, roles: [...roles] as string[] });
+  }
+  return { op: "setNavigation", entries: parsed };
+}
+
 function parseDraftRequest(raw: string): DraftRequest {
   let value: unknown;
   try {
@@ -371,6 +399,10 @@ function parseDraftRequest(raw: string): DraftRequest {
     }
     if (entry.op === "setTransition") {
       operations.push(parseTransition(entry));
+      continue;
+    }
+    if (entry.op === "setNavigation") {
+      operations.push(parseNavigation(entry));
       continue;
     }
     if (typeof entry.op === "string" && entry.op.startsWith("uidl")) {

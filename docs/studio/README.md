@@ -1,7 +1,7 @@
 # Kerangka Studio
 
 Status: CP0 accepted on 2026-10-16. The console is now a set of node canvases (Map, Data,
-and API flow) over the same source bundle; see [The Canvas Console](#the-canvas-console)
+API flow, and Frontend) over the same source bundle; see [The Canvas Console](#the-canvas-console)
 and the [launch guide and verified boundary](read-only.md). P0 design acceptance and local
 tests are not production-readiness or writable/shared-preview approval.
 
@@ -18,12 +18,12 @@ when the file on disk still has the revision the draft started from.
 | Map | Screens, the API group each one calls, and the table behind it | None; opens the other canvases |
 | Data | Tables with columns, keys, generated system columns, and references | Add a table; add, change, or delete a column |
 | API flow | Each generated endpoint as steps (request, find record, access, state check, validate, change, respond) with the refusals each step can return | Access grants, transitions, and entity rules; a test runner sends a synthetic record and actor to the engine |
-| Frontend | Planned for phase 2: screens, page structure, and the isolated preview | None yet |
+| Frontend | How a person moves through the app (ADR-0052): the host's session gate, each role and the screen it lands on, the routes `navigation` gives it, the list that opens each form, and the actions a form offers by state. A route the host will refuse is drawn as a refusal, and a screen no role reaches is marked | `navigation`: add or remove a list or dashboard, reorder entries, and show an entry to some roles or to every role |
 | Automations | Planned for phase 3 | None yet |
 
 The draft operations behind those edits are `addEntity`, `addEntityField`, `setEntityField`,
-`removeEntityField`, `setEntityRule`, `removeEntityRule`, `setEntityPermission`, and
-`setTransition`. Each one is bounded and validated by the host before it is applied, and
+`removeEntityField`, `setEntityRule`, `removeEntityRule`, `setEntityPermission`,
+`setTransition`, and `setNavigation`. Each one is bounded and validated by the host before it is applied, and
 the compiler then checks the result; problems appear in the toolbar, and undo returns to
 the previous draft. Card positions are kept in the [editor layout](editor-layout.md).
 
@@ -33,10 +33,15 @@ Known limits of this phase:
   not execute generic create, read, update, or delete, and it does not enforce field rules.
 - A table cannot be deleted and a column cannot be renamed from the canvas. List-shaped
   fields and YAML entries are edited in source; a YAML model opens read-only.
+- The Frontend canvas stores no decision of its own. "Signed in?" is the host session
+  (ADR-0047) and is not edited; who may open a screen is the entity's permissions, edited on
+  the API flow; the actions a form offers are its workflow transitions. Only `navigation`
+  is written from this canvas.
 - The previous workbench (source explorer, page designer, journey and workflow canvases,
   and Context map) was removed with its browser tests. The server keeps its preview and
-  journey contracts. The Frontend canvas must restore the preview isolation browser tests
-  before it embeds the preview again.
+  journey contracts. The Frontend canvas does not embed the preview or edit page structure
+  yet; it must restore the preview isolation browser tests before it embeds the preview
+  again.
 
 ## Decisions and Artifacts
 

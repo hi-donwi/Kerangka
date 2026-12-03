@@ -208,10 +208,26 @@ describe("Studio draft endpoint", () => {
     { expectedRevision: "x", operations: [] },
     { expectedRevision: "x", operations: [{ op: "deleteEntity", entity: "Request", field: "note", definition: "string" }] },
     { expectedRevision: "x", operations: [{ op: "addEntityField", entity: "Request", field: "note", definition: [1] }] },
+    { expectedRevision: "x", operations: [{ op: "setNavigation", entries: "requests" }] },
+    { expectedRevision: "x", operations: [{ op: "setNavigation", entries: [{ view: "requests", roles: [] }] }] },
+    { expectedRevision: "x", operations: [{ op: "setNavigation", entries: [{ view: "requests", when: "true" }] }] },
+    { expectedRevision: "x", operations: [{ op: "setNavigation", entries: [7] }] },
   ])("rejects a malformed draft request %#", async (payload) => {
     const response = await post(payload);
     expect(response.status).toBe(422);
     expect((await response.json()).code).toBe("STUDIO_DRAFT_REQUEST");
+    expect(await onDisk()).toBe(model);
+  });
+
+  it("applies a navigation edit and reports the compiled navigation (ADR-0052)", async () => {
+    const response = await post({
+      expectedRevision: await revision(),
+      operations: [{ op: "setNavigation", entries: [{ view: "requests", roles: ["manager"] }, "request"] }],
+    });
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.applied).toEqual(["setNavigation"]);
+    expect(body.inspection.navigation).toEqual([{ view: "requests", roles: ["manager"] }, { view: "request" }]);
     expect(await onDisk()).toBe(model);
   });
 
