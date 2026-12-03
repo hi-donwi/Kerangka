@@ -704,7 +704,7 @@ textarea {
   color: var(--ink-2);
 }
 
-/* Automations canvas: triggers are neutral, operations keep the API colour, events are orange. */
+/* Automations canvas: operations keep the API colour and policies the working teal; orange stays for warnings. */
 
 .card-automation {
   width: 220px;
@@ -720,7 +720,7 @@ textarea {
 }
 
 .card-event {
-  border-top: 3px solid var(--orange);
+  border-top: 3px dashed var(--ink-2);
 }
 
 .card-policy {
@@ -728,20 +728,12 @@ textarea {
 }
 
 .card-connector {
-  border-top: 3px solid var(--blue);
-}
-
-.react-flow__edge.edge-emits path {
-  stroke: var(--orange);
+  border-top: 3px solid var(--ink-2);
 }
 
 .react-flow__edge.edge-reacts path {
   stroke: var(--teal);
   stroke-dasharray: 5 4;
-}
-
-.react-flow__edge.edge-calls path {
-  stroke: var(--blue);
 }
 
 .related-list {
