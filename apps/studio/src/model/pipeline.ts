@@ -88,7 +88,9 @@ function actionSteps(endpoint: Endpoint, entity: ModelEntity | undefined): Pipel
       },
     ];
   }
-  const access = transition.roles.length ? transition.roles.join(", ") : "Nobody";
+  // The engine checks a transition's roles only when it names some: without roles, any
+  // actor may run it, still bounded by its starting states and its guard.
+  const access = transition.roles.length ? transition.roles.join(", ") : "Any role";
   return [
     {
       kind: "access",
@@ -101,7 +103,8 @@ function actionSteps(endpoint: Endpoint, entity: ModelEntity | undefined): Pipel
     {
       kind: "validate",
       title: "State check",
-      detail: [`Must be ${transition.from.length ? transition.from.join(" or ") : "in any state"}`],
+      // An empty `from` list compiles, but the engine then finds no state it may leave.
+      detail: [transition.from.length ? `Must be ${transition.from.join(" or ")}` : "Never: no starting state is declared"],
       refusal: refusal(endpoint, "400"),
       transition: transition.name,
       editable: true,

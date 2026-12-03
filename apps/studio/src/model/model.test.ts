@@ -143,6 +143,14 @@ describe("request pipeline", () => {
     expect(steps[4]!.detail).toEqual(["status to approved"]);
   });
 
+  it("reads a transition without roles as open to any role, and one without states as never running", () => {
+    const approve = request.workflow!.transitions.find((transition) => transition.name === "approve")!;
+    const open = { ...request, workflow: { ...request.workflow!, transitions: [{ ...approve, roles: [], from: [] }] } };
+    const steps = buildPipeline(endpoints.find((item) => item.id === "request_approve")!, open, "request").steps;
+    expect(steps.find((step) => step.kind === "access")!.detail).toEqual(["Any role", "Guard: employeeId != actor.id"]);
+    expect(steps.find((step) => step.kind === "validate")!.detail).toEqual(["Never: no starting state is declared"]);
+  });
+
   it("draws a refusal only where the contract declares the response", () => {
     const get = pipeline("getRequest").steps;
     expect(get.find((step) => step.kind === "access")!.refusal).toBeUndefined();

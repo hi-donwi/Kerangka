@@ -590,7 +590,7 @@ function ActionsSection({ screen }: { screen: FlowScreen }) {
               <li key={transition.name}>
                 <code>{transition.name}</code>
                 <span className="muted">
-                  From {transition.from.length ? transition.from.join(", ") : "any state"} to {transition.to}
+                  {transition.from.length ? `From ${transition.from.join(", ")} to ${transition.to}` : "Never runs: it declares no starting state"}
                 </span>
                 <span className="tag-row">
                   {transition.roles.length ? transition.roles.map((role) => <Tag key={role}>{role}</Tag>) : <Tag>ANY ROLE</Tag>}
