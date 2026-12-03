@@ -1,6 +1,6 @@
 import { defineConfig } from "vite";
 import { fileURLToPath } from "node:url";
-import { editorCatalog } from "./src/editor-catalog";
+import { editorCatalog } from "./src/editor-catalog.ts";
 
 export default defineConfig({
   plugins: [{
