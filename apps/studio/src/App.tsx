@@ -8,6 +8,7 @@ import { useLayout } from "./useLayout";
 import { useProject, type Project } from "./useProject";
 import { DiagnosticList, Tag } from "./ui";
 import { ApiView } from "./views/ApiView";
+import { AutomationsView } from "./views/AutomationsView";
 import { DataView } from "./views/DataView";
 import { FrontendView } from "./views/FrontendView";
 import { MapView } from "./views/MapView";
@@ -20,9 +21,8 @@ const TABS: Array<{ id: Tab; label: string; icon: typeof MapIcon }> = [
   { id: "data", label: "Data", icon: DatabaseIcon },
   { id: "api", label: "API flow", icon: ApiIcon },
   { id: "frontend", label: "Frontend", icon: ScreenIcon },
+  { id: "automations", label: "Automations", icon: BoltIcon },
 ];
-
-const LATER = [{ label: "Automations", icon: BoltIcon }];
 
 export function App() {
   const project = useProject();
@@ -159,13 +159,6 @@ function Studio({ project }: { project: Project }) {
               <span>{item.label}</span>
             </button>
           ))}
-          {LATER.map((item) => (
-            <button key={item.label} type="button" className="tab" disabled title={`${item.label} canvas is not available yet`}>
-              <item.icon />
-              <span>{item.label}</span>
-              <span className="soon">Soon</span>
-            </button>
-          ))}
         </nav>
         <div className="actions" role="toolbar" aria-label="Draft">
           <span className="host">{project.writable ? <Tag tone="teal">WRITABLE</Tag> : <Tag>READ-ONLY</Tag>}</span>
@@ -242,6 +235,7 @@ function Studio({ project }: { project: Project }) {
           {tab === "data" ? <DataView workspace={workspace} focus={focus.entity} /> : null}
           {tab === "api" ? <ApiView workspace={workspace} focusEntity={focus.entity} focusEndpoint={focus.endpoint} /> : null}
           {tab === "frontend" ? <FrontendView workspace={workspace} focusScreen={focus.screen} /> : null}
+          {tab === "automations" ? <AutomationsView workspace={workspace} /> : null}
         </main>
         {problemsOpen ? (
           <aside id="problems" className="problems-panel" aria-label="Problems">

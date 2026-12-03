@@ -4,7 +4,7 @@ import type { Erd } from "../model/erd";
 import type { Model } from "../model/source";
 import type { Layout } from "../useLayout";
 
-export type Canvas = "map" | "data" | "api" | "frontend";
+export type Canvas = "map" | "data" | "api" | "frontend" | "automations";
 
 /** What every canvas reads from the open project, and the one way it proposes a change. */
 export interface Workspace {

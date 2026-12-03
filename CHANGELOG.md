@@ -33,6 +33,13 @@ All notable changes to this project are documented here. The format follows
   The new `setListColumns` and `setListOpen` draft operations write one key of the view, and
   `setFormSections` with no sections removes `sections` and `sectionTitles`, so each part can
   return to the projector's default.
+- **Studio Automations canvas (ADR-0053).** The Automations tab draws what runs without a
+  person: schedules and timed transitions, the operations they start, the events each operation
+  emits (including `emit` statements inside `then`, `do`, and `if` blocks), the policies that
+  react to them as the engine matches `on`, and the connectors each operation calls. The
+  inspection carries it as `Inspection.automations`, read from the entry document with source
+  pointers. A run target, a listener, or a connector the model lacks is marked. The canvas is
+  read-only and runs nothing.
 
 ### Security
 - **Hono request context is host-owned (KX-01, ADR-0047).** `resolveContext(request)` provides the

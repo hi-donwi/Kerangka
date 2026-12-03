@@ -172,3 +172,36 @@ export const DownIcon = (props: IconProps) => (
     <path d="m6 9 6 6 6-6" />
   </Svg>
 );
+
+export const ClockIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M12 7.5V12l3 2" />
+  </Svg>
+);
+
+export const CalendarIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <rect x="4" y="5" width="16" height="15" rx="1.5" />
+    <path d="M4 10h16M9 3v4M15 3v4" />
+  </Svg>
+);
+
+export const SignalIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <circle cx="12" cy="12" r="2" />
+    <path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14" />
+  </Svg>
+);
+
+export const RuleIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M6 4v7a4 4 0 0 0 4 4h9m-4-4 4 4-4 4" />
+  </Svg>
+);
+
+export const PlugIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M9 3v5M15 3v5M6.5 8h11v3a5.5 5.5 0 0 1-11 0V8ZM12 16.5V21" />
+  </Svg>
+);

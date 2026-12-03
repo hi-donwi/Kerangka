@@ -1,7 +1,7 @@
 # Kerangka Studio
 
 Status: CP0 accepted on 2026-10-16. The console is now a set of node canvases (Map, Data,
-API flow, and Frontend) over the same source bundle; see [The Canvas Console](#the-canvas-console)
+API flow, Frontend, and Automations) over the same source bundle; see [The Canvas Console](#the-canvas-console)
 and the [launch guide and verified boundary](read-only.md). P0 design acceptance and local
 tests are not production-readiness or writable/shared-preview approval.
 
@@ -19,7 +19,7 @@ when the file on disk still has the revision the draft started from.
 | Data | Tables with columns, keys, generated system columns, and references | Add a table; add, change, or delete a column |
 | API flow | Each generated endpoint as steps (request, find record, access, state check, validate, change, respond) with the refusals each step can return | Access grants, transitions, and entity rules; a test runner sends a synthetic record and actor to the engine |
 | Frontend | How a person moves through the app (ADR-0052): the host's session gate, each role and the screen it lands on, the routes `navigation` gives it, the list that opens each form, and the actions a form offers by state. A route the host will refuse is drawn as a refusal, and a screen no role reaches is marked. Preview mode draws each screen with synthetic records in the isolated frame, as a chosen role sees its navigation | `navigation`: add or remove a list or dashboard, reorder entries, and show an entry to some roles or to every role. Page structure: a list's columns and the form a row opens, a form's sections and their titles; each can return to its default |
-| Automations | Planned for phase 3 | None yet |
+| Automations | What runs without a person (ADR-0053): schedules and timed transitions, the operations they start, the events each operation emits, the policies that react to them, and the connectors it calls. A run target, a listener, or a connector the model lacks is marked | None; read-only in this phase, edited in source |
 
 The draft operations behind those edits are `addEntity`, `addEntityField`, `setEntityField`,
 `removeEntityField`, `setEntityRule`, `removeEntityRule`, `setEntityPermission`,
@@ -46,6 +46,9 @@ Known limits of this phase:
   would refuse the screen to that role, the preview says so. Per-role screens are projected
   only within a budget of 200 documents and 768 KB; a larger model previews every entry and
   says so.
+- The Automations canvas draws the keys the engine runs (`schedules`, transition `after` and
+  `timer`, `emit`, `policies`, `extensions` and `call`) and runs none of them. It proposes no
+  edit yet, and it does not draw task overdue escalations or decision tables.
 - The previous workbench (source explorer, page designer, journey and workflow canvases,
   and Context map) was removed. The server keeps its journey contracts, and the preview
   isolation browser tests now run against the Frontend canvas.

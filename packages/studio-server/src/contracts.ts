@@ -42,6 +42,63 @@ export interface RoleDocument {
   roles: string[];
   document: unknown;
 }
+/**
+ * What makes the model act without a person (ADR-0053): events, the operations that emit
+ * them or call a connector, the policies that react, schedules, and timed transitions. It is
+ * read from the authored document and never run by Studio.
+ */
+export interface AutomationInfo {
+  events: AutomationEvent[];
+  operations: AutomationOperation[];
+  policies: AutomationPolicy[];
+  schedules: AutomationSchedule[];
+  connectors: AutomationConnector[];
+}
+export interface AutomationEvent {
+  name: string;
+  pointer: string;
+  fields: string[];
+}
+export interface AutomationOperation {
+  /** `Entity.operation`, as a policy or a schedule names it. */
+  id: string;
+  entity: string;
+  operation: string;
+  /** `crud` for create, update, or delete; `missing` when the model declares no such operation. */
+  kind: "transition" | "action" | "crud" | "missing";
+  pointer: string;
+  /** Events it emits, in source order. */
+  emits: string[];
+  /** Connectors (extensions) it calls, in source order. */
+  calls: string[];
+  /** A timed transition: it fires a delay after the record enters a `from` state, or at a moment the record holds. */
+  timer?: { from: string[]; after?: string; at?: string };
+}
+export interface AutomationPolicy {
+  name: string;
+  pointer: string;
+  on: string;
+  run: string;
+  when?: string;
+  target?: string;
+  /** The input keys it binds from the event. */
+  with: string[];
+}
+export interface AutomationSchedule {
+  name: string;
+  pointer: string;
+  cron: string;
+  run: string;
+  /** The entity that declares it, for an entity-level schedule. */
+  entity?: string;
+  for?: string;
+}
+export interface AutomationConnector {
+  name: string;
+  pointer: string;
+  mode?: string;
+  input: string[];
+}
 export interface EntityInfo {
   name: string;
   pointer: string;
@@ -95,6 +152,7 @@ export interface Inspection {
    * navigation entry is filtered by role, so every role sees the same screens.
    */
   rolePreview?: "projected" | "over-budget";
+  automations: AutomationInfo;
   journeys: JourneyInfo[];
   synthetic: Record<string, Array<Record<string, unknown>>>;
   outputs: { openapi: string; postgres: string; sqlite: string };

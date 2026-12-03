@@ -1,0 +1,67 @@
+{
+  "kerangka": "0.1",
+  "app": "automation-probe",
+  "roles": ["employee", "manager"],
+  "entities": {
+    "Request": {
+      "fields": {
+        "id": "string!",
+        "title": "string!",
+        "status": "enum(draft, submitted, approved, expired) = draft",
+        "approvedAt": "datetime"
+      },
+      "workflow": {
+        "field": "status",
+        "transitions": {
+          "submit": { "from": "draft", "to": "submitted", "roles": ["employee"], "emit": ["RequestSubmitted"] },
+          "approve": {
+            "from": "submitted",
+            "to": "approved",
+            "roles": ["manager"],
+            "then": [
+              { "set": { "approvedAt": "now()" } },
+              { "if": "title != ''", "then": [{ "emit": "RequestApproved", "data": { "request": "id" } }] },
+              { "call": "notifyRequester", "with": { "request": "id" } }
+            ]
+          },
+          "expire": { "from": "submitted", "to": "expired", "after": "P7D" }
+        }
+      }
+    },
+    "Reminder": {
+      "fields": {
+        "id": "string!",
+        "request": "ref(Request)!",
+        "note": "string"
+      },
+      "actions": {
+        "create": { "roles": ["manager"] }
+      }
+    }
+  },
+  "events": {
+    "RequestSubmitted": { "request": "ref(Request)!" },
+    "RequestApproved": { "request": "ref(Request)!" }
+  },
+  "policies": {
+    "remindManager": {
+      "on": "RequestSubmitted",
+      "run": "Reminder.create",
+      "with": {
+        "id": "concat('rem-', event.data.request)",
+        "request": "event.data.request",
+        "note": "concat('Review ', event.data.request)"
+      }
+    }
+  },
+  "schedules": {
+    "weeklyDigest": { "cron": "0 8 * * 1", "run": "Reminder.create" }
+  },
+  "extensions": {
+    "notifyRequester": { "input": { "request": "ref(Request)!" }, "mode": "after-commit" }
+  },
+  "views": {
+    "requests": { "list": "Request" },
+    "request": { "form": "Request" }
+  }
+}

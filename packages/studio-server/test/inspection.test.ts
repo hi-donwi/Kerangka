@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import { inspectProject, type SourceSnapshot } from "../src/index.js";
 
@@ -155,4 +156,98 @@ describe("bounded Studio inspection subprocess", () => {
     expect(result.inspection?.entities.reduce((count, item) => count + item.fields.length, 0)).toBe(500);
     expect(result.inspection?.screens).toHaveLength(100);
   });
+
+  it("reads what acts on its own: events, emits and calls, policies, schedules, timers, and connectors", async () => {
+    const text = await readFile(new URL("../../cli/test/fixtures/studio/automations.kerangka.json", import.meta.url), "utf8");
+    const result = await inspectProject(snapshot(text));
+    expect(result.diagnostics.filter((item) => item.severity === "error")).toEqual([]);
+    const automations = result.inspection!.automations;
+    expect(automations.events).toEqual([
+      { name: "RequestSubmitted", pointer: "/events/RequestSubmitted", fields: ["request"] },
+      { name: "RequestApproved", pointer: "/events/RequestApproved", fields: ["request"] },
+    ]);
+    expect(automations.operations).toEqual([
+      {
+        id: "Request.submit",
+        entity: "Request",
+        operation: "submit",
+        kind: "transition",
+        pointer: "/entities/Request/workflow/transitions/submit",
+        emits: ["RequestSubmitted"],
+        calls: [],
+      },
+      {
+        id: "Request.approve",
+        entity: "Request",
+        operation: "approve",
+        kind: "transition",
+        pointer: "/entities/Request/workflow/transitions/approve",
+        // The emit sits inside an `if`; the walk reaches it.
+        emits: ["RequestApproved"],
+        calls: ["notifyRequester"],
+      },
+      {
+        id: "Request.expire",
+        entity: "Request",
+        operation: "expire",
+        kind: "transition",
+        pointer: "/entities/Request/workflow/transitions/expire",
+        emits: [],
+        calls: [],
+        timer: { from: ["submitted"], after: "P7D" },
+      },
+      {
+        id: "Reminder.create",
+        entity: "Reminder",
+        operation: "create",
+        kind: "action",
+        pointer: "/entities/Reminder/actions/create",
+        emits: [],
+        calls: [],
+      },
+    ]);
+    expect(automations.policies).toEqual([
+      {
+        name: "remindManager",
+        pointer: "/policies/remindManager",
+        on: "RequestSubmitted",
+        run: "Reminder.create",
+        with: ["id", "request", "note"],
+      },
+    ]);
+    expect(automations.schedules).toEqual([
+      { name: "weeklyDigest", pointer: "/schedules/weeklyDigest", cron: "0 8 * * 1", run: "Reminder.create" },
+    ]);
+    expect(automations.connectors).toEqual([
+      { name: "notifyRequester", pointer: "/extensions/notifyRequester", mode: "after-commit", input: ["request"] },
+    ]);
+  });
+
+  it("reads automations from a YAML model and names a run target the model lacks", async () => {
+    const yaml = [
+      'kerangka: "0.1"',
+      "app: automation-yaml",
+      "entities:",
+      "  Task:",
+      "    fields:",
+      "      id: string!",
+      "      title: string!",
+      "schedules:",
+      "  nightly:",
+      '    cron: "0 2 * * *"',
+      "    run: Task.archive",
+      "",
+    ].join("\n");
+    const result = await inspectProject(snapshot(yaml, "yaml"));
+    expect(result.inspection?.automations.schedules).toEqual([
+      { name: "nightly", pointer: "/schedules/nightly", cron: "0 2 * * *", run: "Task.archive" },
+    ]);
+    expect(result.inspection?.automations.operations).toEqual([
+      { id: "Task.archive", entity: "Task", operation: "archive", kind: "missing", pointer: "/entities/Task", emits: [], calls: [] },
+    ]);
+    // A model with nothing automated still answers with empty lists.
+    const plain = await inspectProject(snapshot(JSON.stringify(model)));
+    expect(plain.inspection?.automations).toEqual({ events: [], operations: [], policies: [], schedules: [], connectors: [] });
+  });
 });
+

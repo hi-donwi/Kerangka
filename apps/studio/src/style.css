@@ -202,16 +202,6 @@ textarea {
   cursor: not-allowed;
 }
 
-.soon {
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  padding: 0 4px;
-}
-
 .actions {
   margin-left: auto;
   display: flex;
@@ -712,6 +702,59 @@ textarea {
   gap: 8px;
   margin: 0 16px 10px;
   color: var(--ink-2);
+}
+
+/* Automations canvas: triggers are neutral, operations keep the API colour, events are orange. */
+
+.card-automation {
+  width: 220px;
+}
+
+.card-schedule,
+.card-timer {
+  border-top: 3px solid var(--ink);
+}
+
+.card-operation {
+  border-top: 3px solid var(--purple);
+}
+
+.card-event {
+  border-top: 3px solid var(--orange);
+}
+
+.card-policy {
+  border-top: 3px solid var(--teal);
+}
+
+.card-connector {
+  border-top: 3px solid var(--blue);
+}
+
+.react-flow__edge.edge-emits path {
+  stroke: var(--orange);
+}
+
+.react-flow__edge.edge-reacts path {
+  stroke: var(--teal);
+  stroke-dasharray: 5 4;
+}
+
+.react-flow__edge.edge-calls path {
+  stroke: var(--blue);
+}
+
+.related-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.related-list .link-button {
+  text-align: left;
+  overflow-wrap: anywhere;
 }
 
 /* Page structure: a list's columns and a form's sections, edited in the screen details */

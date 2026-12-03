@@ -46,7 +46,7 @@ test("maps screens, the API, and tables from the real model", async ({ page }) =
   await open(page);
   await expect(tab(page, "Map")).toHaveAttribute("aria-pressed", "true");
   await expect(tab(page, "Frontend")).toBeEnabled();
-  await expect(tab(page, /Automations/)).toBeDisabled();
+  await expect(tab(page, "Automations")).toBeEnabled();
   const stats = page.locator(".canvas-stats");
   await expect(stats).toContainText("2 screens");
   await expect(stats).toContainText("9 endpoints");
@@ -153,12 +153,13 @@ test("keeps every canvas usable at 320px without a horizontal scrollbar", async 
   await page.setViewportSize({ width: 320, height: 800 });
   await open(page);
   const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
-  for (const name of ["Map", "Data", "API flow", "Frontend"]) {
+  for (const name of ["Map", "Data", "API flow", "Frontend", "Automations"]) {
     await tab(page, name).click();
     await expect(tab(page, name)).toHaveAttribute("aria-pressed", "true");
     expect(await fits(), name).toBe(true);
   }
   // The Frontend details hold the widest content: the access table and the role filter.
+  await tab(page, "Frontend").click();
   await page.getByRole("button", { name: "Screen requests", exact: true }).click();
   await expect(page.getByRole("group", { name: "Shown to" })).toHaveCount(0);
   await page.getByRole("button", { name: "Screen request", exact: true }).click();

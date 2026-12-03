@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { readAutomations } from "./automations.js";
 import { journeyInternalErrors, parseJourney, resolveJourney } from "./journey.js";
 import { parseDocument, LineCounter, isAlias, isMap, isSeq, isPair } from "yaml";
 import {
@@ -369,6 +370,7 @@ function inspect(input: SourceSnapshot): InspectionResult {
         synthetic,
         screens,
         ...(rolePreview ? { rolePreview } : {}),
+        automations: readAutomations(raw),
         journeys,
         sandbox: {
           filesystemWrites: process.permission.has("fs.write"),
