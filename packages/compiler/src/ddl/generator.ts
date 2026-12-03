@@ -23,6 +23,46 @@ export function toSnakeCase(str: string): string {
     .toLowerCase();
 }
 
+export function quoteIdentifier(identifier: string): string {
+  return `"${identifier.replace(/"/g, '""')}"`;
+}
+
+export function quoteSqlString(value: string): string {
+  return `'${value.replace(/'/g, "''")}'`;
+}
+
+export function isSqlExpressionDefault(field: FieldDefinition): boolean {
+  return (
+    (field.type === "date" && field.default === "today()") ||
+    ((field.type === "datetime" || field.type === "instant") && field.default === "now()")
+  );
+}
+
+export function formatSqlDefault(field: FieldDefinition, dialect: SQLDialect): string | undefined {
+  if (field.default === undefined) return undefined;
+
+  if (typeof field.default === "string") {
+    if (isSqlExpressionDefault(field)) {
+      if (field.default === "today()") {
+        return dialect === "postgres" ? "CURRENT_DATE" : "(date('now'))";
+      }
+      if (field.type === "instant") {
+        return dialect === "postgres"
+          ? "CURRENT_TIMESTAMP"
+          : "(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))";
+      }
+      return dialect === "postgres" ? "CURRENT_TIMESTAMP" : "(datetime('now'))";
+    }
+    return quoteSqlString(field.default);
+  }
+
+  if (typeof field.default === "boolean") {
+    return dialect === "postgres" ? (field.default ? "TRUE" : "FALSE") : field.default ? "1" : "0";
+  }
+
+  return String(field.default);
+}
+
 export class DDLGenerator {
   private readonly kir: KIRDocument;
   private readonly options: Required<DDLOptions>;
@@ -54,8 +94,9 @@ export class DDLGenerator {
     lines.push(`-- ============================================================================\n`);
 
     if (isPg && this.options.schema) {
-      lines.push(`CREATE SCHEMA IF NOT EXISTS ${this.options.schema};`);
-      lines.push(`SET search_path TO ${this.options.schema}, public;\n`);
+      const schemaName = quoteIdentifier(this.options.schema);
+      lines.push(`CREATE SCHEMA IF NOT EXISTS ${schemaName};`);
+      lines.push(`SET search_path TO ${schemaName}, public;\n`);
     }
 
     const tenantConfig = this.kir.multitenancy;
@@ -68,10 +109,11 @@ export class DDLGenerator {
       const pkField = entity.key || "id";
 
       if (this.options.includeDrop) {
-        lines.push(`DROP TABLE IF EXISTS ${tableName} CASCADE;`);
+        const cascade = isPg ? " CASCADE" : "";
+        lines.push(`DROP TABLE IF EXISTS ${quoteIdentifier(tableName)}${cascade};`);
       }
 
-      lines.push(`CREATE TABLE IF NOT EXISTS ${tableName} (`);
+      lines.push(`CREATE TABLE IF NOT EXISTS ${quoteIdentifier(tableName)} (`);
 
       const colDefs: string[] = [];
       const constraints: string[] = [];
@@ -79,13 +121,13 @@ export class DDLGenerator {
 
       // 1. Tenant column if multitenant discriminator
       if (tenantColName) {
-        colDefs.push(`  ${tenantColName} VARCHAR(64) NOT NULL`);
+        colDefs.push(`  ${quoteIdentifier(tenantColName)} VARCHAR(64) NOT NULL`);
       }
 
       // 2. Ensure primary key column exists even if implicit (e.g. default 'id')
       const pkCol = toSnakeCase(pkField);
       if (!entity.fields[pkField] && !entity.fields[pkCol]) {
-        colDefs.push(`  ${pkCol} TEXT NOT NULL`);
+        colDefs.push(`  ${quoteIdentifier(pkCol)} TEXT NOT NULL`);
       }
 
       // 3. Entity fields
@@ -99,30 +141,52 @@ export class DDLGenerator {
         if (field.type === "ref" && field.target) {
           const targetTable = toSnakeCase(field.target);
           const targetPk = toSnakeCase(this.kir.entities[field.target]?.key ?? "id");
-          constraints.push(`  CONSTRAINT fk_${tableName}_${colName} FOREIGN KEY (${colName}) REFERENCES ${targetTable} (${targetPk})`);
-          indexStatements.push(`CREATE INDEX IF NOT EXISTS idx_${tableName}_${colName} ON ${tableName} (${colName});`);
+          constraints.push(
+            `  CONSTRAINT ${quoteIdentifier(`fk_${tableName}_${colName}`)} FOREIGN KEY (${quoteIdentifier(colName)}) REFERENCES ${quoteIdentifier(targetTable)} (${quoteIdentifier(targetPk)})`
+          );
+          indexStatements.push(
+            `CREATE INDEX IF NOT EXISTS ${quoteIdentifier(`idx_${tableName}_${colName}`)} ON ${quoteIdentifier(tableName)} (${quoteIdentifier(colName)});`
+          );
         }
       }
 
       // 3. Audit Columns
       if (this.options.includeAuditColumns) {
-        if (isPg) {
-          colDefs.push(`  created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP`);
-          colDefs.push(`  updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP`);
-        } else {
-          colDefs.push(`  created_at TEXT NOT NULL DEFAULT (datetime('now'))`);
-          colDefs.push(`  updated_at TEXT NOT NULL DEFAULT (datetime('now'))`);
+        const declaredColumns = new Set(Object.keys(entity.fields).map(toSnakeCase));
+        const auditColumns: Array<[string, string]> = isPg
+          ? [
+              ['created_at', 'TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP'],
+              ['updated_at', 'TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP'],
+            ]
+          : [
+              ['created_at', "TEXT NOT NULL DEFAULT (datetime('now'))"],
+              ['updated_at', "TEXT NOT NULL DEFAULT (datetime('now'))"],
+            ];
+
+        for (const [columnName, definition] of auditColumns) {
+          if (!declaredColumns.has(columnName)) {
+            colDefs.push(`  ${quoteIdentifier(columnName)} ${definition}`);
+          }
         }
-        colDefs.push(`  created_by VARCHAR(64)`);
-        colDefs.push(`  updated_by VARCHAR(64)`);
+
+        if (!declaredColumns.has("created_by")) {
+          colDefs.push(`  ${quoteIdentifier("created_by")} VARCHAR(64)`);
+        }
+        if (!declaredColumns.has("updated_by")) {
+          colDefs.push(`  ${quoteIdentifier("updated_by")} VARCHAR(64)`);
+        }
       }
 
       // 4. Primary Key constraint
       const pkColName = toSnakeCase(pkField);
       if (tenantColName) {
-        constraints.push(`  CONSTRAINT pk_${tableName} PRIMARY KEY (${tenantColName}, ${pkColName})`);
+        constraints.push(
+          `  CONSTRAINT ${quoteIdentifier(`pk_${tableName}`)} PRIMARY KEY (${quoteIdentifier(tenantColName)}, ${quoteIdentifier(pkColName)})`
+        );
       } else {
-        constraints.push(`  CONSTRAINT pk_${tableName} PRIMARY KEY (${pkColName})`);
+        constraints.push(
+          `  CONSTRAINT ${quoteIdentifier(`pk_${tableName}`)} PRIMARY KEY (${quoteIdentifier(pkColName)})`
+        );
       }
 
       const allTableElements = [...colDefs, ...constraints];
@@ -131,7 +195,9 @@ export class DDLGenerator {
 
       // Add tenant index if applicable
       if (tenantColName) {
-        indexStatements.push(`CREATE INDEX IF NOT EXISTS idx_${tableName}_tenant ON ${tableName} (${tenantColName});`);
+        indexStatements.push(
+          `CREATE INDEX IF NOT EXISTS ${quoteIdentifier(`idx_${tableName}_tenant`)} ON ${quoteIdentifier(tableName)} (${quoteIdentifier(tenantColName)});`
+        );
       }
 
       // Emit indexes
@@ -180,7 +246,12 @@ export class DDLGenerator {
         break;
 
       case "datetime":
+      case "instant":
         typeSql = isPg ? "TIMESTAMPTZ" : "TEXT";
+        break;
+
+      case "time":
+        typeSql = isPg ? "TIME" : "TEXT";
         break;
 
       case "uuid":
@@ -190,8 +261,8 @@ export class DDLGenerator {
       case "enum": {
         typeSql = isPg ? "VARCHAR(64)" : "TEXT";
         if (field.values && field.values.length > 0) {
-          const valList = field.values.map((v) => `'${v}'`).join(", ");
-          constraints.push(`CHECK (${colName} IN (${valList}))`);
+          const valList = field.values.map(quoteSqlString).join(", ");
+          constraints.push(`CHECK (${quoteIdentifier(colName)} IN (${valList}))`);
         }
         break;
       }
@@ -218,34 +289,16 @@ export class DDLGenerator {
     }
 
     if (field.min !== undefined && ["int", "decimal"].includes(field.type)) {
-      constraints.push(`CHECK (${colName} >= ${field.min})`);
+      constraints.push(`CHECK (${quoteIdentifier(colName)} >= ${field.min})`);
     }
 
     if (field.max !== undefined && ["int", "decimal"].includes(field.type)) {
-      constraints.push(`CHECK (${colName} <= ${field.max})`);
+      constraints.push(`CHECK (${quoteIdentifier(colName)} <= ${field.max})`);
     }
 
-    if (field.default !== undefined) {
-      let defValSql = "";
-      if (typeof field.default === "string") {
-        if (field.default.endsWith("()")) {
-          // Function calls like today(), now()
-          if (isPg) {
-            defValSql = field.default.startsWith("today") ? "CURRENT_DATE" : "CURRENT_TIMESTAMP";
-          } else {
-            defValSql = field.default.startsWith("today") ? "date('now')" : "datetime('now')";
-          }
-        } else {
-          defValSql = `'${field.default}'`;
-        }
-      } else if (typeof field.default === "boolean") {
-        defValSql = isPg ? (field.default ? "TRUE" : "FALSE") : (field.default ? "1" : "0");
-      } else {
-        defValSql = String(field.default);
-      }
-      constraints.push(`DEFAULT ${defValSql}`);
-    }
+    const defaultSql = formatSqlDefault(field, this.options.dialect);
+    if (defaultSql !== undefined) constraints.push(`DEFAULT ${defaultSql}`);
 
-    return `${colName} ${typeSql}${constraints.length > 0 ? " " + constraints.join(" ") : ""}`;
+    return `${quoteIdentifier(colName)} ${typeSql}${constraints.length > 0 ? " " + constraints.join(" ") : ""}`;
   }
 }
