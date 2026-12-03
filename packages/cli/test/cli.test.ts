@@ -20,11 +20,20 @@ import {
   graphCommand,
   expandCommand,
   pkgCommand,
+  VERSION,
 } from "../src/index.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const examplePath = path.resolve(__dirname, "../../../examples/invoicing.kerangka.json");
 const tmpDir = path.resolve(__dirname, "../../../.tmp-cli-test");
+
+describe("Kerangka CLI version", () => {
+  it("reports the version in the CLI package.json", () => {
+    const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../package.json"), "utf-8")) as { version: string };
+    expect(VERSION).toBe(pkg.version);
+    expect(VERSION).toMatch(/^\d+\.\d+\.\d+/);
+  });
+});
 
 describe("Kerangka CLI Commands", () => {
   if (!fs.existsSync(tmpDir)) {

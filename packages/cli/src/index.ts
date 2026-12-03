@@ -6,7 +6,14 @@
  * License: Apache-2.0
  */
 
-export const VERSION = "0.1.0";
+import { createRequire } from "node:module";
+
+// Read from package.json so `kerangka --version` cannot drift from the published version.
+// The relative path holds from both src/ and dist/.
+const requirePackage = createRequire(import.meta.url);
+const packageMetadata = requirePackage("../package.json") as { version: string };
+
+export const VERSION = packageMetadata.version;
 export * from "./commands/check.js";
 export * from "./commands/lint.js";
 export * from "./commands/build.js";
