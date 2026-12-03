@@ -177,7 +177,8 @@ describe("tables", () => {
     expect(snakeCase("employeeId")).toBe("employee_id");
     expect(snakeCase("HTTPLog")).toBe("http_log");
     const statement = tableStatement(postgres, "request")!;
-    expect(statement.startsWith("CREATE TABLE IF NOT EXISTS request (")).toBe(true);
+    // The generator quotes every identifier; the reader accepts either form.
+    expect(statement.startsWith('CREATE TABLE IF NOT EXISTS "request" (')).toBe(true);
     expect(statement.endsWith(");")).toBe(true);
     expect(tableColumns(statement).map((column) => column.name)).toEqual([
       "id", "employee_id", "title", "days", "status", "created_at", "updated_at", "created_by", "updated_by",
@@ -193,7 +194,7 @@ describe("tables", () => {
     const byName = Object.fromEntries(table.columns.map((column) => [column.name, column]));
     expect(byName.employeeId).toMatchObject({ column: "employee_id", typeLabel: "string", required: true, system: false });
     expect(byName.id!.key).toBe(true);
-    expect(byName.days!.sql).toBe("days INTEGER NOT NULL CHECK (days >= 1) CHECK (days <= 30)");
+    expect(byName.days!.sql).toBe('"days" INTEGER NOT NULL CHECK ("days" >= 1) CHECK ("days" <= 30)');
     expect(byName.status).toMatchObject({ typeLabel: "enum", values: ["draft", "submitted", "approved", "rejected"] });
     expect(byName.created_at).toMatchObject({ system: true, required: true });
     expect(erd.relations).toEqual([]);

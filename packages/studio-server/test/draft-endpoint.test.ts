@@ -310,7 +310,7 @@ describe("Studio draft endpoint", () => {
     const body = await response.json();
     expect(body.applied).toEqual(["addEntity Comment", "setEntityRule Request.days-cap", "setEntityPermission Request.delete"]);
     expect(body.inspection.entities.map((item: { name: string }) => item.name)).toContain("Comment");
-    expect(body.inspection.outputs.postgres).toContain("CREATE TABLE IF NOT EXISTS comment");
+    expect(body.inspection.outputs.postgres).toContain("CREATE TABLE IF NOT EXISTS \"comment\"");
     expect(await onDisk()).toBe(model);
 
     for (const operation of [
