@@ -21,6 +21,12 @@ All notable changes to this project are documented here. The format follows
   as a refusal with its reason, and a screen no role reaches is marked. Editing route by role
   edits `navigation`: the new `setNavigation` draft operation writes the whole list and keeps
   every other byte of the source. The Map's screen details open the screen on this canvas.
+- **Studio Frontend preview.** Preview mode on the Frontend canvas draws each screen with
+  synthetic records in the isolated, sandboxed frame, and "Preview as" draws the shell's
+  navigation as one role sees it. The inspection carries those per-role documents
+  (`ScreenInfo.roleDocuments`, `Inspection.rolePreview`) only when an entry is filtered by
+  role, within a fixed budget. Every screen the projector draws for the shipped examples is
+  tested against the preview's safe catalog, and the preview isolation browser tests run again.
 
 ### Security
 - **Hono request context is host-owned (KX-01, ADR-0047).** `resolveContext(request)` provides the

@@ -92,6 +92,54 @@ describe("bounded Studio inspection subprocess", () => {
     expect((await inspectProject(snapshot(text))).diagnostics.map((item) => item.code)).toContain("STUDIO_JOB_LIMIT");
   });
 
+  it("projects each screen once per group of roles that see the same navigation (ADR-0052)", async () => {
+    const nodes = (node: unknown): string[] => {
+      if (typeof node !== "object" || node === null) return [];
+      const { id, children, slots } = node as { id?: string; children?: unknown[]; slots?: Record<string, unknown[]> };
+      return [
+        ...(typeof id === "string" && /-nav-/.test(id) ? [id.replace(/^.*-nav-/, "")] : []),
+        ...(children ?? []).flatMap(nodes),
+        ...Object.values(slots ?? {}).flat().flatMap(nodes),
+      ];
+    };
+    const items = (document: unknown) => nodes((document as { root?: unknown }).root);
+    const filtered = {
+      ...model,
+      roles: ["employee", "intern", "manager"],
+      views: { ...model.views, summary: { dashboard: [{ kpi: "Requests", count: "Request" }] } },
+      navigation: ["requests", { view: "summary", roles: ["manager"] }],
+    };
+    const result = await inspectProject(snapshot(JSON.stringify(filtered)));
+    expect(result.inspection, JSON.stringify(result.diagnostics)).not.toBeNull();
+    expect(result.inspection?.rolePreview).toBe("projected");
+    const requests = result.inspection!.screens.find((screen) => screen.label === "requests")!;
+    expect(items(requests.document)).toEqual(["requests", "summary"]);
+    // The employee and the intern see the same entries and share one document; the manager
+    // sees every entry, which is the screen's own document.
+    expect(requests.roleDocuments?.map((group) => group.roles)).toEqual([["employee", "intern"]]);
+    expect(items(requests.roleDocuments![0]!.document)).toEqual(["requests"]);
+    for (const screen of result.inspection!.screens) expect(screen.roleDocuments).toHaveLength(1);
+
+    const plain = await inspectProject(snapshot(JSON.stringify({ ...filtered, navigation: ["requests", "summary"] })));
+    expect(plain.inspection?.rolePreview).toBeUndefined();
+    expect(plain.inspection?.screens.some((screen) => screen.roleDocuments)).toBe(false);
+  });
+
+  it("leaves per-role screens out when the roles and screens exceed the projection budget", async () => {
+    const count = 70;
+    const roles = Array.from({ length: count }, (_, i) => `role${i}`);
+    const crowded = {
+      ...model,
+      roles,
+      views: Object.fromEntries(roles.map((role, i) => [`list${i}`, { list: "Request" }])),
+      navigation: roles.map((role, i) => ({ view: `list${i}`, roles: [role] })),
+    };
+    const result = await inspectProject(snapshot(JSON.stringify(crowded)));
+    expect(result.inspection, JSON.stringify(result.diagnostics)).not.toBeNull();
+    expect(result.inspection?.rolePreview).toBe("over-budget");
+    expect(result.inspection?.screens.some((screen) => screen.roleDocuments)).toBe(false);
+  });
+
   it("inspects the accepted 50-entity and 500-field reference scale", async () => {
     const fields = {
       id: "string!",

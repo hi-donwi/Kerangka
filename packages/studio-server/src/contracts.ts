@@ -31,6 +31,16 @@ export interface ScreenInfo {
   entity?: string;
   sections?: string[][];
   sectionTitles?: string[];
+  /**
+   * The screen as each group of roles sees it, when the model filters navigation by role
+   * (ADR-0052). Roles that see the same navigation entries share one document; a role that
+   * sees every entry is left out, because `document` is already what it sees.
+   */
+  roleDocuments?: RoleDocument[];
+}
+export interface RoleDocument {
+  roles: string[];
+  document: unknown;
 }
 export interface EntityInfo {
   name: string;
@@ -79,6 +89,12 @@ export interface Inspection {
   navigation?: Array<{ view: string; roles?: string[] }>;
   entities: EntityInfo[];
   screens: ScreenInfo[];
+  /**
+   * Whether screens carry their per-role documents: `projected` when they do, `over-budget`
+   * when the model has too many roles and screens to project each one. Absent when no
+   * navigation entry is filtered by role, so every role sees the same screens.
+   */
+  rolePreview?: "projected" | "over-budget";
   journeys: JourneyInfo[];
   synthetic: Record<string, Array<Record<string, unknown>>>;
   outputs: { openapi: string; postgres: string; sqlite: string };

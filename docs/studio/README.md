@@ -18,7 +18,7 @@ when the file on disk still has the revision the draft started from.
 | Map | Screens, the API group each one calls, and the table behind it | None; opens the other canvases |
 | Data | Tables with columns, keys, generated system columns, and references | Add a table; add, change, or delete a column |
 | API flow | Each generated endpoint as steps (request, find record, access, state check, validate, change, respond) with the refusals each step can return | Access grants, transitions, and entity rules; a test runner sends a synthetic record and actor to the engine |
-| Frontend | How a person moves through the app (ADR-0052): the host's session gate, each role and the screen it lands on, the routes `navigation` gives it, the list that opens each form, and the actions a form offers by state. A route the host will refuse is drawn as a refusal, and a screen no role reaches is marked | `navigation`: add or remove a list or dashboard, reorder entries, and show an entry to some roles or to every role |
+| Frontend | How a person moves through the app (ADR-0052): the host's session gate, each role and the screen it lands on, the routes `navigation` gives it, the list that opens each form, and the actions a form offers by state. A route the host will refuse is drawn as a refusal, and a screen no role reaches is marked. Preview mode draws each screen with synthetic records in the isolated frame, as a chosen role sees its navigation | `navigation`: add or remove a list or dashboard, reorder entries, and show an entry to some roles or to every role |
 | Automations | Planned for phase 3 | None yet |
 
 The draft operations behind those edits are `addEntity`, `addEntityField`, `setEntityField`,
@@ -37,11 +37,16 @@ Known limits of this phase:
   (ADR-0047) and is not edited; who may open a screen is the entity's permissions, edited on
   the API flow; the actions a form offers are its workflow transitions. Only `navigation`
   is written from this canvas.
+- The Frontend preview is static and read-only. It runs in a sandboxed frame with an opaque
+  origin, no network, and a fixed component catalog; handlers are removed and every input is
+  disabled. A document outside that catalog stays source-only. "Preview as" filters the
+  shell's navigation links for one role (ADR-0052) and authorizes nothing: where the host
+  would refuse the screen to that role, the preview says so. Per-role screens are projected
+  only within a budget of 200 documents and 768 KB; a larger model previews every entry and
+  says so.
 - The previous workbench (source explorer, page designer, journey and workflow canvases,
-  and Context map) was removed with its browser tests. The server keeps its preview and
-  journey contracts. The Frontend canvas does not embed the preview or edit page structure
-  yet; it must restore the preview isolation browser tests before it embeds the preview
-  again.
+  and Context map) was removed. The server keeps its journey contracts, and the preview
+  isolation browser tests now run against the Frontend canvas.
 
 ## Decisions and Artifacts
 

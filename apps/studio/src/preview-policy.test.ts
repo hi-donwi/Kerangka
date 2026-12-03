@@ -1,6 +1,8 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { preparePreview, previewPayload, readOnlyAdapter } from "./preview-policy";
 import type { ScreenInfo } from "../../../packages/studio-server/src/contracts.js";
+import { inspectProject } from "../../../packages/studio-server/src/inspection.js";
 
 const screen = (document: unknown): ScreenInfo => ({
   id: "help",
@@ -91,4 +93,42 @@ describe("synthetic static preview admission", () => {
     await expect(adapter.remove("Request", "preview-1")).rejects.toThrow("read-only");
     await expect(adapter.transition({ collection: "Request", transition: "approve" })).rejects.toThrow("read-only");
   });
+});
+
+// The preview admits a fixed catalog. Every screen the projector draws for a shipped model,
+// and every per-role variant of it, must fit that catalog, or the Frontend canvas would show
+// "source-only" where it should show the screen.
+describe("projected screens fit the preview catalog", () => {
+  const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+  const approval = JSON.parse(read("../../../packages/cli/test/fixtures/studio/approval.kerangka.json"));
+  const models: Array<[string, string]> = [
+    ...["expense-approval", "inventory", "invoicing", "leave-request", "todo"].map(
+      (name): [string, string] => [name, read(`../../../examples/${name}.kerangka.json`)],
+    ),
+    [
+      "approval with role navigation",
+      JSON.stringify({
+        ...approval,
+        views: { ...approval.views, summary: { dashboard: [{ kpi: "Requests", count: "Request" }] } },
+        navigation: ["requests", { view: "summary", roles: ["manager"] }],
+      }),
+    ],
+  ];
+
+  it.each(models)("%s", async (_name, text) => {
+    const result = await inspectProject({
+      entry: "app.json",
+      revision: "test-revision",
+      excluded: 0,
+      sources: { "app.json": { format: "json", text } },
+    });
+    expect(result.inspection, JSON.stringify(result.diagnostics)).not.toBeNull();
+    const screens = result.inspection!.screens;
+    expect(screens.length).toBeGreaterThan(0);
+    for (const item of screens) {
+      expect(() => preparePreview(item), item.label).not.toThrow();
+      for (const group of item.roleDocuments ?? [])
+        expect(() => preparePreview({ kind: item.kind, document: group.document }), `${item.label} as ${group.roles.join(", ")}`).not.toThrow();
+    }
+  }, 20_000);
 });

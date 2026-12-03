@@ -20,6 +20,7 @@ import {
   GATE,
   addEntry,
   buildFrontendFlow,
+  flowScreenId,
   flowScreenNode,
   moveEntry,
   navigationInput,
@@ -35,6 +36,7 @@ import {
   type FrontendFlow,
 } from "../model/frontend";
 import { Empty, PanelHeader, Tag, count } from "../ui";
+import { PreviewFrame } from "./PreviewFrame";
 import type { Workspace } from "./workspace";
 
 type GateData = { selected: boolean };
@@ -116,6 +118,9 @@ export function FrontendView({ workspace, focusScreen }: { workspace: Workspace;
   const flow = useMemo(() => buildFrontendFlow(inspection?.screens ?? [], model), [inspection, model]);
   const [selected, setSelected] = useState<string | null>(focusScreen ? flowScreenNode(focusScreen) : null);
   const [nodes, setNodes] = useState<FrontendNode[]>([]);
+  const [mode, setMode] = useState<"flow" | "preview">("flow");
+  /** The role the preview draws the screen for, or none for every navigation entry. */
+  const [viewer, setViewer] = useState("");
 
   useEffect(() => {
     if (focusScreen) setSelected(flowScreenNode(focusScreen));
@@ -181,11 +186,20 @@ export function FrontendView({ workspace, focusScreen }: { workspace: Workspace;
             <p className="eyebrow">Frontend</p>
             <h1>How people move through the app</h1>
           </div>
-          <p className="canvas-stats">
-            <span>{count(model.roles.length, "role")}</span>
-            <span>{count(flow.screens.length, "screen")}</span>
-            <span>{count(model.navigation.length, "navigation entry", "navigation entries")}</span>
-          </p>
+          <div className="canvas-tools">
+            <div className="tabs" role="group" aria-label="Frontend mode">
+              {(["flow", "preview"] as const).map((item) => (
+                <button key={item} type="button" className="tab" aria-pressed={mode === item} onClick={() => setMode(item)}>
+                  {item === "flow" ? "Flow" : "Preview"}
+                </button>
+              ))}
+            </div>
+            <p className="canvas-stats">
+              <span>{count(model.roles.length, "role")}</span>
+              <span>{count(flow.screens.length, "screen")}</span>
+              <span>{count(model.navigation.length, "navigation entry", "navigation entries")}</span>
+            </p>
+          </div>
         </div>
         {flow.dangling.length ? (
           <p className="canvas-warn" role="status">
@@ -200,6 +214,15 @@ export function FrontendView({ workspace, focusScreen }: { workspace: Workspace;
           <Empty title="No screens yet">
             Declare a list, form, or dashboard view in the model. Its screen appears here with the roles that reach it.
           </Empty>
+        ) : mode === "preview" ? (
+          <ScreenPreview
+            workspace={workspace}
+            flow={flow}
+            selected={selected}
+            onScreen={(id) => setSelected(flowScreenNode(id))}
+            viewer={viewer}
+            onViewer={setViewer}
+          />
         ) : (
           <div className="flow" data-testid="frontend-canvas">
             <ReactFlow
@@ -230,6 +253,95 @@ export function FrontendView({ workspace, focusScreen }: { workspace: Workspace;
       <aside className="inspector" aria-label="Frontend details">
         <FrontendDetails workspace={workspace} flow={flow} selected={selected} />
       </aside>
+    </div>
+  );
+}
+
+function ScreenPreview({
+  workspace,
+  flow,
+  selected,
+  onScreen,
+  viewer,
+  onViewer,
+}: {
+  workspace: Workspace;
+  flow: FrontendFlow;
+  selected: string | null;
+  onScreen: (id: string) => void;
+  viewer: string;
+  onViewer: (role: string) => void;
+}) {
+  const { model, inspection, revision } = workspace;
+  const screen = flow.screens.find((item) => flowScreenNode(item.id) === selected) ?? flow.screens[0]!;
+  const info = inspection?.screens.find((item) => flowScreenId(item) === screen.id);
+  const authored = screen.kind === "authored";
+  const role = authored ? "" : viewer;
+  // A role sees the screen's own document unless the model filters navigation for it.
+  const shown = useMemo(() => {
+    if (!info) return undefined;
+    const document = role ? info.roleDocuments?.find((group) => group.roles.includes(role))?.document : undefined;
+    return document === undefined ? info : { ...info, document };
+  }, [info, role]);
+  const access = role ? screenAccess(screen, role, model) : undefined;
+  return (
+    <div className="preview-stage">
+      <div className="preview-controls">
+        <label>
+          Screen
+          <select aria-label="Screen" value={screen.id} onChange={(event) => onScreen(event.target.value)}>
+            {flow.screens.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Preview as
+          <select aria-label="Preview as" value={role} disabled={authored} onChange={(event) => onViewer(event.target.value)}>
+            <option value="">Every navigation entry</option>
+            {model.roles.map((item) => (
+              <option key={item} value={item}>
+                {item}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <div className="preview-notes">
+        {authored ? (
+          <p className="muted">An authored page carries no navigation of the model, so every role sees it the same way.</p>
+        ) : role ? (
+          <p className="muted">
+            Navigation is drawn as {role} sees it. The filter hides links only; the host still checks access when a screen opens.
+          </p>
+        ) : (
+          <p className="muted">Navigation shows every entry. Pick a role to see the links it is shown.</p>
+        )}
+        {access?.kind === "refused" ? (
+          <p className="callout-warn">
+            <Tag tone="orange">WARN</Tag> The host refuses this screen to {role}: {access.reason} The preview shows how it would
+            look.
+          </p>
+        ) : null}
+        {role && inspection?.rolePreview === "over-budget" ? (
+          <p className="callout-warn">
+            <Tag tone="orange">WARN</Tag> This model has too many roles and screens to project each one, so the preview shows
+            every navigation entry.
+          </p>
+        ) : null}
+      </div>
+      {shown && inspection ? (
+        <PreviewFrame
+          key={`${shown.id}|${role}|${revision}`}
+          screen={shown}
+          revision={revision}
+          synthetic={inspection.synthetic}
+        />
+      ) : (
+        <Empty title="No preview">The inspection has no document for this screen.</Empty>
+      )}
     </div>
   );
 }

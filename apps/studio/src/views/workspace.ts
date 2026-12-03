@@ -10,6 +10,8 @@ export type Canvas = "map" | "data" | "api" | "frontend";
 export interface Workspace {
   token: string;
   entry: string;
+  /** The revision the draft shows; the preview frame labels what it renders with it. */
+  revision: string;
   /** The entry source as the draft has it, so a test run sees unsaved edits. */
   sourceText: string;
   model: Model;

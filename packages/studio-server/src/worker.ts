@@ -7,10 +7,11 @@ import {
   generateOpenAPI,
   generateDDL,
   navigationEntries,
+  visibleNavigation,
   type RawKerangkaDocument,
   type FieldDefinition,
 } from "@kerangka/compiler";
-import { RecipeProjector } from "@kerangka/uidl-projector";
+import { RecipeProjector, type ScreenView, type Viewer } from "@kerangka/uidl-projector";
 import {
   PROJECT_BYTES,
   SOURCE_BYTES,
@@ -21,12 +22,37 @@ import {
   type StudioDiagnostic,
   type ScreenInfo,
   type JourneyInfo,
+  type RoleDocument,
 } from "./contracts.js";
 
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const pointer = (key: string) => key.replace(/~/g, "~0").replace(/\//g, "~1");
 const pageId = (key: string) => `page-${createHash("sha256").update(key).digest("hex").slice(0, 16)}`;
+
+// Per-role screens cost one projection per screen and role group, and the job's whole result
+// must stay under the inspection output cap, so they are projected only within this budget.
+const ROLE_DOCUMENTS = 200;
+const ROLE_DOCUMENT_BYTES = 768 * 1024;
+
+/**
+ * The roles that see a different navigation than the full list, grouped by the entries they
+ * see (ADR-0052). Empty when no entry is filtered by role: every role then sees one document.
+ */
+function roleGroups(navigation: unknown, roles: readonly string[]): string[][] {
+  const entries = navigationEntries(navigation);
+  if (!entries.some((entry) => entry.roles !== undefined)) return [];
+  const all = entries.map((entry) => entry.view).join("\n");
+  const groups = new Map<string, string[]>();
+  for (const role of roles) {
+    const key = visibleNavigation(navigation, { roles: [role] })
+      .map((entry) => entry.view)
+      .join("\n");
+    if (key === all) continue;
+    groups.set(key, [...(groups.get(key) ?? []), role]);
+  }
+  return [...groups.values()];
+}
 
 function formSections(view: unknown): string[][] {
   if (!record(view) || !Array.isArray(view.sections)) return [];
@@ -185,7 +211,37 @@ function inspect(input: SourceSnapshot): InspectionResult {
     }
     const views = projector.views();
     if (views.length > 100) return unsupported("STUDIO_JOB_LIMIT", "/views", "The model exceeds the P1 screen budget.");
-    const screens: ScreenInfo[] = views.map((view) => ({
+    const project = (view: ScreenView, viewer?: Viewer) =>
+      view.kind === "list"
+        ? projector.list(view.id, viewer)
+        : view.kind === "form"
+          ? projector.form(
+              view.id,
+              {
+                id: String(synthetic[view.entity]?.[0]?.[kir.entities[view.entity]!.key] ?? "preview-1"),
+                data: synthetic[view.entity]?.[0] ?? {},
+                version: 1,
+              },
+              viewer,
+            )
+          : projector.dashboard(
+              view.id,
+              projector.kpis(view.id).map(() => ({ error: "No live aggregates in synthetic preview" })),
+              viewer,
+            );
+    const groups = roleGroups(kir.navigation, kir.roles ?? []);
+    let rolePreview: Inspection["rolePreview"];
+    let roleDocuments: RoleDocument[][] = [];
+    if (groups.length > 0) {
+      rolePreview = "over-budget";
+      if (groups.length * views.length <= ROLE_DOCUMENTS) {
+        // A role group is projected for its first role: every role in it sees the same entries.
+        roleDocuments = views.map((view) => groups.map((roles) => ({ roles, document: project(view, { roles: [roles[0]!] }) })));
+        if (Buffer.byteLength(JSON.stringify(roleDocuments)) <= ROLE_DOCUMENT_BYTES) rolePreview = "projected";
+        else roleDocuments = [];
+      }
+    }
+    const screens: ScreenInfo[] = views.map((view, index) => ({
       id: pageId(`view:${view.id}`),
       label: view.id,
       kind: view.kind,
@@ -201,19 +257,8 @@ function inspect(input: SourceSnapshot): InspectionResult {
       pointer: kir.views?.[view.id]
         ? `/views/${pointer(view.id)}`
         : `/entities/${pointer(view.kind === "dashboard" ? "" : view.entity)}`,
-      document:
-        view.kind === "list"
-          ? projector.list(view.id)
-          : view.kind === "form"
-            ? projector.form(view.id, {
-                id: String(synthetic[view.entity]?.[0]?.[kir.entities[view.entity]!.key] ?? "preview-1"),
-                data: synthetic[view.entity]?.[0] ?? {},
-                version: 1,
-              })
-            : projector.dashboard(
-                view.id,
-                projector.kpis(view.id).map(() => ({ error: "No live aggregates in synthetic preview" })),
-              ),
+      document: project(view),
+      ...(rolePreview === "projected" ? { roleDocuments: roleDocuments[index]! } : {}),
     }));
     for (const [path, authored] of Object.entries(input.sources)) {
       if (!path.endsWith(".uidl.json")) continue;
@@ -323,6 +368,7 @@ function inspect(input: SourceSnapshot): InspectionResult {
         navigation: navigationEntries(kir.navigation),
         synthetic,
         screens,
+        ...(rolePreview ? { rolePreview } : {}),
         journeys,
         sandbox: {
           filesystemWrites: process.permission.has("fs.write"),

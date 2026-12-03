@@ -118,6 +118,7 @@ function Studio({ project }: { project: Project }) {
   const workspace: Workspace = {
     token: project.token,
     entry,
+    revision: response.bundle.revision,
     sourceText: source?.text ?? "",
     model,
     inspection,
