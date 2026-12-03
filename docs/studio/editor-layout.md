@@ -46,6 +46,7 @@ Keys are canvas-scoped so one id cannot mean two cards (see `apps/studio/src/lay
 | `frontend:gate` | The session gate on the Frontend canvas |
 | `frontend:role:<role>` | A role on the Frontend canvas (`*` for a model that declares none) |
 | `frontend:screen:<view-id>` | A screen on the Frontend canvas, by view id (an authored page by its screen id) |
+| `automation:<kind>:<name>` | A card on the Automations canvas: a schedule, timer, operation (`Entity.operation`), event, policy, or connector |
 | `workflow:<entity>:<state>` | A workflow state (reserved for a later canvas) |
 | `journey:<journey-id>:<step-id>` | A journey step (reserved for a later canvas) |
 

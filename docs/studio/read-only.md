@@ -1,6 +1,6 @@
 # Read-Only Studio (P1)
 
-The host serves the canvas console (Map, Data, and API flow; see the
+The host serves the canvas console (Map, Data, API flow, Frontend, and Automations; see the
 [Studio overview](README.md#the-canvas-console)) over one operator-selected project, with
 sanitized diagnostics and the generated OpenAPI and PostgreSQL output. Launched without
 `--studio-writable` it never writes a source: edits stay drafts in the browser session. It does not
@@ -87,9 +87,8 @@ absolute host paths, or stack traces.
 
 ## Preview Boundary
 
-The canvas console does not embed the preview in this phase; the host still serves it, and
-this boundary applies when the Frontend canvas embeds it again. The browser tests that
-exercised it were removed with the previous console and must be restored first.
+The Frontend canvas embeds the preview in its Preview mode, one screen at a time, and this
+boundary applies there. The browser tests in `apps/studio/e2e/preview.spec.ts` exercise it.
 
 The real pinned `uidl-runtime@0.1.8` renderer runs in an opaque frame with both iframe
 and response sandbox policy. The host uses public DocumentStateStore/DataAdapter seams,
@@ -136,11 +135,12 @@ and runs the same browser suite. A new remote CI result is not implied by local 
 Unit and host tests cover source confinement/limits, auth/Host/Origin/write rejection,
 actual launcher and custom prefix, sanitized diagnostics, draft operations and their
 bounds, saves and revision conflicts, and the canvas projections against the compiler's
-real OpenAPI and DDL output. Browser tests cover access denial, the Map, Data, and API flow
-canvases, drafting without writing, the engine test runner, save and conflict recovery on a
-writable host, and 320px overflow. Preview isolation in the browser (opaque parent-DOM
-denial, blocked local-sink fetch, ignored forged messages, preview reload, and unsupported
-network documents) is not covered until the Frontend canvas restores those tests.
+real OpenAPI and DDL output. Browser tests cover access denial, the Map, Data, API flow,
+Frontend, and Automations canvases, drafting without writing, the engine test runner,
+navigation and page structure edits, save and conflict recovery on a writable host, and
+320px overflow on every canvas. Preview isolation in the browser is covered: opaque
+parent-DOM denial, blocked local-sink fetch, ignored forged messages, preview reload,
+unsupported network documents, and the per-role navigation preview.
 The 50-entity/500-field/100-screen fixture passes functional inspection. That is not a
 30-sample p95 latency, memory, full WCAG, general-race, or production isolation certification.
 
