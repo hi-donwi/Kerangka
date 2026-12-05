@@ -140,6 +140,9 @@ kerangka emit json-schema examples/commerce --event OrderPlaced              # o
 
 # Launch zero-config dev server with interactive playground
 kerangka dev examples/invoicing.kerangka.json --port 3000
+
+# Same, plus Studio on its own loopback port (launch link with its token prints in the terminal)
+kerangka dev examples/invoicing.kerangka.json --studio
 ```
 
 ## Monorepo Packages & SDKs

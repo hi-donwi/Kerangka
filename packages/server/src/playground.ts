@@ -52,6 +52,8 @@ export interface PlaygroundInput {
   mcpTools: Array<{ name: string; description: string }>;
   /** What to type to open Studio for this model. */
   studioCommand: string;
+  /** Present when Studio was started next to this server; the address never carries a token. */
+  studioHost?: { address: string; writable: boolean };
 }
 
 export interface PlaygroundContext {
@@ -62,6 +64,7 @@ export interface PlaygroundContext {
   memoryStore: boolean;
   devActor?: { id: string; roles: string[] };
   studioCommand?: string;
+  studioHost?: { address: string; writable: boolean };
 }
 
 /** What `kerangka dev` prints and the page shows when the caller did not name a model file. */
@@ -203,6 +206,7 @@ export function describePlayground(kir: KIRDocument, context: PlaygroundContext)
     uidlDocuments: context.uidlDocuments,
     mcpTools: context.mcpTools,
     studioCommand: context.studioCommand ?? DEFAULT_STUDIO_COMMAND,
+    studioHost: context.studioHost,
   };
 }
 
@@ -471,15 +475,26 @@ function renderQuickStart(input: PlaygroundInput, codeBlock: CodeBlock): string 
 }
 
 function renderStudio(input: PlaygroundInput, codeBlock: CodeBlock): string {
+  const running = input.studioHost;
+  const lead = running
+    ? `Studio was started next to this server, so it stops with it. Open the launch link printed in the terminal that runs <code>kerangka dev</code>.`
+    : `Inspect this model and preview its screens with synthetic data. <code>npm run dev</code> does not start it; run it in a second terminal, or restart with <code>--studio</code> to start both.`;
+  const chips = running
+    ? `<span class="chip"><span class="dot" aria-hidden="true"></span>Running</span><span class="chip">Started with this server</span>`
+    : `<span class="chip">Same npm package</span><span class="chip">Separate command</span>`;
+  const facts = running
+    ? `<dt>Address</dt><dd><code>${esc(running.address)}</code>, loopback only. It needs the access token, so use the launch link rather than this address.</dd>
+      <dt>Access</dt><dd>${running.writable ? "Writable. Saves rewrite the model file in place." : "Read-only. Restart with <code>--studio-writable</code> to let Studio save model edits back to the file."}</dd>`
+    : `<dt>Address</dt><dd><code>http://127.0.0.1:8080</code>, loopback only. Change it with <code>--port</code>.</dd>
+      <dt>Access</dt><dd>Read-only. Add <code>--studio-writable</code> to let Studio save model edits back to the file.</dd>`;
   return `<section class="card studio" id="studio" aria-labelledby="studio-title">
   <div class="card-head">${icon("compass")}<h3 id="studio-title">Kerangka Studio</h3></div>
   <div class="card-body">
-    <div class="chips"><span class="chip">Same npm package</span><span class="chip">Separate command</span></div>
-    <p class="small muted" style="margin-top:0">Inspect this model and preview its screens with synthetic data. <code>npm run dev</code> does not start it; run it in a second terminal.</p>
-    ${codeBlock("Open Studio for this model", input.studioCommand)}
+    <div class="chips">${chips}</div>
+    <p class="small muted" style="margin-top:0">${lead}</p>
+    ${running ? "" : codeBlock("Open Studio for this model", input.studioCommand)}
     <dl>
-      <dt>Address</dt><dd><code>http://127.0.0.1:8080</code>, loopback only. Change it with <code>--port</code>.</dd>
-      <dt>Access</dt><dd>Read-only. Add <code>--studio-writable</code> to let Studio save model edits back to the file.</dd>
+      ${facts}
     </dl>
     <p class="note">The launch link carries a per-launch access token. It is printed only in the terminal that runs the command, never on this page.</p>
   </div>
@@ -547,7 +562,7 @@ ${sprite()}
   <div class="wrap">
     <div class="brand">${icon("mark")}Kerangka <span>Dev Playground</span></div>
     <div class="spacer"></div>
-    <a class="chip link" href="#studio">${icon("compass")}Studio</a>
+    <a class="chip link" href="#studio">${icon("compass")}Studio${input.studioHost ? `<span class="dot" aria-hidden="true"></span>` : ""}</a>
     <span class="chip"><span class="dot" aria-hidden="true"></span>Dev server</span>
     <span class="chip mono">${esc(host)}</span>
     ${input.memoryStore ? `<span class="chip" title="Records are kept in process memory and cleared when the server stops">In-memory store</span>` : ""}

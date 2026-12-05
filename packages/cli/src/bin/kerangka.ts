@@ -68,6 +68,7 @@ COMMANDS:
   emit <target> <file>    Unified projector (compose, openapi, asyncapi, json-schema, graphql, mcp,
                            uidl, sql:*, types:*)
   dev <file>              Run zero-config dev server with REST, MCP, and UIDL playground
+                           (--studio also starts Studio on its own loopback port)
   studio <file|dir>       Inspect one local project in the read-only Studio (default port: 8080)
   serve <file>            Run the sidecar: REST and metadata endpoints, or --stdio JSON-RPC
                            (--session <file> keeps the session across a restart)
@@ -107,6 +108,8 @@ OPTIONS:
   --trace                 Include the evaluation trace in the 'run' result
   -o, --output <path>     Output file or directory path (use '-' for stdout)
   -p, --port <number>     Port for dev server (default: 3000)
+  --studio                Start Studio next to the dev server ('dev' only; its launch link prints here)
+  --studio-port <number>  Studio port with 'dev --studio' (default: 8080; 0 picks a free port)
   --studio-prefix <path> Studio mount prefix (default: /studio; loopback only)
   --studio-writable     Allow Studio to save model edits back to the file (CAS-guarded)
   --drop                  Include DROP TABLE IF EXISTS statements in DDL
@@ -134,6 +137,7 @@ EXAMPLES:
   kerangka graph examples/commerce
   kerangka graph examples/commerce --topology distributed
   kerangka dev examples/invoicing.kerangka.json --port 3000
+  kerangka dev examples/invoicing.kerangka.json --studio
   kerangka run examples/invoicing.kerangka.json Invoice.send --record invoice.json --actor actor.json
   kerangka serve examples/todo.kerangka.json --stdio
 `);
@@ -151,6 +155,8 @@ async function main(): Promise<void> {
         target: { type: "string", short: "t" },
         package: { type: "string" },
         port: { type: "string", short: "p" },
+        studio: { type: "boolean" },
+        "studio-port": { type: "string" },
         "studio-prefix": { type: "string" },
         "studio-writable": { type: "boolean" },
         drop: { type: "boolean" },
@@ -394,6 +400,10 @@ async function main(): Promise<void> {
       case "dev":
         success = await devCommand(file!, {
           port: values.port ? parseInt(values.port, 10) : 3000,
+          studio: values.studio === true,
+          studioPort: values["studio-port"] === undefined ? undefined : Number(values["studio-port"]),
+          studioPrefix: values["studio-prefix"],
+          studioWritable: values["studio-writable"] === true,
         });
         break;
       case "run": {
