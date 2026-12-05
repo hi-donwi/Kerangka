@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-06
+
+### Security
+- **The bundled `hono` is now 4.13.23.** `kerangka` ships `hono` inside its tarball, so an app
+  cannot upgrade it on its own. 0.1.3 bundled 4.13.13, which `npm audit` reports at moderate
+  severity: GHSA-4m76-xfj5-7975, GHSA-h7mg-cq63-vhpq, GHSA-46wx-v44x-9hh2, GHSA-4h7h-rv7c-7m2v and
+  GHSA-3gg2-335m-rxc6. Upgrade to 0.1.4 to clear them.
+
 ## [0.1.3] - 2026-12-05
 
 ### Added
