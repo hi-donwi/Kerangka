@@ -223,6 +223,25 @@ describe("KerangkaServer (Dev Server & REST/MCP/UIDL Runtime)", () => {
     }
   });
 
+  it("shows where Studio listens when the host started it, without a token", async () => {
+    const hosted = new KerangkaServer(kir, {
+      devActor: devActorFor(kir),
+      port: 4013,
+      store: new MemoryStore(),
+      quiet: true,
+      studioHost: { address: "http://127.0.0.1:8080/studio/", writable: false },
+    });
+    await hosted.start();
+    try {
+      const html = await (await fetch("http://localhost:4013/")).text();
+      expect(html).toContain("Started with this server");
+      expect(html).toContain("http://127.0.0.1:8080/studio/");
+      expect(html).not.toContain("&lt;model-file&gt;");
+    } finally {
+      await hosted.stop();
+    }
+  });
+
   it("returns RFC 9457 Problem Details on invalid input", async () => {
     const res = await fetch(`${baseUrl}/api/customer`, {
       method: "POST",

@@ -78,6 +78,12 @@ export interface ServerOptions {
    * a host that embeds the server without one gets a generic command with a placeholder.
    */
   studioCommand?: string;
+  /**
+   * Set when Studio was started next to this server (`kerangka dev --studio`). The page then
+   * says where it listens instead of how to start it. `address` must not carry the launch
+   * token: the page is served over HTTP, and the token belongs to the terminal only.
+   */
+  studioHost?: { address: string; writable: boolean };
 }
 
 /**
@@ -256,6 +262,9 @@ export class KerangkaServer {
   /** See `ServerOptions.studioCommand`. */
   private readonly studioCommand?: string;
 
+  /** See `ServerOptions.studioHost`. */
+  private readonly studioHost?: { address: string; writable: boolean };
+
 
   constructor(kir: KIRDocument, options: ServerOptions = {}) {
     this.kir = kir;
@@ -269,6 +278,7 @@ export class KerangkaServer {
     this.session = options.session ?? null;
     this.devActor = options.devActor;
     this.studioCommand = options.studioCommand;
+    this.studioHost = options.studioHost;
     this.engine = new Engine(kir);
 
     this.runner = new SchedulerRunner({
@@ -1445,6 +1455,7 @@ export class KerangkaServer {
         memoryStore: this.store instanceof MemoryStore,
         devActor: this.devActor ? { id: this.devActor.id ?? "dev-actor", roles: [...(this.devActor.roles ?? [])] } : undefined,
         studioCommand: this.studioCommand,
+        studioHost: this.studioHost,
       })
     );
   }

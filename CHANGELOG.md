@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **`kerangka dev --studio` starts Studio next to the dev server.** One command serves the REST
+  playground and Studio, and Ctrl+C stops both. Studio keeps its own loopback port (`--studio-port`,
+  default 8080, `0` picks a free one), `--studio-prefix` and `--studio-writable` apply to it, and
+  its launch link, which carries the per-launch access token, is printed in the terminal only. The
+  playground page then shows Studio as running and where it listens, without the token. If Studio
+  cannot start (its port is taken, build assets are missing) neither server starts, and a Studio
+  option given without `--studio` is refused. Without `--studio`, `kerangka dev` prints how to start
+  it. New `ServerOptions.studioHost` lets a host that embeds the server say where Studio listens.
+
 ## [0.1.2] - 2026-12-05
 
 ### Added

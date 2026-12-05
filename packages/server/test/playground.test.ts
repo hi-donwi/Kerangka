@@ -158,6 +158,40 @@ describe("renderPlayground", () => {
     for (const id of targets) expect(html).toContain(`<pre id="${id}">`);
   });
 
+  it("says where Studio listens, not how to start it, when it runs next to the server", () => {
+    const running = renderPlayground({
+      ...describeModel({ studioCommand: "npx kerangka studio shop.kerangka.json" }),
+      studioHost: { address: "http://127.0.0.1:8080/studio/", writable: false },
+    });
+    expect(running).toContain("Started with this server");
+    expect(running).toContain("http://127.0.0.1:8080/studio/");
+    expect(running).toContain("Read-only");
+    expect(running).toContain("--studio-writable");
+    // Nothing to copy: the command to start it is gone, the token never arrives.
+    expect(running).not.toContain("npx kerangka studio shop.kerangka.json");
+    expect(running).not.toContain("Same npm package");
+    expect(running).not.toMatch(/#token=/);
+    expect(running).toContain("never on this page");
+
+    const writable = renderPlayground({
+      ...describeModel(),
+      studioHost: { address: "http://127.0.0.1:8080/studio/", writable: true },
+    });
+    expect(writable).toContain("Writable. Saves rewrite the model file in place.");
+    expect(writable).not.toContain("Restart with <code>--studio-writable</code>");
+  });
+
+  it("escapes the Studio address it is given", () => {
+    const html = renderPlayground({ ...describeModel(), studioHost: { address: `"><script>alert(5)</script>`, writable: false } });
+    expect(html).not.toContain("<script>alert(5)");
+  });
+
+  it("offers --studio when Studio is not running", () => {
+    expect(html).toContain("Same npm package");
+    expect(html).toContain("<code>--studio</code>");
+    expect(html).not.toContain("Started with this server");
+  });
+
   it("says so when the model declares nothing to call", () => {
     const empty = renderPlayground({ ...describeModel(), entities: [], screens: [], uidlDocuments: [], mcpTools: [] });
     expect(empty).toContain("This model declares no entities");

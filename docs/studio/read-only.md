@@ -26,6 +26,13 @@ operational logs. No request log or API response contains it. The console does n
 it in localStorage; launch-link fragments remain available to that tab/history for reload
 and expire when the host stops. A manually entered key is held only in memory.
 
+To serve the dev playground and Studio from one command, use
+`kerangka dev <model> --studio`. Studio still listens on its own loopback port
+(`--studio-port`, default 8080) and prints the same private launch link in the terminal; the
+playground page shows that Studio is running and where, never the link. `--studio-prefix` and
+`--studio-writable` apply to it, and they are refused without `--studio`. If Studio cannot start,
+the dev server does not start either.
+
 Stop with Ctrl+C. Restart for another project or a new capability. A directory is accepted
 when it has a canonical `kerangka.json/yaml/yml` entry or exactly one `*.kerangka` model;
 choose an explicit model file if ambiguous. A custom mount is available with
