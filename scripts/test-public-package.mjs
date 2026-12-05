@@ -1,6 +1,9 @@
 // Exercise the shipped artifact outside the workspace, with an empty, offline npm cache.
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -12,22 +15,54 @@ function run(command, args) {
 }
 
 try {
-  writeFileSync(join(consumer, "package.json"), JSON.stringify({ name: "kerangka-consumer", private: true }));
+  writeFileSync(join(consumer, "package.json"), JSON.stringify({ name: "kerangka-consumer", private: true, type: "module" }));
   run("npm", [
     "install", "--cache", join(consumer, "empty-cache"), "--offline", "--ignore-scripts",
     "--install-strategy=nested", "--no-audit", "--no-fund", tarball,
   ]);
+  const installed = JSON.parse(readFileSync(join(consumer, "node_modules", "kerangka", "package.json"), "utf8"));
+  // Installers that ignore bundleDependencies resolve every declared name against the registry.
+  const declared = Object.keys({ ...installed.dependencies, ...installed.peerDependencies, ...installed.optionalDependencies });
+  assert.deepEqual(declared.filter((name) => name.startsWith("@kerangka/")), [], "Unpublished workspace names are declared");
+
+  // The declarations must resolve too: a broken re-export leaves the module without its names.
+  writeFileSync(join(consumer, "types.ts"), [
+    'import { compile } from "kerangka/compiler";',
+    'import { loadEngine } from "kerangka/engine-ts";',
+    'const model: ReturnType<typeof compile> = compile("{}");',
+    'export const engine: ReturnType<typeof loadEngine> = loadEngine(model);',
+    "",
+  ].join("\n"));
+  writeFileSync(join(consumer, "tsconfig.json"), JSON.stringify({
+    compilerOptions: {
+      module: "nodenext", moduleResolution: "nodenext", target: "es2023", strict: true, noEmit: true,
+      // Library checking stays on: a declaration that imports a .d.ts path is only an error there.
+      skipLibCheck: false, types: ["node"], typeRoots: [fileURLToPath(new URL("../node_modules/@types", import.meta.url))],
+    },
+    files: ["types.ts"],
+  }));
+  const tsc = spawnSync(process.execPath, [createRequire(import.meta.url).resolve("typescript/bin/tsc"), "-p", "tsconfig.json"], { cwd: consumer, encoding: "utf8" });
+  const own = tsc.stdout.split("\n").filter((line) => /^(types\.ts|node_modules\/kerangka\/)/.test(line));
+  assert.deepEqual(own, [], "TypeScript cannot resolve the package declarations");
+  assert.ok(tsc.status === 0 || tsc.stdout.includes("error TS"), tsc.stderr);
+
   const cli = join(consumer, "node_modules", ".bin", "kerangka");
   run(cli, ["init", "todo"]);
   run(cli, ["check", "todo.kerangka.json"]);
   run(cli, ["test", "todo.kerangka.json"]);
-  run(process.execPath, ["--input-type=module", "-e", `
+  const sdkCheck = ["--input-type=module", "-e", `
     import assert from "node:assert/strict";
     import { readFileSync } from "node:fs";
     import { compile } from "kerangka/compiler";
     import { loadEngine } from "kerangka/engine-ts";
     import { inspectProject, openProject } from "kerangka/studio-server";
     import schema from "kerangka/compiler/model.schema.json" with { type: "json" };
+
+    const { exports } = JSON.parse(readFileSync("node_modules/kerangka/package.json", "utf8"));
+    for (const [key, target] of Object.entries(exports)) {
+      // Test kits need the optional Vitest peer.
+      if (typeof target === "object" && key !== "./ports/test-kits") await import("kerangka" + key.slice(1));
+    }
 
     const model = "todo.kerangka.json";
     assert.ok(schema.$schema);
@@ -40,7 +75,13 @@ try {
     const result = await inspectProject(await project.read());
     assert.equal(result.inspection?.app, "todo", JSON.stringify(result.diagnostics));
     console.log("Standalone SDK and Studio inspection passed");
-  `]);
+  `];
+  run(process.execPath, sdkCheck);
+
+  // Yarn hoists third-party modules above kerangka and leaves its own node_modules empty.
+  const bundled = join(consumer, "node_modules", "kerangka", "node_modules");
+  for (const name of readdirSync(bundled).filter((entry) => !entry.startsWith("."))) renameSync(join(bundled, name), join(consumer, "node_modules", name));
+  run(process.execPath, sdkCheck);
 } finally {
   rmSync(consumer, { recursive: true, force: true });
 }

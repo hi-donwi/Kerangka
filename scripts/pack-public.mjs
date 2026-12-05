@@ -1,9 +1,14 @@
 // Build first. Package the CLI and its workspace SDKs as one public npm artifact.
+//
+// The workspace libraries are not published under their own names. They ship inside this
+// package as lib/<name>, and every import of one by another is rewritten to a relative path.
+// An installer that ignores bundled dependencies (Yarn) or enforces declared ones
+// (Plug'n'Play) therefore never looks up an unpublished @kerangka name.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readWorkspacePackages } from "./build-order.mjs";
 
@@ -13,6 +18,9 @@ const workspaces = readWorkspacePackages(root).filter((pkg) => !pkg.private);
 const byName = new Map(workspaces.map((pkg) => [pkg.name, pkg]));
 const cli = byName.get("kerangka");
 const stage = mkdtempSync(join(tmpdir(), "kerangka-npm-"));
+
+// `from "@kerangka/x"`, `import "@kerangka/x"`, `import("@kerangka/x")` and `import("@kerangka/x").T`.
+const workspaceImport = /(\bfrom\s*|\bimport\s*\(?\s*)(["'])@kerangka\/([a-z0-9-]+)((?:\/[^"'\s]*)?)\2/g;
 
 function pack(args, cwd) {
   const result = execFileSync("npm", ["pack", "--json", "--ignore-scripts", ...args], {
@@ -26,6 +34,18 @@ function copyFile(source, destination) {
   copyFileSync(source, destination);
 }
 
+function walk(dir) {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    return entry.isDirectory() ? walk(path) : [path];
+  });
+}
+
+function toImportPath(from, target) {
+  const path = relative(dirname(from), target).split(sep).join("/");
+  return path.startsWith(".") ? path : "./" + path;
+}
+
 try {
   const manifest = JSON.parse(readFileSync(join(cli.dir, "package.json"), "utf8"));
   delete manifest.scripts;
@@ -33,21 +53,25 @@ try {
   manifest.repository = { type: "git", url: "git+https://github.com/hi-donwi/Kerangka.git" };
   manifest.homepage = "https://github.com/hi-donwi/Kerangka#readme";
   manifest.bugs = { url: "https://github.com/hi-donwi/Kerangka/issues" };
-  manifest.files.push("sdk");
+  manifest.files.push("sdk", "lib");
   manifest.bundleDependencies = [];
+  // Workspace names are not on the registry; their code ships under lib/.
+  for (const name of Object.keys(manifest.dependencies ?? {})) {
+    if (byName.has(name)) delete manifest.dependencies[name];
+  }
   const external = {};
+  const libs = new Map();
   const args = workspaces.flatMap((pkg) => ["--workspace", pkg.name]);
 
   for (const entry of pack(["--dry-run", ...args], root)) {
     const pkg = byName.get(entry.name);
-    const dest = pkg === cli ? stage : join(stage, "node_modules", pkg.name);
+    const dest = pkg === cli ? stage : join(stage, "lib", pkg.name.split("/")[1]);
     assert.ok(entry.files.some((f) => f.path === "dist/index.js"), `Build ${pkg.name} before packing`);
     for (const file of entry.files) copyFile(join(pkg.dir, file.path), join(dest, file.path));
     if (pkg === cli) continue;
 
     const lib = JSON.parse(readFileSync(join(dest, "package.json"), "utf8"));
-    manifest.dependencies[pkg.name] = lib.version;
-    manifest.bundleDependencies.push(pkg.name);
+    libs.set(pkg.name.split("/")[1], { name: pkg.name, dir: dest, exports: lib.exports });
     // Collect the third-party runtime tree independently from workspace dev dependencies.
     for (const [name, range] of Object.entries(lib.dependencies ?? {})) {
       if (byName.has(name)) continue;
@@ -55,22 +79,51 @@ try {
       manifest.dependencies[name] = range;
       external[name] = range;
     }
+  }
 
-    const module = pkg.name.split("/")[1];
+  // The file that a workspace import resolves to, for JavaScript or for declarations.
+  function libFile(module, subpath, kind) {
+    const lib = libs.get(module);
+    assert.ok(lib, `Import of unknown workspace package @kerangka/${module}`);
+    const target = lib.exports["." + subpath];
+    assert.ok(target, `@kerangka/${module} does not export "${"." + subpath}"`);
+    const file = typeof target === "string" ? target : kind === "types" ? target.types : target.default;
+    assert.ok(file, `@kerangka/${module}"${"." + subpath}" has no ${kind} target`);
+    // TypeScript refuses to import a .d.ts path; it maps the .js path to its declarations.
+    return join(lib.dir, kind === "types" ? file.replace(/\.d\.ts$/, ".js") : file);
+  }
+
+  const shipped = [join(stage, "dist"), ...[...libs.values()].map((lib) => lib.dir)];
+  for (const file of shipped.flatMap(walk)) {
+    const kind = file.endsWith(".d.ts") ? "types" : /\.m?js$/.test(file) ? "default" : null;
+    if (!kind) continue;
+    const source = readFileSync(file, "utf8");
+    const rewritten = source.replace(workspaceImport, (_match, lead, quote, module, subpath) =>
+      lead + quote + toImportPath(file, libFile(module, subpath, kind)) + quote);
+    if (rewritten !== source) writeFileSync(file, rewritten);
+    // A specifier built at run time cannot be rewritten; it has to go through a relative path in the source.
+    assert.ok(!/(?:require\.resolve|import\.meta\.resolve|createRequire)[^\n]*@kerangka\//.test(rewritten), `Run-time lookup of a workspace name in ${file}`);
+    assert.ok(!/`@kerangka\/\$\{/.test(rewritten), `Computed workspace specifier in ${file}`);
+    assert.ok(!new RegExp(workspaceImport.source).test(rewritten), `Workspace import left in ${file}`);
+  }
+
+  // Public entry points: kerangka/<module>[/<subpath>] forwards to the library file.
+  for (const [module, lib] of libs) {
     for (const [subpath, target] of Object.entries(lib.exports)) {
       const suffix = subpath.slice(1);
       const key = "./" + module + suffix;
       const file = "./sdk/" + module + suffix;
       mkdirSync(dirname(join(stage, file)), { recursive: true });
       if (typeof target === "string" && target.endsWith(".json")) {
-        copyFile(join(pkg.dir, target), join(stage, file));
+        copyFile(join(lib.dir, target), join(stage, file));
         manifest.exports[key] = file;
         continue;
       }
-      assert.ok(target.types && target.default, `Missing typed export for ${pkg.name}${suffix}`);
-      const statement = `export * from ${JSON.stringify(pkg.name + suffix)};\n`;
-      writeFileSync(join(stage, file + ".js"), statement);
-      writeFileSync(join(stage, file + ".d.ts"), statement);
+      assert.ok(target.types && target.default, `Missing typed export for ${lib.name}${suffix}`);
+      const js = join(stage, file + ".js");
+      const dts = join(stage, file + ".d.ts");
+      writeFileSync(js, `export * from ${JSON.stringify(toImportPath(js, libFile(module, suffix, "default")))};\n`);
+      writeFileSync(dts, `export * from ${JSON.stringify(toImportPath(dts, libFile(module, suffix, "types")))};\n`);
       manifest.exports[key] = { types: file + ".d.ts", default: file + ".js" };
     }
   }
@@ -91,6 +144,7 @@ try {
   execFileSync("npm", ["ci", "--ignore-scripts", "--omit=dev", "--no-audit", "--no-fund", "--prefer-offline"], {
     cwd: depsDir, stdio: ["ignore", "ignore", "inherit"],
   });
+  mkdirSync(join(stage, "node_modules"), { recursive: true });
   for (const name of readdirSync(join(depsDir, "node_modules"))) {
     if (name.startsWith(".")) continue;
     renameSync(join(depsDir, "node_modules", name), join(stage, "node_modules", name));
@@ -100,10 +154,12 @@ try {
     copyFile(join(root, name), join(stage, name));
     if (name !== "README.md") manifest.files.push(name);
   }
+  assert.deepEqual(Object.keys(manifest.dependencies).filter((name) => name.startsWith("@kerangka/")), [], "Unpublished workspace names are declared");
   writeFileSync(join(stage, "package.json"), JSON.stringify(manifest, null, 2) + "\n");
   mkdirSync(output, { recursive: true });
   const [result] = pack(["--pack-destination", output], stage);
   for (const name of manifest.bundleDependencies) assert.ok(result.bundled.includes(name), `Missing bundled dependency: ${name}`);
+  assert.ok(result.files.some((f) => f.path === "lib/compiler/dist/index.js"), "Workspace libraries are missing from the tarball");
   console.log(join(output, result.filename));
 } finally {
   rmSync(stage, { recursive: true, force: true });
