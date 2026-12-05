@@ -214,8 +214,11 @@ export function describePlayground(kir: KIRDocument, context: PlaygroundContext)
 /* Rendering                                                                                 */
 /* ---------------------------------------------------------------------------------------- */
 
+/** Kerangka Studio's mark (apps/studio/src/mark.svg); a test keeps the two identical. */
+export const STUDIO_MARK =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Kerangka"><rect width="64" height="64" rx="12" fill="#1c1b19"/><g transform="translate(8 8) scale(0.75)"><g fill="none" stroke="#f4f1ea" stroke-width="5"><path d="M16 12V52"/><path d="M16 32L48 12"/><path d="M16 32L48 52"/></g><g fill="#f4f1ea"><circle cx="16" cy="12" r="7"/><circle cx="16" cy="52" r="7"/><circle cx="48" cy="12" r="7"/><circle cx="48" cy="52" r="7"/></g><circle fill="#f08a5d" cx="16" cy="32" r="7.5"/></g></svg>';
+
 const ICONS: Record<string, string> = {
-  mark: '<path d="M8 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h2"/><path d="M16 4h2a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-2"/><path d="M9 12h6"/>',
   database: '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/>',
   layout: '<rect x="3" y="3" width="7" height="9"/><rect x="14" y="3" width="7" height="5"/><rect x="14" y="12" width="7" height="9"/><rect x="3" y="16" width="7" height="5"/>',
   file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M16 13H8"/><path d="M16 17H8"/><path d="M10 9H8"/>',
@@ -241,11 +244,10 @@ function icon(id: string, className = "icon"): string {
 }
 
 const STYLE = `
-:root{color-scheme:dark light;--bg:#0b0f17;--surface:#121823;--surface-2:#182030;--border:#242e3f;--border-strong:#34415a;--text:#e7ecf4;--muted:#97a4b9;--faint:#74839b;--accent:#5ab4ff;--accent-ink:#06182a;--accent-soft:rgba(90,180,255,.12);--ok:#3ddc97;--code-bg:#0d121b;--get:#3ddc97;--post:#5ab4ff;--put:#f2b84b;--del:#ff7b72;--sse:#b79cff;--radius:12px;--sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace}
-@media (prefers-color-scheme:light){:root{--bg:#f4f6fb;--surface:#ffffff;--surface-2:#eef2f8;--border:#dbe2ee;--border-strong:#bcc8dc;--text:#111a2b;--muted:#4f5e78;--faint:#6f7e97;--accent:#0a62c4;--accent-ink:#ffffff;--accent-soft:rgba(10,98,196,.08);--ok:#10734f;--code-bg:#eef2f8;--get:#10734f;--post:#0a62c4;--put:#85560a;--del:#b42318;--sse:#6941c6}}
+:root{color-scheme:light;--ground:#f4f1ea;--surface:#ffffff;--surface-2:#fbfaf7;--sunken:#efe9df;--ink:#1c1b19;--ink-2:#3f3b35;--muted:#5f5a51;--line:#d8d1c4;--line-2:#e6e0d5;--teal:#0b6e64;--teal-soft:#d5ebe6;--orange:#a34a00;--orange-soft:#f6e4d3;--blue:#2456c7;--blue-soft:#dde6f8;--purple:#6a3fc0;--purple-soft:#e9e2f8;--red:#b42318;--red-soft:#fbe4e1;--radius:8px;--sans:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;--bg:var(--ground);--text:var(--ink);--border:var(--line);--border-strong:var(--line);--accent:var(--teal);--accent-soft:color-mix(in srgb,var(--teal-soft) 60%,var(--surface));--ok:var(--teal);--code-bg:var(--surface-2)}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--bg);color:var(--text);font:15px/1.55 var(--sans);-webkit-font-smoothing:antialiased}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
 a{color:var(--accent);text-decoration:none}
 a:hover{text-decoration:underline}
 a:focus-visible,button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
@@ -254,11 +256,13 @@ code,pre{font-family:var(--mono)}
 .wrap{max-width:1200px;margin:0 auto;padding:0 24px}
 .topbar{border-bottom:1px solid var(--border);background:var(--surface)}
 .topbar .wrap{display:flex;align-items:center;gap:16px;min-height:56px;flex-wrap:wrap;padding-top:8px;padding-bottom:8px}
-.brand{display:flex;align-items:center;gap:10px;font-weight:650;letter-spacing:.01em}
-.brand .icon{width:22px;height:22px;color:var(--accent)}
-.brand span{color:var(--muted);font-weight:500}
+.brand{display:flex;align-items:center;gap:10px;min-width:0}
+.mark{width:26px;height:26px;flex:none;border-radius:6px}
+.brand-text{display:grid;min-width:0;line-height:1.35}
+.brand-name{font-weight:650;font-size:14px}
+.brand-project{color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:260px}
 .spacer{flex:1}
-.chip{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border:1px solid var(--border-strong);border-radius:999px;font-size:12.5px;color:var(--muted);background:var(--surface-2);white-space:nowrap}
+.chip{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border:1px solid var(--border-strong);border-radius:999px;font-size:12.5px;color:var(--muted);background:var(--surface);white-space:nowrap}
 .chip.link{color:var(--text)}.chip.link:hover{border-color:var(--accent);text-decoration:none}.chip.mono{font-family:var(--mono);font-size:12px}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px color-mix(in srgb,var(--ok) 22%,transparent)}
 .hero{padding:36px 0 8px}
@@ -268,16 +272,19 @@ code,pre{font-family:var(--mono)}
 .facts b{color:var(--text);font-weight:600;margin-right:6px}
 .facts code{color:var(--text)}
 .stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin:24px 0 8px}
-.stat{display:flex;align-items:center;gap:12px;padding:14px 16px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius)}
-.stat .icon{width:20px;height:20px;color:var(--accent)}
+.stat{display:flex;align-items:center;gap:12px;padding:12px 16px 14px;background:var(--surface);border:1px solid var(--border);border-top:3px solid var(--tone);border-radius:var(--radius)}
+.stat .icon{width:20px;height:20px;color:var(--tone)}
+.tone-database{--tone:var(--teal)}.tone-bolt,.tone-cpu{--tone:var(--purple)}.tone-layout,.tone-file{--tone:var(--blue)}
 .stat strong{display:block;font-size:22px;line-height:1.1;font-variant-numeric:tabular-nums}
 .stat span{font-size:12.5px;color:var(--muted)}
 .layout{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:24px;align-items:start;margin-top:24px}
 .stack{display:grid;grid-template-columns:minmax(0,1fr);gap:24px;min-width:0}
-.section-title{display:flex;align-items:center;gap:10px;margin:0 0 12px;font-size:13px;font-weight:650;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.section-title{display:flex;align-items:center;gap:10px;margin:0 0 10px;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
 .section-title .count{height:20px;min-width:20px;padding:0 6px;border-radius:999px;background:var(--surface-2);border:1px solid var(--border);font-size:11.5px;line-height:18px;text-align:center;letter-spacing:0;color:var(--muted)}
 .card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden}
 .card + .card{margin-top:16px}
+.card.entity{border-top:3px solid var(--purple)}
+.card.views{border-top:3px solid var(--blue)}
 .card-head{display:flex;align-items:center;gap:12px;padding:14px 18px;border-bottom:1px solid var(--border);flex-wrap:wrap}
 .card-head .icon{color:var(--accent);width:18px;height:18px}
 .card-head h3{margin:0;font-size:16px}
@@ -287,21 +294,21 @@ code,pre{font-family:var(--mono)}
 .muted{color:var(--muted)}
 .small{font-size:13px}
 .rows{margin:0;padding:0;list-style:none}
-.row{display:grid;grid-template-columns:68px minmax(0,1.5fr) minmax(0,1fr);gap:4px 14px;align-items:center;padding:10px 18px;border-top:1px solid var(--border)}
+.row{display:grid;grid-template-columns:68px minmax(0,1.5fr) minmax(0,1fr);gap:4px 14px;align-items:center;padding:10px 18px;border-top:1px solid var(--line-2)}
 .card-head + .rows .row:first-child{border-top:0}
 .row:hover{background:var(--surface-2)}
 .row code{font-size:13px;overflow-wrap:anywhere}
 .row .what{font-size:13px;color:var(--muted)}
 .row .what .tag{display:inline-block;margin:2px 6px 0 0;padding:0 7px;border-radius:6px;background:var(--surface-2);border:1px solid var(--border);font-family:var(--mono);font-size:11.5px;color:var(--muted)}
-.method{display:inline-flex;align-items:center;justify-content:center;height:22px;min-width:56px;padding:0 8px;border-radius:6px;font:700 11px/1 var(--mono);letter-spacing:.04em;color:var(--c);background:color-mix(in srgb,var(--c) 14%,transparent);border:1px solid color-mix(in srgb,var(--c) 32%,transparent)}
-.get{--c:var(--get)}.post{--c:var(--post)}.put{--c:var(--put)}.delete{--c:var(--del)}.sse{--c:var(--sse)}
+.method{display:inline-flex;align-items:center;justify-content:center;height:20px;min-width:56px;padding:0 6px;border-radius:4px;font:700 10px/1 var(--mono);letter-spacing:.03em;color:var(--c);background:var(--s)}
+.get{--c:var(--blue);--s:var(--blue-soft)}.post{--c:var(--teal);--s:var(--teal-soft)}.put{--c:var(--orange);--s:var(--orange-soft)}.delete{--c:var(--red);--s:var(--red-soft)}.sse{--c:var(--purple);--s:var(--purple-soft)}
 .row.action{background:linear-gradient(90deg,var(--accent-soft),transparent 55%)}
 .codeblock{position:relative;margin:0 0 12px}
 .codeblock:last-child{margin-bottom:0}
 .codeblock .label-line{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;font-size:12.5px;color:var(--muted)}
 pre{margin:0;padding:12px 14px;overflow-x:auto;background:var(--code-bg);border:1px solid var(--border);border-radius:8px;font-size:12.5px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}
 .copy{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 9px;border:1px solid var(--border-strong);border-radius:7px;background:var(--surface-2);color:var(--text);font:500 12px/1 var(--sans);cursor:pointer}
-.copy:hover{border-color:var(--accent)}
+.copy:hover{border-color:#b9b1a2}
 .copy.done{color:var(--ok);border-color:var(--ok)}
 .copy[hidden]{display:none}
 .links{margin:0;padding:0;list-style:none}
@@ -325,7 +332,7 @@ pre{margin:0;padding:12px 14px;overflow-x:auto;background:var(--code-bg);border:
 .pill-list{display:flex;flex-wrap:wrap;gap:8px;margin:0;padding:0;list-style:none}
 .pill-list a,.pill-list span{display:inline-flex;align-items:center;gap:8px;max-width:100%;padding:6px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface-2);font:12.5px var(--mono);color:var(--text)}
 .pill-list a:hover{border-color:var(--accent);text-decoration:none}
-.pill-list em{font:normal 11px var(--sans);color:var(--muted);padding:1px 6px;border-radius:5px;background:var(--surface);border:1px solid var(--border)}
+.pill-list em{font:600 10px var(--mono);text-transform:uppercase;letter-spacing:.04em;color:var(--muted);padding:1px 6px;border-radius:5px;background:var(--surface);border:1px solid var(--border)}
 .tools{width:100%;border-collapse:collapse;font-size:13.5px}
 .tools th{padding:8px 18px;text-align:left;font-size:12px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);border-bottom:1px solid var(--border)}
 .tools td{padding:10px 18px;border-top:1px solid var(--border);vertical-align:top}
@@ -445,7 +452,7 @@ function renderEntity(entity: PlaygroundEntity): string {
       return endpointRow("post", `${base}/{id}/actions/${action.name}`, `Run <b>${esc(action.name)}</b>${detail ? `<br>${detail}` : ""}`, undefined, true);
     }),
   ];
-  return `<article class="card">
+  return `<article class="card entity">
   <div class="card-head">${icon("database")}<h3>${esc(entity.name)}</h3><span class="meta">${entity.fieldCount} ${entity.fieldCount === 1 ? "field" : "fields"}${entity.actions.length > 0 ? `, ${entity.actions.length} ${entity.actions.length === 1 ? "action" : "actions"}` : ""}</span></div>
   <ul class="rows">${rows.join("")}</ul>
 </article>`;
@@ -510,7 +517,7 @@ function renderMcpTools(tools: PlaygroundInput["mcpTools"]): string {
 }
 
 function stat(iconId: string, value: number, label: string): string {
-  return `<div class="stat">${icon(iconId)}<div><strong>${value}</strong><span>${esc(label)}</span></div></div>`;
+  return `<div class="stat tone-${iconId}">${icon(iconId)}<div><strong>${value}</strong><span>${esc(label)}</span></div></div>`;
 }
 
 export function renderPlayground(input: PlaygroundInput): string {
@@ -552,7 +559,8 @@ export function renderPlayground(input: PlaygroundInput): string {
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark light">
+<meta name="color-scheme" content="light">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,${encodeURIComponent(STUDIO_MARK)}">
 <title>${esc(input.title)} | Kerangka Dev Playground</title>
 <style>${STYLE}</style>
 </head>
@@ -560,7 +568,7 @@ export function renderPlayground(input: PlaygroundInput): string {
 ${sprite()}
 <header class="topbar">
   <div class="wrap">
-    <div class="brand">${icon("mark")}Kerangka <span>Dev Playground</span></div>
+    <div class="brand">${STUDIO_MARK.replace('role="img" aria-label="Kerangka"', 'class="mark" aria-hidden="true"')}<div class="brand-text"><span class="brand-name">Kerangka Dev Playground</span><span class="brand-project">${esc(input.title)}</span></div></div>
     <div class="spacer"></div>
     <a class="chip link" href="#studio">${icon("compass")}Studio${input.studioHost ? `<span class="dot" aria-hidden="true"></span>` : ""}</a>
     <span class="chip"><span class="dot" aria-hidden="true"></span>Dev server</span>
@@ -591,11 +599,11 @@ ${sprite()}
       <div class="two">
         <section aria-labelledby="screens-title">
           <h2 class="section-title" id="screens-title">Screens <span class="count">${input.screens.length}</span></h2>
-          <div class="card"><p class="small muted" style="margin:0;padding:14px 18px 0">Compiled per caller. Dashboards live here, not under <code>/uidl</code>.</p>${screens}</div>
+          <div class="card views"><p class="small muted" style="margin:0;padding:14px 18px 0">Compiled per caller. Dashboards live here, not under <code>/uidl</code>.</p>${screens}</div>
         </section>
         <section aria-labelledby="uidl-title">
           <h2 class="section-title" id="uidl-title">UIDL documents <span class="count">${input.uidlDocuments.length}</span></h2>
-          <div class="card"><p class="small muted" style="margin:0;padding:14px 18px 0">Static lists and forms for <code>@kerangka/uidl-runtime</code>. A dashboard is not in this list.</p>${uidl}</div>
+          <div class="card views"><p class="small muted" style="margin:0;padding:14px 18px 0">Static lists and forms for <code>uidl-runtime</code>. A dashboard is not in this list.</p>${uidl}</div>
         </section>
       </div>
       <section aria-labelledby="mcp-title">
