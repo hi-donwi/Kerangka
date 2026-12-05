@@ -1,16 +1,18 @@
 import { spawn } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
-import { createRequire } from "node:module";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PROJECT_BYTES, type InspectionResult, type SourceSnapshot } from "./contracts.js";
 
 const packageRoot = realpathSync(fileURLToPath(new URL("..", import.meta.url)));
-const require = createRequire(import.meta.url);
 
 function trustedModuleRoots(): string[] {
   let dir = packageRoot;
   const roots = new Set([packageRoot]);
+  // An installed copy resolves third-party modules from any enclosing node_modules. Yarn hoists
+  // them above a package that keeps an empty node_modules of its own, so the walk must go on
+  // until the install root. A source checkout stops at the first node_modules it finds.
+  const installed = packageRoot.split(sep).includes("node_modules");
   while (dir !== dirname(dir)) {
     if (basename(dir) === "node_modules") {
       roots.add(realpathSync(dir));
@@ -18,12 +20,15 @@ function trustedModuleRoots(): string[] {
     }
     if (existsSync(join(dir, "node_modules"))) {
       roots.add(realpathSync(join(dir, "node_modules")));
-      break;
+      if (!installed) break;
     }
     dir = dirname(dir);
   }
+  // The sibling libraries sit beside this one in the workspace (packages/), in node_modules/@kerangka,
+  // and in the public package (lib/). A computed specifier would not survive the public package's
+  // import rewrite, so the layout is read from the path instead.
   for (const name of ["compiler", "k1", "std", "uidl-projector"]) {
-    roots.add(realpathSync(join(dirname(require.resolve(`@kerangka/${name}`)), "..")));
+    roots.add(realpathSync(join(dirname(packageRoot), name)));
   }
   return [...roots];
 }
