@@ -29,6 +29,7 @@ import {
 import { CloudEvent, Effect, Engine, type ActorContext } from "@kerangka/engine-ts";
 import { equalityConstraints, evaluateWhereInMemory } from "@kerangka/adapter-hono";
 import { RecipeProjector, type KpiResult, type Viewer } from "@kerangka/uidl-projector";
+import { describePlayground, renderPlayground } from "./playground.js";
 import { SchedulerRunner } from "./scheduler-runner.js";
 import { SessionStoreLike } from "./session-store.js";
 import type { HostEffectEntry, OutboxEntry } from "./session-store.js";
@@ -71,6 +72,12 @@ export interface ServerOptions {
    * whatever roles its body named.
    */
   devActor?: ActorContext;
+  /**
+   * What the playground page tells a reader to type to open Studio, e.g.
+   * `npx kerangka studio model.kerangka.json`. `kerangka dev` sets it because it knows the file;
+   * a host that embeds the server without one gets a generic command with a placeholder.
+   */
+  studioCommand?: string;
 }
 
 /**
@@ -246,6 +253,9 @@ export class KerangkaServer {
   /** See `ServerOptions.devActor`. */
   private readonly devActor?: ActorContext;
 
+  /** See `ServerOptions.studioCommand`. */
+  private readonly studioCommand?: string;
+
 
   constructor(kir: KIRDocument, options: ServerOptions = {}) {
     this.kir = kir;
@@ -258,6 +268,7 @@ export class KerangkaServer {
     this.scheduler = options.scheduler || new StoreScheduler(this.store);
     this.session = options.session ?? null;
     this.devActor = options.devActor;
+    this.studioCommand = options.studioCommand;
     this.engine = new Engine(kir);
 
     this.runner = new SchedulerRunner({
@@ -1425,80 +1436,17 @@ export class KerangkaServer {
   }
 
   private renderPlaygroundHtml(): string {
-    const title = this.kir.meta?.title || this.kir.app;
-    const entities = Object.keys(this.kir.entities || {});
-    const views = Object.keys(this.uidlDocs);
-    const screens = this.screens.views();
-    const mcpToolList = this.mcpTools
-      .map((t) => `<li><code>${t.name}</code>: ${t.description}</li>`)
-      .join("");
-
-    return `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <title>${title} — Kerangka Dev Playground</title>
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 0; padding: 24px; background: #0f172a; color: #f8fafc; }
-    header { border-bottom: 1px solid #334155; padding-bottom: 16px; margin-bottom: 24px; }
-    h1 { margin: 0 0 8px 0; font-size: 24px; color: #38bdf8; }
-    p { margin: 0; color: #94a3b8; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px; }
-    .card { background: #1e293b; border-radius: 8px; border: 1px solid #334155; padding: 20px; }
-    .card h2 { margin-top: 0; font-size: 18px; color: #f1f5f9; border-bottom: 1px solid #334155; padding-bottom: 8px; }
-    ul { list-style: none; padding-left: 0; }
-    li { margin-bottom: 10px; font-size: 14px; }
-    a { color: #38bdf8; text-decoration: none; }
-    a:hover { text-decoration: underline; }
-    code { background: #0f172a; padding: 2px 6px; border-radius: 4px; font-family: monospace; color: #fbbf24; font-size: 13px; }
-    .badge { display: inline-block; background: #0284c7; color: white; padding: 2px 8px; border-radius: 12px; font-size: 11px; margin-left: 6px; }
-  </style>
-</head>
-<body>
-  <header>
-    <h1>${title} <span class="badge">v0.2</span></h1>
-    <p>Kerangka Zero-Config Development & API Playground</p>
-  </header>
-  <div class="grid">
-    <div class="card">
-      <h2>Entities & REST APIs</h2>
-      <ul>
-        ${entities
-          .map(
-            (e) =>
-              `<li><a href="/api/${e.toLowerCase()}">GET /api/${e.toLowerCase()}</a> <code>${e}</code></li>`
-          )
-          .join("")}
-      </ul>
-      <p style="margin-top: 16px;"><a href="/openapi.json" target="_blank">View OpenAPI 3.1 Specification &rarr;</a></p>
-      <p><a href="/schema.graphql" target="_blank">View GraphQL Schema SDL &rarr;</a></p>
-    </div>
-    <div class="card">
-      <h2>Screens</h2>
-      <p style="margin-bottom: 12px; font-size: 13px;">Compiled per caller. Dashboards are here, not under <code>/uidl</code>:</p>
-      <ul>
-        ${screens.map((s) => `<li><a href="/screens/${s.id}" target="_blank">/screens/${s.id}</a> <code>${s.kind}</code></li>`).join("")}
-      </ul>
-    </div>
-    <div class="card">
-      <h2>UIDL Screen Documents</h2>
-      <p style="margin-bottom: 12px; font-size: 13px;">Static lists and forms for <code>@kerangka/uidl-runtime</code>. A dashboard is not in this list:</p>
-      <ul>
-        ${views.map((v) => `<li><a href="/uidl/${v}" target="_blank">/uidl/${v}</a></li>`).join("")}
-      </ul>
-    </div>
-    <div class="card">
-      <h2>Model Context Protocol (MCP)</h2>
-      <p style="margin-bottom: 12px; font-size: 13px;">Exported tools for AI coding agents:</p>
-      <ul style="max-height: 240px; overflow-y: auto;">
-        ${mcpToolList}
-      </ul>
-      <p style="margin-top: 12px;"><a href="/api/mcp/tools" target="_blank">Inspect MCP Tools JSON &rarr;</a></p>
-    </div>
-  </div>
-</body>
-</html>`;
+    return renderPlayground(
+      describePlayground(this.kir, {
+        baseUrl: `http://${this.host}:${this.port}`,
+        screens: this.screens.views().map((screen) => ({ id: screen.id, kind: screen.kind })),
+        uidlDocuments: Object.keys(this.uidlDocs),
+        mcpTools: this.mcpTools.map((tool) => ({ name: tool.name, description: tool.description })),
+        memoryStore: this.store instanceof MemoryStore,
+        devActor: this.devActor ? { id: this.devActor.id ?? "dev-actor", roles: [...(this.devActor.roles ?? [])] } : undefined,
+        studioCommand: this.studioCommand,
+      })
+    );
   }
 
   /**

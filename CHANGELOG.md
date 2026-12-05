@@ -50,6 +50,17 @@ All notable changes to this project are documented here. The format follows
   read-only and runs nothing.
 
 ### Changed
+- **The `kerangka dev` playground is redesigned and says how to open Studio.** The page lists every
+  entity's REST routes, its actions with their roles and inputs, the spec documents, screens, UIDL
+  documents and MCP tools (filterable), shows copyable `curl` commands built from the model's own
+  required fields, and follows the system light or dark theme. It is one self-contained page: no
+  external fonts, scripts or images. A Studio card names the command to run
+  (`npx kerangka studio <model file>`) and explains that Studio is a separate local server in the
+  same npm package, so `kerangka dev` does not start it; the launch link carries a per-launch
+  access token and stays in the terminal, never on the page. `kerangka dev` also prints the Studio
+  command after its URLs. New `ServerOptions.studioCommand` lets a host that embeds the server
+  name the command. The old page showed a fixed `v0.2` badge and put model text into the HTML
+  unescaped; every model-derived value is now escaped.
 - **Generated SQL quotes every identifier.** `generateDDL` and `kerangka db diff` quote table,
   column, constraint, index, and schema names, and escape string defaults, so a name that is a
   reserved word or carries a quote cannot change the statement. SQLite output no longer adds
