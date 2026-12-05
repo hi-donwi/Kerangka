@@ -51,6 +51,9 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Verify npm package contents
+        run: npm run packages:verify
+
       # Typecheck and the test runner read the workspace from source (`paths` in
       # `tsconfig.json`, aliases in `vitest.config.ts`), so they do not need this build and
       # cannot be fooled by a stale one. Two tests still spawn a real process and do need

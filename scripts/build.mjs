@@ -10,6 +10,8 @@
  */
 
 import { spawnSync } from "node:child_process";
+import { copyFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { orderPackages, readWorkspacePackages } from "./build-order.mjs";
 
@@ -29,5 +31,10 @@ for (const pkg of ordered) {
   if (result.status !== 0) {
     console.error(`build failed: ${pkg.name}`);
     process.exit(result.status ?? 1);
+  }
+  if (!pkg.private) {
+    for (const file of ["LICENSE-APACHE", "LICENSE-CC-BY", "NOTICE"]) {
+      copyFileSync(join(rootDir, file), join(pkg.dir, "dist", file));
+    }
   }
 }

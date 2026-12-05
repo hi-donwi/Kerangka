@@ -54,6 +54,7 @@ export function readWorkspacePackages(rootDir) {
       path: relative(rootDir, dir),
       dir,
       name: pkg.name,
+      private: pkg.private === true,
       dependencies: Object.keys({
         ...(pkg.dependencies ?? {}),
         ...(pkg.devDependencies ?? {}),

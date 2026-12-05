@@ -15,5 +15,9 @@
     "build": "tsc -p tsconfig.build.json",
     "clean": "rm -rf dist"
   },
-  "license": "Apache-2.0"
+  "license": "Apache-2.0",
+  "files": [
+    "dist",
+    "kerangka.json"
+  ]
 }

@@ -14,6 +14,7 @@
     "test:watch": "vitest",
     "test:studio:e2e": "PLAYWRIGHT_BROWSERS_PATH=0 playwright test --config apps/studio/playwright.config.ts",
     "typecheck": "tsc --noEmit && npm run typecheck -w @kerangka/studio",
+    "packages:verify": "node scripts/verify-packages.mjs",
     "examples:verify": "node scripts/verify-examples.mjs",
     "verify": "npm run typecheck && npm run test && npm run examples:verify",
     "clean": "npm run --workspaces --if-present clean"
