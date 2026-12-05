@@ -197,6 +197,30 @@ describe("KerangkaServer (Dev Server & REST/MCP/UIDL Runtime)", () => {
     expect(html).toContain("Invoicing");
     expect(html).toContain("/screens/home");
     expect(html).not.toContain("/uidl/home");
+    expect(html).toContain("/api/customer");
+    // Studio is a separate command; a server given no model file still points the reader at it.
+    expect(html).toContain("Kerangka Studio");
+    expect(html).toContain("npx kerangka studio &lt;model-file&gt;");
+    expect(html).toContain("In-memory store");
+  });
+
+  it("shows the Studio command the host passes in", async () => {
+    const hosted = new KerangkaServer(kir, {
+      devActor: devActorFor(kir),
+      port: 4012,
+      store: new MemoryStore(),
+      quiet: true,
+      studioCommand: "npx kerangka studio invoicing.kerangka.json",
+    });
+    await hosted.start();
+    try {
+      const html = await (await fetch("http://localhost:4012/")).text();
+      expect(html).toContain("npx kerangka studio invoicing.kerangka.json");
+      expect(html).not.toContain("&lt;model-file&gt;");
+      expect(html).toContain("acts as <code>dev-user</code>");
+    } finally {
+      await hosted.stop();
+    }
   });
 
   it("returns RFC 9457 Problem Details on invalid input", async () => {
