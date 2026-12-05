@@ -45,6 +45,9 @@ jobs:
       - name: Verify npm package contents
         run: npm run packages:verify
 
+      - name: Test standalone npm package
+        run: npm run pack:public && npm run test:public-package
+
       - name: Run verification suite
         run: npm run verify
 

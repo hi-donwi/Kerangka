@@ -51,10 +51,18 @@ across stacks.
 
 ## CLI Usage
 
-From a checkout, use the Node version in `.nvmrc`, then run `npm ci` and `npm run build`.
-The workspace install links the CLI at `./node_modules/.bin/kerangka`. To try it before
-a public npm release, run `npm exec --offline -- kerangka check examples/todo.kerangka.json`
-from the repository root. The commands below use the binary name `kerangka`.
+Install the public CLI and SDKs from the unscoped npm package:
+
+```sh
+npm install kerangka
+npx kerangka init todo
+npx kerangka check todo.kerangka.json
+```
+
+An ESM application can import `compile` from `kerangka/compiler` and `loadEngine`
+from `kerangka/engine-ts`. To build the same distribution from source, use the Node
+version in `.nvmrc`, then run `npm ci`, `npm run build`, and `npm run pack:public`.
+The publishable tarball is written to `dist/`.
 
 ```bash
 # Check model syntax, types, and expression validity
