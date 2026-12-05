@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-05
+
 ### Added
 - **`kerangka dev --studio` starts Studio next to the dev server.** One command serves the REST
   playground and Studio, and Ctrl+C stops both. Studio keeps its own loopback port (`--studio-port`,
