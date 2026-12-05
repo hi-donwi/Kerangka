@@ -7,6 +7,11 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **One public npm package.** `kerangka` bundles the CLI and the workspace SDKs, imported as
+  `kerangka/<module>` (for example `kerangka/compiler` and `kerangka/engine-ts`).
+  `npm run pack:public` builds the tarball and `npm run test:public-package` installs it offline
+  into an empty app. Version 0.1.1 installs with npm and pnpm. Yarn cannot install it yet: the
+  bundled `@kerangka/*` names are listed in `dependencies` and are not on the registry.
 - **Navigation entries can be filtered by role (ADR-0052).** A `navigation` entry is a view id,
   shown to every role as before, or `{ "view": "approvals", "roles": ["manager"] }`. The compiler
   refuses an object entry that names an undeclared view (`NAVIGATION_UNKNOWN_VIEW`) or role
