@@ -19,12 +19,21 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "@kerangka/k1": "*",
-    "@kerangka/compiler": "*",
-    "@kerangka/engine-ts": "*",
-    "@kerangka/server": "*",
-    "@kerangka/studio-server": "*",
-    "@kerangka/uidl-projector": "*"
+    "@kerangka/compiler": "0.1.1",
+    "@kerangka/engine-ts": "0.1.1",
+    "@kerangka/k1": "0.1.1",
+    "@kerangka/ports": "0.1.1",
+    "@kerangka/server": "0.1.1",
+    "@kerangka/studio-server": "0.1.1",
+    "@kerangka/uidl-projector": "0.1.1",
+    "yaml": "^2.7.0"
   },
-  "license": "Apache-2.0"
+  "license": "Apache-2.0",
+  "files": [
+    "dist",
+    "starters"
+  ],
+  "engines": {
+    "node": ">=22.23.4 <23 || >=24.22.1 <25 || >=26.12.1 <27"
+  }
 }

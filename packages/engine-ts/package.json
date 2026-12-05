@@ -16,7 +16,10 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "@kerangka/k1": "*"
+    "@kerangka/k1": "0.1.1"
   },
-  "license": "Apache-2.0"
+  "license": "Apache-2.0",
+  "files": [
+    "dist"
+  ]
 }

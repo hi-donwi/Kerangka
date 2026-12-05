@@ -16,8 +16,11 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "@kerangka/compiler": "*",
+    "@kerangka/compiler": "0.1.1",
     "uidl-runtime": "^0.1.13"
   },
-  "license": "Apache-2.0"
+  "license": "Apache-2.0",
+  "files": [
+    "dist"
+  ]
 }

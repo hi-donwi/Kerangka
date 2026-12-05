@@ -16,12 +16,18 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "@kerangka/adapter-hono": "*",
-    "@kerangka/adapter-sqlite": "*",
-    "@kerangka/compiler": "*",
-    "@kerangka/engine-ts": "*",
-    "@kerangka/ports": "*",
-    "@kerangka/uidl-projector": "*"
+    "@kerangka/adapter-hono": "0.1.1",
+    "@kerangka/adapter-sqlite": "0.1.1",
+    "@kerangka/compiler": "0.1.1",
+    "@kerangka/engine-ts": "0.1.1",
+    "@kerangka/ports": "0.1.1",
+    "@kerangka/uidl-projector": "0.1.1"
   },
-  "license": "Apache-2.0"
+  "license": "Apache-2.0",
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22.23.4 <23 || >=24.22.1 <25 || >=26.12.1 <27"
+  }
 }

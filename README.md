@@ -51,7 +51,10 @@ across stacks.
 
 ## CLI Usage
 
-Install or run via `npx kerangka`:
+From a checkout, use the Node version in `.nvmrc`, then run `npm ci` and `npm run build`.
+The workspace install links the CLI at `./node_modules/.bin/kerangka`. To try it before
+a public npm release, run `npm exec --offline -- kerangka check examples/todo.kerangka.json`
+from the repository root. The commands below use the binary name `kerangka`.
 
 ```bash
 # Check model syntax, types, and expression validity
