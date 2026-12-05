@@ -54,7 +54,7 @@ across stacks.
 Install the public CLI and SDKs from the unscoped npm package:
 
 ```sh
-npm install kerangka
+npm install kerangka   # or: pnpm add kerangka, yarn add kerangka
 npx kerangka init todo
 npx kerangka check todo.kerangka.json
 ```

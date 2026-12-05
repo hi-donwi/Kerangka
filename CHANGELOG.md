@@ -6,12 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-05
+
 ### Added
 - **One public npm package.** `kerangka` bundles the CLI and the workspace SDKs, imported as
   `kerangka/<module>` (for example `kerangka/compiler` and `kerangka/engine-ts`).
   `npm run pack:public` builds the tarball and `npm run test:public-package` installs it offline
-  into an empty app. Version 0.1.1 installs with npm and pnpm. Yarn cannot install it yet: the
-  bundled `@kerangka/*` names are listed in `dependencies` and are not on the registry.
+  into an empty app, then checks the declarations with TypeScript and a Yarn-style hoisted layout.
+  The package installs with npm, pnpm, Yarn 1, and Yarn 4 (`nodeLinker: node-modules`). Under Yarn
+  Plug'n'Play the CLI and the SDK work, but Studio inspection does not: it needs the package on disk.
 - **Navigation entries can be filtered by role (ADR-0052).** A `navigation` entry is a view id,
   shown to every role as before, or `{ "view": "approvals", "roles": ["manager"] }`. The compiler
   refuses an object entry that names an undeclared view (`NAVIGATION_UNKNOWN_VIEW`) or role
@@ -59,6 +62,14 @@ All notable changes to this project are documented here. The format follows
   written or any script is printed.
 
 ### Fixed
+- **Yarn can install the public package.** 0.1.1 declared the workspace names `@kerangka/*` as
+  dependencies, which are not on the registry, so Yarn 1 and Yarn 4 failed with a 404. The
+  libraries now ship inside the package under `lib/`, with their imports of one another rewritten
+  to relative paths, and `pack:public` refuses to declare or import an unpublished workspace name.
+- **Studio inspection finds hoisted modules.** The inspection subprocess stopped at the first
+  `node_modules` above an installed package. Yarn leaves an empty one beside the package and hoists
+  `yaml`, `hono`, and `uidl-runtime` higher, so the read-only subprocess could not load them and every
+  inspection failed with `STUDIO_JOB_FAILED`. It now walks up to the install root.
 - **`kerangka --version` reports the installed version.** The CLI read its version from a constant
   that still said 0.1.0 after the 0.1.1 release; it now reads `packages/cli/package.json`.
 
