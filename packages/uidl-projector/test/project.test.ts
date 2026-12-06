@@ -225,6 +225,90 @@ describe("RecipeProjector.form", () => {
     });
   });
 
+  describe("embedded rows", () => {
+    const rowsOf = (screen: Screen) => find(root(screen), (node) => node.type === "custom");
+    const order = (screen: Screen) => {
+      const ids: string[] = [];
+      const visit = (node: Node) => {
+        if (node.id.startsWith("row-") || node.type === "custom" || node.id === "form-actions") ids.push(node.id);
+        node.children?.forEach(visit);
+      };
+      visit(root(screen));
+      return ids.filter((id) => !/-(label|control)$/.test(id));
+    };
+    const lines = (screen: Screen) => (screen as unknown as { state: Record<string, unknown> }).state.lines;
+    const saved = (screen: Screen) => {
+      const save = find(root(screen), (node) => node.id === "save-btn");
+      return (save?.events?.onClick?.[0] as { mutate: { payload: Record<string, unknown> } }).mutate.payload;
+    };
+
+    it("asks the host for an editor of the lines, with the columns the line declares", () => {
+      const node = rowsOf(new RecipeProjector(invoicing).form("invoice"));
+      expect(node?.props).toMatchObject({
+        component: "EmbeddedRows",
+        field: "lines",
+        label: "Lines",
+        addLabel: "Add Line",
+        value: { $bind: "state.lines" },
+        columns: [
+          { key: "description", label: "Description", kind: "text", required: true },
+          { key: "qty", label: "Qty", kind: "number", required: true, min: 1 },
+          { key: "unitPrice", label: "Unit Price", kind: "decimal", required: true, min: 0 },
+        ],
+      });
+    });
+
+    it("puts it where the model's sections do: after the last field before it", () => {
+      expect(order(new RecipeProjector(invoicing).form("invoice"))).toEqual([
+        "row-number", "row-customer", "row-issuedOn", "row-dueDate", "rows-lines", "row-total", "row-status", "form-actions",
+      ]);
+    });
+
+    it("starts a create form with no rows, and an edit form with the record's", () => {
+      expect(lines(new RecipeProjector(invoicing).form("invoice"))).toEqual([]);
+      const held = [{ description: "Widget", qty: 2, unitPrice: "5.00" }];
+      const edited = new RecipeProjector(invoicing).form("invoice", { id: "INV-1", data: { id: "INV-1", lines: held } });
+      expect(lines(edited)).toEqual(held);
+      expect(lines(edited)).not.toBe(held);
+    });
+
+    it("sends the rows when the form creates or updates", () => {
+      const sent = { lines: { $expr: { path: "state.lines" } } };
+      expect(saved(new RecipeProjector(invoicing).form("invoice"))).toMatchObject(sent);
+      expect(saved(new RecipeProjector(invoicing).form("invoice", { id: "INV-1", data: { id: "INV-1" } }))).toMatchObject(sent);
+    });
+
+    it("does not edit a list of plain values, a computed list, or one the sections leave out", () => {
+      const kir = compile(JSON.stringify({
+        kerangka: "0.1", app: "no-rows",
+        entities: {
+          Order: { fields: { code: "string!", tags: "list<string>", lines: "list(Row)", total: "int" } },
+          Row: { embedded: true, fields: { sku: "string!" } },
+        },
+        views: { "order-form": { form: "Order", sections: [["code", "tags"]] } },
+      }));
+      const screen = new RecipeProjector(kir).form("order-form");
+      expect(rowsOf(screen)).toBeUndefined();
+      expect(saved(screen)).not.toHaveProperty("lines");
+      expect((screen as unknown as { state: Record<string, unknown> }).state).not.toHaveProperty("lines");
+    });
+
+    it("appends the editor before the buttons when the model declares no sections", () => {
+      const kir = compile(JSON.stringify({
+        kerangka: "0.1", app: "unsectioned",
+        entities: {
+          Order: { fields: { code: "string!", lines: "list(Row)" } },
+          Row: { embedded: true, fields: { sku: "string!", kind: "enum(a, b)", urgent: "bool", due: "date" } },
+        },
+      }));
+      const screen = new RecipeProjector(kir).form("order-form");
+      expect(order(screen)).toEqual(["row-code", "rows-lines", "form-actions"]);
+      expect((rowsOf(screen)?.props?.columns as Array<{ key: string; kind: string }>).map((c) => [c.key, c.kind])).toEqual([
+        ["sku", "text"], ["kind", "select"], ["urgent", "boolean"], ["due", "date"],
+      ]);
+    });
+  });
+
   it("prints no heading for sections the model leaves untitled", () => {
     expect(json(new RecipeProjector(invoicing).form("invoice"))).not.toContain("section-");
   });

@@ -62,6 +62,18 @@ function checkPresentation(value: unknown, depth = 0): void {
   }
 }
 
+/**
+ * A form edits the rows of an embedded list through a `custom` node the host supplies
+ * (`EmbeddedRows`). The preview has no host component and writes nothing, so that node is left
+ * out of what it shows. Only this one node the projector emits is dropped: any other `custom`
+ * node, and every component outside the list above, is still refused.
+ */
+function withoutRowEditors(node: UIDLNode): UIDLNode {
+  const isEditor = (child: UIDLNode) => child.type === "custom" && child.props?.component === "EmbeddedRows";
+  const children = node.children?.filter((child) => !isEditor(child)).map(withoutRowEditors);
+  return children ? { ...node, children } : node;
+}
+
 export function preparePreview(screen: Pick<ScreenInfo, "kind" | "document">): UIDLDocument {
   if (!screen || !["authored", "list", "form", "dashboard"].includes(screen.kind))
     throw new Error("Unknown preview origin.");
@@ -71,6 +83,7 @@ export function preparePreview(screen: Pick<ScreenInfo, "kind" | "document">): U
   if (!parsed.success) throw new Error("The UIDL document does not match the runtime schema.");
   assertSupportedDocumentVersion(parsed.data.version);
   const document = structuredClone(parsed.data) as UIDLDocument;
+  document.root = withoutRowEditors(document.root);
   if (document.theme && !editorThemes.some((theme) => theme.id === document.theme))
     throw new Error("The document theme is unavailable in the host renderer; source is unchanged.");
   if (Object.keys(document.definitions ?? {}).length)

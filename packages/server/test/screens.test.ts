@@ -70,6 +70,20 @@ describe("screens compiled per request", () => {
     expect(DocumentSchema.safeParse(doc).success).toBe(true);
   });
 
+  it("gives the edit form the invoice's lines, a decimal as the API prints it", async () => {
+    const made = await fetch(`${base}/api/Invoice`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...as("admin,billing") },
+      body: JSON.stringify({ id: "INV-LINES", number: "INV-LINES", customer: "c-1", dueDate: "2030-01-01", lines: [{ description: "Widget", qty: 2, unitPrice: 5 }] }),
+    });
+    expect(made.status).toBe(201);
+    const doc = await (await get("/screens/invoice/INV-LINES", as("viewer"))).json();
+    expect(doc.state.lines).toEqual([{ description: "Widget", qty: 2, unitPrice: "5.00" }]);
+    const editor = JSON.stringify(doc.root);
+    expect(editor).toContain('"component":"EmbeddedRows"');
+    expect(editor).toContain('"lines":{"$expr":{"path":"state.lines"}}');
+  });
+
   it("compiles a record's edit form with its data and version", async () => {
     const res = await get("/screens/invoice/INV-1", as("viewer"));
     expect(res.status).toBe(200);

@@ -7,6 +7,14 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **`/app` edits the rows of an embedded list, such as invoice lines.** A form whose model has a
+  stored `list(Line)` of an `embedded` entity now shows an editor for it: one table row per line,
+  a cell per field the line declares (text, number, decimal, date, yes/no, enum), `Add` and
+  `Remove`, and the server's message under the cell it names. It sits where the view's
+  `sections` put it, and Save sends the rows with the record. The projector emits a `custom`
+  node named `EmbeddedRows` (props `field`, `label`, `addLabel`, `columns`, and `value` and
+  `errors` bound to the state); the page `kerangka dev` serves supplies the component. A host of
+  your own that does not supply it shows an empty labelled slot, and the form saves as it did.
 - **`withReferenceLabels` in `@kerangka/uidl`, and `references` on a list in `GET /screens`.** A
   record holds only the id of what it references, so a table could show nothing else. Each list
   now names the references its columns show (`{ field, entity, fields }`), and the wrapper gives
@@ -20,6 +28,14 @@ All notable changes to this project are documented here. The format follows
   screen, and defines the inset its form rows use.
 
 ### Fixed
+- **The engine checks the rows of an embedded list.** `validate` read the constraints of the
+  record's own fields and never those of an embedded entity, so a line with no description, a
+  quantity of 0 or a negative price was saved. Every row is now checked against its entity's
+  required, `min`, `max`, enum and decimal rules, and an error names its cell by path
+  (`lines.1.qty`). A value type or embedded entity held in a single field is checked the same
+  way. A reference to a stored entity is still checked where that entity is saved.
+- **An edit form shows a record's decimals as the API prints them.** `5.00`, not `5`, also inside
+  an embedded row. The form's state came from the stored value instead of the wire form.
 - **A list shows the name of a referenced record.** A declared column such as `customer.name`
   was dropped; it now shows, labelled "Customer Name". A plain reference column shows the
   target's `name`, `title`, `displayName`, `fullName` or `label`, else its first unique text

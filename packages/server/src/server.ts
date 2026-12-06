@@ -1225,7 +1225,7 @@ export class KerangkaServer {
       return;
     }
     if (!owner.authorizeRecordRead(res, view.entity, actor, record)) return;
-    owner.sendJson(res, 200, owner.screens.form(viewId, { id, data: record, version: versionOf(record) }, viewerOf(actor)));
+    owner.sendJson(res, 200, owner.screens.form(viewId, { id, data: owner.engine.encodeRecord(view.entity, record), version: versionOf(record) }, viewerOf(actor)));
   }
 
   /** What a handler is given: the route it is serving, and the request's own parts. */
