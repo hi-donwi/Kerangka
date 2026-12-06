@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-06
+
 ### Added
 - **`kerangka dev` serves the running application at `/app`.** The model's screens, rendered by
   `uidl-runtime`: lists, create and edit forms, dashboards, navigation and actions, with the

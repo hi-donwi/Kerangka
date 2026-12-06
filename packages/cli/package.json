@@ -1,6 +1,6 @@
 {
   "name": "kerangka",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Kerangka CLI compiler, checker, and inspection tool",
   "type": "module",
   "bin": {
@@ -19,13 +19,13 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "@kerangka/compiler": "0.1.4",
-    "@kerangka/engine-ts": "0.1.4",
-    "@kerangka/k1": "0.1.4",
-    "@kerangka/ports": "0.1.4",
-    "@kerangka/server": "0.1.4",
-    "@kerangka/studio-server": "0.1.4",
-    "@kerangka/uidl-projector": "0.1.4",
+    "@kerangka/compiler": "0.1.5",
+    "@kerangka/engine-ts": "0.1.5",
+    "@kerangka/k1": "0.1.5",
+    "@kerangka/ports": "0.1.5",
+    "@kerangka/server": "0.1.5",
+    "@kerangka/studio-server": "0.1.5",
+    "@kerangka/uidl-projector": "0.1.5",
     "yaml": "^2.7.0"
   },
   "license": "Apache-2.0",
