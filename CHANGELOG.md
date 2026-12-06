@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.9] - 2026-12-06
+
 ### Changed
 - **`/app` opens on a welcome page when the model has no home of its own.** It used to open on
   the first list, which for a new project is an empty table. It now says "Hello, World" and links
