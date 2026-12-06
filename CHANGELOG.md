@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- **The app host and Studio run on `uidl-runtime` 0.2.1.** Kerangka bundles the runtime, so a
+  project gets its fixes with this release. Two of them reach `/app`: a border that names no
+  colour is drawn in the theme's border colour, not in the text colour, and a form no longer
+  gives the checkbox of a yes-or-no field a `size` prop it does not take. The screens of the
+  invoicing example look the same as on 0.2.0. `@kerangka/uidl-projector` asks for `^0.2.1`.
+
 ## [0.1.7] - 2026-12-06
 
 ### Added
