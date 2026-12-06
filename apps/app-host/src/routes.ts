@@ -39,9 +39,15 @@ export function listedScreens(screens: ScreenView[]): ScreenView[] {
   return screens.filter((screen) => screen.kind !== "form");
 }
 
-/** What a link to a screen says: a list by its entity, any other screen by its id. */
+/**
+ * What a link to a screen says: a list by its entity, any other screen by its id written as a
+ * label (`home` is "Home", `my-tasks` is "My tasks"), so it sits beside an entity name such as
+ * "Greeting" instead of looking like a raw identifier.
+ */
 export function screenLabel(screen: ScreenView): string {
-  return screen.kind === "list" && screen.entity ? screen.entity : screen.id;
+  if (screen.kind === "list" && screen.entity) return screen.entity;
+  const words = screen.id.replace(/[-_]+/g, " ").trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 /** The screen a document path names, or `undefined` when no screen answers to it. */
