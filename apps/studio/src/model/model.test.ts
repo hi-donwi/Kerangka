@@ -105,7 +105,7 @@ describe("generated endpoints", () => {
       "POST /api/request/{id}/actions/reject action",
     ]);
     const submit = endpoints.find((item) => item.id === "request_submit")!;
-    expect(submit).toMatchObject({ entity: "Request", operation: "submit", responses: ["200", "400", "403", "404"], hasBody: false });
+    expect(submit).toMatchObject({ entity: "Request", operation: "submit", responses: ["200", "400", "403", "404", "422"], hasBody: false });
     expect(endpoints.find((item) => item.kind === "create")!.hasBody).toBe(true);
     expect(endpoints.find((item) => item.kind === "list")!.query).toContain("limit");
     expect(groupEndpoints(endpoints)).toHaveLength(1);

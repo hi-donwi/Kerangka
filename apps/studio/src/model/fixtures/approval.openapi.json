@@ -123,6 +123,9 @@
           },
           "403": {
             "$ref": "#/components/responses/ProblemResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ProblemResponse"
           }
         }
       }
@@ -238,7 +241,16 @@
           "400": {
             "$ref": "#/components/responses/ProblemResponse"
           },
+          "403": {
+            "$ref": "#/components/responses/ProblemResponse"
+          },
           "404": {
+            "$ref": "#/components/responses/ProblemResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ProblemResponse"
+          },
+          "422": {
             "$ref": "#/components/responses/ProblemResponse"
           }
         }
@@ -253,7 +265,13 @@
           "204": {
             "description": "Request deleted successfully"
           },
+          "403": {
+            "$ref": "#/components/responses/ProblemResponse"
+          },
           "404": {
+            "$ref": "#/components/responses/ProblemResponse"
+          },
+          "409": {
             "$ref": "#/components/responses/ProblemResponse"
           }
         }
@@ -412,6 +430,9 @@
           },
           "404": {
             "$ref": "#/components/responses/ProblemResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ProblemResponse"
           }
         }
       }
@@ -569,6 +590,9 @@
           },
           "404": {
             "$ref": "#/components/responses/ProblemResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ProblemResponse"
           }
         }
       }
@@ -725,6 +749,9 @@
             "$ref": "#/components/responses/ProblemResponse"
           },
           "404": {
+            "$ref": "#/components/responses/ProblemResponse"
+          },
+          "422": {
             "$ref": "#/components/responses/ProblemResponse"
           }
         }
