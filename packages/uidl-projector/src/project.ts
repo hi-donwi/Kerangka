@@ -355,13 +355,18 @@ export class RecipeProjector {
   private fieldsOf(entityName: string, sections?: string[][], sectionTitles?: string[]): FieldMeta[] {
     const entity = this.kir.entities[entityName]!;
     const sectionOf = new Map<string, string>();
-    sections?.forEach((names, index) => names.forEach((name) => sectionOf.set(name, sectionTitles?.[index]?.trim() ?? `section-${index + 1}`)));
+    // Only a titled section gets a heading; without titles the fields keep the declared order.
+    sections?.forEach((names, index) => {
+      const title = sectionTitles?.[index]?.trim();
+      if (title) names.forEach((name) => sectionOf.set(name, title));
+    });
     const order = sections ? sections.flat() : Object.keys(entity.fields);
     const out: FieldMeta[] = [];
     for (const key of order) {
       const field = entity.fields[key];
       if (!field || key === "id") continue;
-      const meta = fieldMeta(key, field);
+      const target = field.type === "ref" && field.target ? this.kir.entities[field.target] : undefined;
+      const meta = fieldMeta(key, field, target && labelFieldOf(target.fields));
       if (!meta) continue;
       out.push({ ...meta, ...(sectionOf.has(key) ? { section: sectionOf.get(key)! } : {}) });
     }
@@ -468,8 +473,25 @@ function isLiteralDefault(value: unknown): boolean {
   return typeof value === "string" && !/[().]/.test(value);
 }
 
-/** How one compiled Kerangka field is edited and printed. A list of embedded rows is left out. */
-export function fieldMeta(key: string, field: FieldDefinition): FieldMeta | undefined {
+const NAMING_FIELDS = ["name", "title", "displayName", "fullName", "label"];
+const TEXT_TYPES = ["string", "text", "email"];
+
+/**
+ * The field that names a record to a person: one called like a name, else the first unique text
+ * field (a number or a code). A record with neither is listed by its id.
+ */
+function labelFieldOf(fields: Record<string, FieldDefinition>): string {
+  const isText = (key: string) => TEXT_TYPES.includes(fields[key]?.type ?? "");
+  return NAMING_FIELDS.find(isText)
+    ?? Object.keys(fields).find((key) => key !== "id" && fields[key]!.unique && isText(key))
+    ?? "id";
+}
+
+/**
+ * How one compiled Kerangka field is edited and printed. A list of embedded rows is left out.
+ * `refLabel` is the field of a reference's target that names its records.
+ */
+export function fieldMeta(key: string, field: FieldDefinition, refLabel = "id"): FieldMeta | undefined {
   const label = both(humanize(key));
   const base = {
     key,
@@ -499,7 +521,7 @@ export function fieldMeta(key: string, field: FieldDefinition): FieldMeta | unde
     case "text":
       return widget("Textarea");
     case "ref":
-      return field.target ? widget("Link", { options: { doctype: field.target, valueKey: "id", labelKey: "id" } }) : widget("TextField");
+      return field.target ? widget("Link", { options: { doctype: field.target, valueKey: "id", labelKey: refLabel } }) : widget("TextField");
     default:
       return widget("TextField");
   }
