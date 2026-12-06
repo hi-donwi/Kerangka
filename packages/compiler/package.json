@@ -1,6 +1,6 @@
 {
   "name": "@kerangka/compiler",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Compiler pipeline transforming Kerangka models to canonical intermediate representation (KIR)",
   "type": "module",
   "main": "./dist/index.js",
@@ -17,8 +17,8 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "@kerangka/k1": "0.1.4",
-    "@kerangka/std": "0.1.4",
+    "@kerangka/k1": "0.1.5",
+    "@kerangka/std": "0.1.5",
     "yaml": "^2.7.0"
   },
   "license": "Apache-2.0",
