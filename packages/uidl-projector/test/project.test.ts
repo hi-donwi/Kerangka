@@ -309,6 +309,17 @@ describe("RecipeProjector.form", () => {
     });
   });
 
+  it("shows the stored form of a datetime in its input, and `YYYY-MM-DD` for a date", () => {
+    const kir = compile(JSON.stringify({
+      kerangka: "0.1", app: "instants",
+      entities: { Task: { fields: { title: "string!", dueOn: "date", doneAt: "datetime" } } },
+    }));
+    const screen = new RecipeProjector(kir).form("task-form");
+    const placeholder = (field: string) => find(root(screen), (node) => json(node.props?.value) === json({ $bind: `state.${field}` }))?.props?.placeholder;
+    expect(placeholder("dueOn")).toBe("YYYY-MM-DD");
+    expect(placeholder("doneAt")).toBe("YYYY-MM-DDTHH:MM:SSZ");
+  });
+
   it("prints no heading for sections the model leaves untitled", () => {
     expect(json(new RecipeProjector(invoicing).form("invoice"))).not.toContain("section-");
   });
@@ -454,9 +465,15 @@ describe("fieldMeta", () => {
     expect(f("bool")?.widget).toBe("Checkbox");
     expect(f("decimal")?.widget).toBe("Currency");
     expect(f("date")?.widget).toBe("Date");
+    expect(f("datetime")?.widget).toBe("Date");
     expect(f("enum", { values: ["draft", "sent"] })).toMatchObject({ widget: "Select", options: [{ value: "draft", label: "Draft" }, { value: "sent", label: "Sent" }] });
     expect(f("ref", { target: "Customer" })).toMatchObject({ widget: "Link", options: { doctype: "Customer" } });
     expect(f("list")).toBeUndefined();
+  });
+
+  it("asks a datetime for the form it is stored in, and a date for a day", () => {
+    expect(f("datetime")?.placeholder).toBe("YYYY-MM-DDTHH:MM:SSZ");
+    expect(f("date")).not.toHaveProperty("placeholder");
   });
 
   it("labels from the name, marks computed fields read-only, and keeps only literal defaults", () => {

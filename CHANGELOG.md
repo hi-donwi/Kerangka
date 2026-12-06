@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- **A datetime field in a form asks for a datetime.** The form recipe's date input is a text box
+  whose hint reads `YYYY-MM-DD`, so a field such as `paidAt: datetime` was offered as a day while
+  it holds a value like `2026-12-06T04:50:10.000Z`. Its hint now reads `YYYY-MM-DDTHH:MM:SSZ`.
+  A `date` field is unchanged. There is still no date picker: `uidl-runtime` 0.2.0 has no widget
+  for one, and the engine does not check the form of a date or a datetime on write.
+
 ## [0.1.6] - 2026-12-06
 
 ### Added
