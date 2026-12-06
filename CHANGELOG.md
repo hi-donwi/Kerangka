@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.6] - 2026-12-06
+
 ### Added
 - **`/app` edits the rows of an embedded list, such as invoice lines.** A form whose model has a
   stored `list(Line)` of an `embedded` entity now shows an editor for it: one table row per line,

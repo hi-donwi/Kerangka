@@ -1,6 +1,6 @@
 {
   "name": "@kerangka/k1",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "K1 expression tokenizer, parser, and evaluator for Kerangka",
   "type": "module",
   "main": "./dist/index.js",
