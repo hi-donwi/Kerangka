@@ -720,6 +720,9 @@ function isLiteralDefault(value: unknown): boolean {
   return typeof value === "string" && !/[().]/.test(value);
 }
 
+/** The form of a stored datetime, which the form shows as the text to type. */
+const DATETIME_PLACEHOLDER = "YYYY-MM-DDTHH:MM:SSZ";
+
 const NAMING_FIELDS = ["name", "title", "displayName", "fullName", "label"];
 const TEXT_TYPES = ["string", "text", "email"];
 
@@ -763,8 +766,10 @@ export function fieldMeta(key: string, field: FieldDefinition, refLabel = "id"):
     case "float":
       return widget("TextField", { format: "number" });
     case "date":
-    case "datetime":
       return widget("Date", { format: "date" });
+    case "datetime":
+      // The Date widget is a text box that asks for `YYYY-MM-DD`; a datetime holds an instant.
+      return widget("Date", { format: "date", placeholder: DATETIME_PLACEHOLDER });
     case "text":
       return widget("Textarea");
     case "ref":
