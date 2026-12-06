@@ -6,6 +6,20 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- **`kerangka dev` and `kerangka serve` keep references between records, as the database stores
+  do.** A `ref(Entity)` field was an unchecked string on the in-memory store, so a record could
+  point at nothing, at an object, or at a record that was later deleted, and a model that worked
+  in development answered `422` or `409` on SQLite or PostgreSQL. The in-memory store the server,
+  the Hono adapter and the CLI create for themselves now refuses a create or an update that
+  points at a record that does not exist (`422 REFERENCE_NOT_FOUND`) and a delete of a record
+  that others still point to (`409 REFERENCE_IN_USE`), as the foreign keys of the generated
+  schema do. A blank reference is still no reference, a soft delete is not blocked, and an
+  update does not re-check a reference it leaves alone. `new MemoryStore()` on its own checks
+  nothing, so a test that seeds records in any order is not affected; pass
+  `{ references: declaredReferences(kir) }` as its second argument to enforce a model's
+  references. `@kerangka/compiler` exports `declaredReferences`.
+
 ## [0.1.10] - 2026-12-06
 
 ### Fixed

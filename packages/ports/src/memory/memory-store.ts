@@ -10,6 +10,7 @@ import {
   QueryFilter,
   QueryOptions,
   QueryResult,
+  ReferenceConstraintError,
   StorePort,
   TimerEntry,
   VersionConflictError,
@@ -74,6 +75,31 @@ function equalityPredicates(node: unknown): Array<[string, unknown]> {
   return [[args[0][1], value]];
 }
 
+/**
+ * A reference one entity holds to another: `entity.field` is the key of a record of `target`.
+ * The shape of `DeclaredReference` in `@kerangka/compiler`, which derives the rules of a model.
+ */
+export interface MemoryStoreReference {
+  readonly entity: string;
+  readonly field: string;
+  readonly target: string;
+}
+
+export interface MemoryStoreOptions {
+  /**
+   * References to enforce, as a database would with foreign keys: a create or an update that
+   * points at a record that does not exist, and a delete of a record that others still point
+   * to, throw `ReferenceConstraintError`. Without it the store checks nothing, so a test that
+   * seeds records in any order keeps working.
+   */
+  references?: readonly MemoryStoreReference[];
+}
+
+/** A blank is how a form, or a record read back, says "no reference". */
+function isBlank(value: unknown): boolean {
+  return value === undefined || value === null || value === "";
+}
+
 export class MemoryStore implements StorePort {
   // entityName -> id -> record
   private data: Map<string, Map<string | number, Record<string, unknown>>>;
@@ -81,7 +107,17 @@ export class MemoryStore implements StorePort {
   private outbox: OutboxMessage[] = [];
   private timers: TimerEntry[] = [];
 
-  constructor(initialData?: Map<string, Map<string | number, Record<string, unknown>>>) {
+  private readonly outgoing = new Map<string, MemoryStoreReference[]>();
+  private readonly incoming = new Map<string, MemoryStoreReference[]>();
+
+  constructor(
+    initialData?: Map<string, Map<string | number, Record<string, unknown>>>,
+    options?: MemoryStoreOptions
+  ) {
+    for (const rule of options?.references ?? []) {
+      this.outgoing.set(rule.entity, [...(this.outgoing.get(rule.entity) ?? []), rule]);
+      this.incoming.set(rule.target, [...(this.incoming.get(rule.target) ?? []), rule]);
+    }
     this.data = initialData ?? new Map();
     for (const entityName of this.data.keys()) this.rebuildIndexes(entityName);
   }
@@ -204,6 +240,7 @@ export class MemoryStore implements StorePort {
     const data: Record<string, unknown> = structuredClone(record);
     const id = String(data.id ?? data.sku ?? data.number ?? table.size + 1);
     data.id = id;
+    this.assertTargetsExist(entityName, id, data);
 
     if (options?.tenantId) {
       data.tenantId = options.tenantId;
@@ -253,6 +290,7 @@ export class MemoryStore implements StorePort {
     if (existing.version !== undefined) {
       updated.version = patch.version !== undefined ? Number(patch.version) : Number(existing.version) + 1;
     }
+    this.assertTargetsExist(entityName, String(id), updated, existing);
 
     this.data.get(entityName)!.set(String(id), updated);
     this.rebuildIndexes(entityName);
@@ -279,6 +317,7 @@ export class MemoryStore implements StorePort {
       return true;
     }
 
+    this.assertNotReferenced(entityName, String(id));
     this.data.get(entityName)!.delete(String(id));
     this.rebuildIndexes(entityName);
     return true;
@@ -300,6 +339,42 @@ export class MemoryStore implements StorePort {
       this.outbox = outboxClone;
       this.timers = timersClone;
       throw err;
+    }
+  }
+
+  /**
+   * Refuses a record whose reference fields point at records that are not there. On an update
+   * only a field that changed is checked, as a database checks a foreign key only when its
+   * column is written, so a record that already held a dangling reference can still be saved.
+   */
+  private assertTargetsExist(
+    entityName: string,
+    recordId: string,
+    record: Record<string, unknown>,
+    before?: Record<string, unknown>
+  ): void {
+    for (const rule of this.outgoing.get(entityName) ?? []) {
+      const value = record[rule.field];
+      if (isBlank(value)) continue;
+      if (before && before[rule.field] === value) continue;
+      const found = typeof value !== "object" && this.data.get(rule.target)?.has(String(value));
+      if (!found) throw new ReferenceConstraintError("missing-target", entityName, recordId);
+    }
+  }
+
+  /**
+   * Refuses to remove a record that another still points to. Every record counts, a soft
+   * deleted one included, because a foreign key counts every row that is still there.
+   */
+  private assertNotReferenced(entityName: string, recordId: string): void {
+    for (const rule of this.incoming.get(entityName) ?? []) {
+      for (const [otherId, record] of this.data.get(rule.entity)?.entries() ?? []) {
+        if (rule.entity === entityName && String(otherId) === recordId) continue;
+        const value = record[rule.field];
+        if (!isBlank(value) && typeof value !== "object" && String(value) === recordId) {
+          throw new ReferenceConstraintError("in-use", entityName, recordId);
+        }
+      }
     }
   }
 

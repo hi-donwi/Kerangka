@@ -11,6 +11,7 @@ export * from "./shorthand.js";
 export * from "./compiler.js";
 export * from "./ddl/generator.js";
 export * from "./ddl/diff.js";
+export * from "./references.js";
 export * from "./projections/openapi.js";
 export * from "./projections/action-result.js";
 export * from "./projections/asyncapi.js";
