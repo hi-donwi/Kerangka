@@ -82,7 +82,14 @@ describe("what the page links", () => {
     expect(listedScreens(screens).every((screen) => screen.kind !== "form")).toBe(true);
     const list = screens.find((screen) => screen.kind === "list");
     expect(list && screenLabel(list)).toBe(list?.entity);
-    expect(screenLabel({ id: "home", kind: "dashboard", route: "/" })).toBe("home");
+  });
+
+  it("writes the id of any other screen as a label", () => {
+    const label = (id: string) => screenLabel({ id, kind: "dashboard", route: `/${id}` });
+    expect(label("home")).toBe("Home");
+    expect(label("my-tasks")).toBe("My tasks");
+    expect(label("month_end")).toBe("Month end");
+    expect(label("Reports")).toBe("Reports");
   });
 });
 

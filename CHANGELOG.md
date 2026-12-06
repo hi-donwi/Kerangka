@@ -7,6 +7,11 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Fixed
+- **`/app` names a home page "Home", not `home`.** The navigation and the welcome page's list of
+  your screens named a list by its entity ("Greeting") but any other screen by its raw id, so a
+  view named `home` showed as `home` next to capitalised neighbours. A screen that is not a list
+  now takes its id written as a label: `home` is "Home" and `my-tasks` is "My tasks". Lists and
+  every route are unchanged.
 - **`kerangka dev` says how to pass `--studio` through npm.** `npm run dev --studio` starts no
   Studio: npm reads a flag written without `--` itself and never passes it to the script, so the
   server only printed that Studio was not running. Started by `npm run`, that line now names the
