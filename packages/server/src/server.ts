@@ -19,6 +19,7 @@ import {
 import {
   StorePort,
   MemoryStore,
+  ReferenceConstraintError,
   VersionConflictError,
   ConnectorsPort,
   DefaultConnectors,
@@ -323,6 +324,16 @@ export class KerangkaServer {
         try {
           await this.handleRequest(req, res);
         } catch (err: unknown) {
+          // A store that enforces references says so with a typed error: that is the caller's
+          // request (a reference to nothing, a record still in use), not a fault of the server.
+          if (err instanceof ReferenceConstraintError) {
+            if (err.kind === "in-use") {
+              this.sendProblem(res, 409, "Reference In Use", err.message, "REFERENCE_IN_USE");
+            } else {
+              this.sendProblem(res, 422, "Reference Not Found", err.message, "REFERENCE_NOT_FOUND");
+            }
+            return;
+          }
           const message = err instanceof Error ? err.message : String(err);
           this.sendProblem(res, 500, "Internal Server Error", message);
         }

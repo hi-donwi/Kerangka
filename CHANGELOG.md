@@ -17,6 +17,14 @@ All notable changes to this project are documented here. The format follows
   server only printed that Studio was not running. Started by `npm run`, that line now names the
   command that works (`npm run dev -- --studio`) and says so when npm took the flag. A direct run,
   `npx`, pnpm and Yarn print the same line as before.
+- **A reference the database refuses is answered as the caller's error, not as a 500.** On the
+  SQLite and PostgreSQL stores a create or an update that points at a record that does not exist,
+  and a delete of a record that others still point to, were refused by the database's foreign key
+  and reached the client as `500 INTERNAL_ERROR` with the driver's "FOREIGN KEY constraint
+  failed". They now answer `422 REFERENCE_NOT_FOUND` and `409 REFERENCE_IN_USE`, with a message
+  that names the record, and the write is refused as before. `@kerangka/ports` exports
+  `ReferenceConstraintError` for a store to throw. The in-memory store enforces no references and
+  answers as it did.
 
 ## [0.1.9] - 2026-12-06
 

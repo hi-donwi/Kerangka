@@ -11,6 +11,8 @@ import {
   QueryFilter,
   QueryOptions,
   QueryResult,
+  ReferenceConstraintError,
+  type ReferenceConstraintKind,
   StorePort,
   TimerEntry,
   VersionConflictError,
@@ -21,6 +23,9 @@ export interface PostgresExecutor {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   query<R = any>(sql: string, params?: any[]): Promise<{ rows: R[] }>;
 }
+
+/** The SQLSTATE PostgreSQL reports for a foreign key violation (`foreign_key_violation`). */
+const PG_FOREIGN_KEY_VIOLATION = "23503";
 
 export interface PostgresStoreOptions {
   executor: PostgresExecutor;
@@ -111,13 +116,36 @@ export class PostgresStore implements StorePort {
     };
   }
 
+  /**
+   * Runs a write, turning a foreign key violation into a `ReferenceConstraintError`. A violation
+   * on an insert or an update is a reference to a record that is not there; one on a delete is a
+   * record that is still referenced. Every other error goes through unchanged.
+   */
+  private async guardReference<R>(
+    kind: ReferenceConstraintKind,
+    entityName: string,
+    recordId: string | number | undefined,
+    run: () => Promise<R>
+  ): Promise<R> {
+    try {
+      return await run();
+    } catch (err) {
+      if ((err as { code?: string } | null)?.code === PG_FOREIGN_KEY_VIOLATION) {
+        throw new ReferenceConstraintError(kind, entityName, recordId === undefined ? undefined : String(recordId));
+      }
+      throw err;
+    }
+  }
+
   async create<T = Record<string, unknown>>(
     entityName: string,
     record: Record<string, unknown>,
     options?: { tenantId?: string; actor?: { id?: string } }
   ): Promise<T> {
     const q = this.builder.buildInsert(entityName, record, options);
-    const res = await this.executor.query<Record<string, unknown>>(q.sql, q.values);
+    const res = await this.guardReference("missing-target", entityName, record.id as string | number | undefined, () =>
+      this.executor.query<Record<string, unknown>>(q.sql, q.values)
+    );
     const row = res.rows[0];
     return this.deserializeRow(entityName, row!) as T;
   }
@@ -129,7 +157,9 @@ export class PostgresStore implements StorePort {
     options?: { tenantId?: string; actor?: { id?: string }; expectedVersion?: number }
   ): Promise<T> {
     const q = this.builder.buildUpdate(entityName, id, patch, options);
-    const res = await this.executor.query<Record<string, unknown>>(q.sql, q.values);
+    const res = await this.guardReference("missing-target", entityName, id, () =>
+      this.executor.query<Record<string, unknown>>(q.sql, q.values)
+    );
     const row = res.rows[0];
 
     if (!row) {
@@ -155,7 +185,7 @@ export class PostgresStore implements StorePort {
     options?: { tenantId?: string; soft?: boolean; actor?: { id?: string } }
   ): Promise<boolean> {
     const q = this.builder.buildDelete(entityName, id, options);
-    await this.executor.query(q.sql, q.values);
+    await this.guardReference("in-use", entityName, id, () => this.executor.query(q.sql, q.values));
     return true;
   }
 
