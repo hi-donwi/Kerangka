@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- **`/app` opens on a welcome page when the model has no home of its own.** It used to open on
+  the first list, which for a new project is an empty table. It now says "Hello, World" and links
+  your screens, the developer index, the OpenAPI description and the documentation, as the first
+  page of a new project does in other frameworks. A model that declares a view named `home`
+  (route `/`) or `navigation` (a landing page per role) is unchanged, and so is every other path:
+  the welcome page answers only the root. The brand link in the header returns to it.
+
 ## [0.1.8] - 2026-12-06
 
 ### Changed

@@ -21,10 +21,11 @@ import {
   type ScreenView,
 } from "@kerangka/uidl";
 import mark from "../../studio/src/mark.svg";
-import { pathFromHash, resolveRoute, routeOf, rowFormId, type ScreenTarget } from "./routes";
+import { listedScreens, pathFromHash, resolveRoute, routeOf, rowFormId, screenLabel, showsWelcome, type ScreenTarget } from "./routes";
 import { DateTimeInput } from "./DateTimeInput";
 import { EmbeddedRows } from "./EmbeddedRows";
 import { kerangkaTheme } from "./theme";
+import { Welcome } from "./Welcome";
 
 const baseUrl = window.location.origin;
 const screensClient = createScreensClient({ baseUrl });
@@ -49,7 +50,8 @@ export function App() {
     );
   }, []);
 
-  const target = catalog ? resolveRoute(path, catalog.screens, catalog.landing) : undefined;
+  const welcome = catalog ? showsWelcome(path, catalog.screens, catalog.landing) : false;
+  const target = catalog && !welcome ? resolveRoute(path, catalog.screens, catalog.landing) : undefined;
   return (
     <>
       <header className="bar">
@@ -66,7 +68,8 @@ export function App() {
       <main>
         {failure ? <Notice tone="error">{failure}</Notice> : null}
         {!catalog && !failure ? <Notice>Loading</Notice> : null}
-        {catalog && !target ? (
+        {catalog && welcome ? <Welcome screens={catalog.screens} /> : null}
+        {catalog && !target && !welcome ? (
           <Notice tone="error">
             {catalog.screens.length === 0 ? "This model has no screens." : `No screen answers to ${path}.`}
           </Notice>
@@ -194,17 +197,15 @@ function Nav({ screens, current }: { screens: ScreenView[]; current?: string }) 
   const entity = screens.find((screen) => screen.id === current)?.entity;
   return (
     <nav aria-label="Screens">
-      {screens
-        .filter((screen) => screen.kind !== "form")
-        .map((screen) => (
-          <a
-            key={screen.id}
-            href={`#/${encodeURIComponent(screen.id)}`}
-            aria-current={screen.id === current || (entity && screen.entity === entity) ? "page" : undefined}
-          >
-            {screen.kind === "list" && screen.entity ? screen.entity : screen.id}
-          </a>
-        ))}
+      {listedScreens(screens).map((screen) => (
+        <a
+          key={screen.id}
+          href={`#/${encodeURIComponent(screen.id)}`}
+          aria-current={screen.id === current || (entity && screen.entity === entity) ? "page" : undefined}
+        >
+          {screenLabel(screen)}
+        </a>
+      ))}
     </nav>
   );
 }
