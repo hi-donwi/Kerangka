@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { compile } from "@kerangka/compiler";
-import { VersionConflictError } from "@kerangka/ports";
+import { ReferenceConstraintError, VersionConflictError } from "@kerangka/ports";
 import { PostgresQueryBuilder, PostgresStore } from "../src/index.js";
 
 describe("PostgreSQL Query Builder & Store Adapter", () => {
@@ -197,5 +197,53 @@ describe("PostgreSQL Query Builder & Store Adapter", () => {
     await expect(
       store.update("Todo", "task-abc", { title: "New" }, { expectedVersion: 99 })
     ).rejects.toThrow(VersionConflictError);
+  });
+});
+
+describe("PostgreSQL Store Adapter: references", () => {
+  const invoicing = readFileSync(resolve(__dirname, "../../../examples/invoicing.kerangka.json"), "utf8");
+  const kir = compile(invoicing);
+
+  /** An executor whose every statement fails the way the `pg` driver reports a SQLSTATE. */
+  const failingWith = (sqlState: string) => ({
+    async query(): Promise<{ rows: never[] }> {
+      throw Object.assign(new Error("a database error that names a table and a constraint"), { code: sqlState });
+    },
+  });
+
+  const invoice = { number: "INV-1", customer: "cust-nope", dueDate: "2026-02-01" };
+
+  it("answers a foreign key violation on a create or an update with a missing-target error", async () => {
+    const store = new PostgresStore({ executor: failingWith("23503"), kir });
+    const created = await store.create("Invoice", invoice).catch((e: unknown) => e);
+    expect(created).toBeInstanceOf(ReferenceConstraintError);
+    expect((created as ReferenceConstraintError).kind).toBe("missing-target");
+    expect((created as ReferenceConstraintError).entityName).toBe("Invoice");
+
+    const updated = await store.update("Invoice", "INV-1", { customer: "cust-nope" }).catch((e: unknown) => e);
+    expect(updated).toBeInstanceOf(ReferenceConstraintError);
+    expect((updated as ReferenceConstraintError).kind).toBe("missing-target");
+    expect((updated as ReferenceConstraintError).recordId).toBe("INV-1");
+  });
+
+  it("answers a foreign key violation on a delete with an in-use error", async () => {
+    const store = new PostgresStore({ executor: failingWith("23503"), kir });
+    const err = await store.delete("Customer", "cust-1").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ReferenceConstraintError);
+    expect((err as ReferenceConstraintError).kind).toBe("in-use");
+    expect((err as ReferenceConstraintError).recordId).toBe("cust-1");
+  });
+
+  it("leaves every other database error as it was", async () => {
+    const store = new PostgresStore({ executor: failingWith("23505"), kir });
+    for (const run of [
+      () => store.create("Invoice", invoice),
+      () => store.update("Invoice", "INV-1", { dueDate: "2026-03-01" }),
+      () => store.delete("Customer", "cust-1"),
+    ]) {
+      const err = await run().catch((e: unknown) => e);
+      expect(err).not.toBeInstanceOf(ReferenceConstraintError);
+      expect((err as { code?: string }).code).toBe("23505");
+    }
   });
 });

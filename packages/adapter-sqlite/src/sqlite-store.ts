@@ -13,10 +13,15 @@ import {
   QueryFilter,
   QueryOptions,
   QueryResult,
+  ReferenceConstraintError,
+  type ReferenceConstraintKind,
   StorePort,
   TimerEntry,
   VersionConflictError,
 } from "@kerangka/ports";
+
+/** SQLITE_CONSTRAINT_FOREIGNKEY, the extended result code `node:sqlite` reports as `errcode`. */
+const SQLITE_CONSTRAINT_FOREIGNKEY = 787;
 
 export interface SqliteStoreOptions {
   dbPath?: string;
@@ -251,6 +256,28 @@ export class SqliteStore implements StorePort {
     return `${column} ${comparison} ?`;
   }
 
+  /**
+   * Runs a write, turning a foreign key violation into a `ReferenceConstraintError`. The caller
+   * names which kind it can be: a violation on an insert or an update is a reference to a record
+   * that is not there, and one on a delete is a record that is still referenced. Every other
+   * error goes through unchanged.
+   */
+  private guardReference<R>(
+    kind: ReferenceConstraintKind,
+    entityName: string,
+    recordId: string | number | undefined,
+    run: () => R
+  ): R {
+    try {
+      return run();
+    } catch (err) {
+      if ((err as { errcode?: number } | null)?.errcode === SQLITE_CONSTRAINT_FOREIGNKEY) {
+        throw new ReferenceConstraintError(kind, entityName, recordId === undefined ? undefined : String(recordId));
+      }
+      throw err;
+    }
+  }
+
   async create<T = Record<string, unknown>>(
     entityName: string,
     record: Record<string, unknown>,
@@ -294,10 +321,9 @@ export class SqliteStore implements StorePort {
     }
 
     const sql = `INSERT INTO "${tableName}" (${cols.join(", ")}) VALUES (${placeholders.join(", ")})`;
-    const stmt = this.db.prepare(sql);
-    stmt.run(...values);
-
     const id = (data[pkProp] ?? data[pkCol] ?? data.id) as string | number;
+    const stmt = this.db.prepare(sql);
+    this.guardReference("missing-target", entityName, id, () => stmt.run(...values));
 
     const created = await this.get<T>(entityName, id, {
       tenantId: options?.tenantId,
@@ -380,7 +406,7 @@ export class SqliteStore implements StorePort {
     }
 
     const stmt = this.db.prepare(sql);
-    stmt.run(...values);
+    this.guardReference("missing-target", entityName, id, () => stmt.run(...values));
 
     const updated = await this.get<T>(entityName, id, {
       tenantId: options?.tenantId,
@@ -438,7 +464,7 @@ export class SqliteStore implements StorePort {
     }
 
     const stmt = this.db.prepare(sql);
-    stmt.run(...params);
+    this.guardReference("in-use", entityName, id, () => stmt.run(...params));
     return true;
   }
 

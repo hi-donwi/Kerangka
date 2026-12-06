@@ -82,6 +82,43 @@ export interface TimerEntry {
   dispatchedAt?: string;
 }
 
+/**
+ * Why a store refused a write because of a reference between two records: the record a field
+ * points to does not exist (`missing-target`, on a create or an update), or the record being
+ * deleted is still pointed to by another (`in-use`, on a delete).
+ */
+export type ReferenceConstraintKind = "missing-target" | "in-use";
+
+/**
+ * A write or delete a store refused because of a reference between two records.
+ *
+ * A store that enforces references with the database's own foreign keys throws this instead of
+ * the driver's error, so a caller can answer with a client error ("that contact does not
+ * exist", "that contact is still in use") rather than an internal one that carries the driver's
+ * wording. A store that does not enforce references never throws it.
+ */
+export class ReferenceConstraintError extends Error {
+  readonly code = "REFERENCE_CONSTRAINT";
+  readonly kind: ReferenceConstraintKind;
+  readonly entityName?: string;
+  readonly recordId?: string;
+
+  constructor(kind: ReferenceConstraintKind, entityName?: string, recordId?: string, message?: string) {
+    const subject = entityName ? `a record of ${entityName}` : "a record";
+    const defaultMsg =
+      kind === "in-use"
+        ? entityName && recordId
+          ? `${entityName} '${recordId}' is still referenced by other records and cannot be deleted.`
+          : "The record is still referenced by other records and cannot be deleted."
+        : `A reference on ${subject} points to a record that does not exist.`;
+    super(message ?? defaultMsg);
+    this.name = "ReferenceConstraintError";
+    this.kind = kind;
+    this.entityName = entityName;
+    this.recordId = recordId;
+  }
+}
+
 export class VersionConflictError extends Error {
   readonly code = "VERSION_CONFLICT";
   readonly entityName?: string;

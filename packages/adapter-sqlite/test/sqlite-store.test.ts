@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { compile } from "@kerangka/compiler";
+import { ReferenceConstraintError } from "@kerangka/ports";
 import { createStoreTestKit } from "@kerangka/ports/test-kits";
 import { SqliteStore } from "../src/index.js";
 
@@ -153,5 +154,67 @@ describe("SQLite Store Adapter (KIR-based)", () => {
 
     const item = await store.get("Todo", "tx-todo-1");
     expect(item).toBeNull();
+  });
+});
+
+describe("SQLite Store Adapter: references", () => {
+  const invoicing = readFileSync(resolve(__dirname, "../../../examples/invoicing.kerangka.json"), "utf8");
+
+  async function storeWithCustomer() {
+    const store = new SqliteStore({ kir: compile(invoicing) });
+    store.initSchema();
+    await store.create("Customer", { id: "cust-1", name: "Acme", email: "billing@acme.example" });
+    return store;
+  }
+
+  const invoice = (customer: string) => ({ number: "INV-1", customer, dueDate: "2026-02-01" });
+
+  it("answers a create that points at nothing with a missing-target error", async () => {
+    const store = await storeWithCustomer();
+    const err = await store.create("Invoice", invoice("cust-nope")).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ReferenceConstraintError);
+    expect((err as ReferenceConstraintError).kind).toBe("missing-target");
+    expect((err as ReferenceConstraintError).entityName).toBe("Invoice");
+    expect((err as ReferenceConstraintError).recordId).toBe("INV-1");
+    expect(await store.get("Invoice", "INV-1")).toBeNull();
+  });
+
+  it("answers an update that points at nothing with a missing-target error", async () => {
+    const store = await storeWithCustomer();
+    await store.create("Invoice", invoice("cust-1"));
+    const err = await store.update("Invoice", "INV-1", { customer: "cust-nope" }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ReferenceConstraintError);
+    expect((err as ReferenceConstraintError).kind).toBe("missing-target");
+    expect((await store.get("Invoice", "INV-1"))?.customer).toBe("cust-1");
+  });
+
+  it("answers a delete of a record that is still referenced with an in-use error", async () => {
+    const store = await storeWithCustomer();
+    await store.create("Invoice", invoice("cust-1"));
+    const err = await store.delete("Customer", "cust-1").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ReferenceConstraintError);
+    expect((err as ReferenceConstraintError).kind).toBe("in-use");
+    expect((err as ReferenceConstraintError).entityName).toBe("Customer");
+    expect((err as ReferenceConstraintError).recordId).toBe("cust-1");
+    expect(await store.get("Customer", "cust-1")).not.toBeNull();
+  });
+
+  it("lets a referenced record go once nothing refers to it, and a soft delete never conflicts", async () => {
+    const store = await storeWithCustomer();
+    await store.create("Invoice", invoice("cust-1"));
+    expect(await store.delete("Customer", "cust-1", { soft: true })).toBe(true);
+    await store.delete("Invoice", "INV-1");
+    await store.update("Customer", "cust-1", { deleted: 0 });
+    expect(await store.delete("Customer", "cust-1")).toBe(true);
+  });
+
+  it("leaves every other constraint error as it was", async () => {
+    const store = await storeWithCustomer();
+    const err = await store
+      .create("Customer", { id: "cust-1", name: "Again", email: "again@acme.example" })
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(ReferenceConstraintError);
+    expect((err as Error).message).toMatch(/UNIQUE constraint failed/);
   });
 });
