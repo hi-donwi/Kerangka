@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { routeParams, seedFormFromRecord, seedRouteParams, withRowRoutes } from "../src/wiring.js";
+import { routeParams, seedFormFromRecord, seedRouteParams, withReferenceLabels, withRowRoutes } from "../src/wiring.js";
 import type { DataAdapter, Query, QueryResult } from "../src/types.js";
 
 function createFakeStore(initial: Record<string, unknown> = {}) {
@@ -156,6 +156,68 @@ describe("withRowRoutes", () => {
     const remove = vi.fn(async () => {});
     const adapter = withRowRoutes({ ...fakeAdapter({ rows: [], total: 0, page: 1, pageSize: 20 }), remove }, () => undefined);
     await adapter.remove("Invoice", "INV-1");
+    expect(remove).toHaveBeenCalledWith("Invoice", "INV-1", undefined);
+  });
+});
+
+describe("withReferenceLabels", () => {
+  const customers: Record<string, Record<string, unknown>> = {
+    "c-1": { id: "c-1", name: "Acme", email: "billing@acme.test" },
+    "c-2": { id: "c-2", name: "Globex", email: "ap@globex.test" },
+  };
+  const references = [{ field: "customer", entity: "Customer", fields: ["name", "email"] }];
+
+  function adapterOf(rows: Record<string, unknown>[], get = vi.fn(async (_: string, id: string) => (customers[id] ? { record: customers[id]!, meta: { version: 1 } } : undefined))) {
+    const adapter: DataAdapter = {
+      query: async <T = Record<string, unknown>>() => ({ rows: rows as T[], total: rows.length, page: 1, pageSize: 20 }),
+      get: get as unknown as DataAdapter["get"],
+      create: async <T = Record<string, unknown>>() => ({ record: {} as T, meta: { version: 1 } }),
+      update: async <T = Record<string, unknown>>() => ({ record: {} as T, meta: { version: 1 } }),
+      remove: async () => {},
+      transition: async <T = Record<string, unknown>>() => ({ record: {} as T, meta: { version: 1 } }),
+      report: async <T = unknown>() => undefined as T,
+    };
+    return { adapter, get };
+  }
+
+  it("gives each row the target fields its columns read, and keeps the row's own fields", async () => {
+    const { adapter } = adapterOf([{ id: "INV-1", customer: "c-1" }, { id: "INV-2", customer: "c-2" }]);
+    const result = await withReferenceLabels(adapter, () => references).query({ collection: "Invoice" });
+    expect(result.rows).toEqual([
+      { id: "INV-1", customer: "c-1", "customer.name": "Acme", "customer.email": "billing@acme.test" },
+      { id: "INV-2", customer: "c-2", "customer.name": "Globex", "customer.email": "ap@globex.test" },
+    ]);
+    expect(result.total).toBe(2);
+  });
+
+  it("reads each distinct target once per query", async () => {
+    const { adapter, get } = adapterOf([{ id: "1", customer: "c-1" }, { id: "2", customer: "c-1" }, { id: "3", customer: "c-2" }]);
+    await withReferenceLabels(adapter, () => references).query({ collection: "Invoice" });
+    expect(get.mock.calls.map((call) => call[1]).sort()).toEqual(["c-1", "c-2"]);
+  });
+
+  it("leaves the cells empty for a target that is gone or that the caller may not read", async () => {
+    const get = vi.fn(async (_: string, id: string) => {
+      if (id === "c-2") throw new Error("forbidden");
+      return customers[id] ? { record: customers[id]!, meta: { version: 1 } } : undefined;
+    });
+    const { adapter } = adapterOf([{ id: "1", customer: "c-1" }, { id: "2", customer: "c-2" }, { id: "3", customer: "c-404" }, { id: "4", customer: "" }, { id: "5" }], get);
+    const result = await withReferenceLabels(adapter, () => references).query({ collection: "Invoice" });
+    expect(result.rows.map((row) => (row as Record<string, unknown>)["customer.name"])).toEqual(["Acme", undefined, undefined, undefined, undefined]);
+    expect(get.mock.calls.map((call) => call[1]).sort()).toEqual(["c-1", "c-2", "c-404"]);
+  });
+
+  it("decides by query, and leaves other collections alone", async () => {
+    const { adapter, get } = adapterOf([{ id: "1", customer: "c-1" }]);
+    const wrapped = withReferenceLabels(adapter, (query) => (query.collection === "Invoice" ? references : undefined));
+    expect((await wrapped.query({ collection: "Customer" })).rows).toEqual([{ id: "1", customer: "c-1" }]);
+    expect(get).not.toHaveBeenCalled();
+  });
+
+  it("forwards the other operations to the wrapped adapter", async () => {
+    const remove = vi.fn(async () => {});
+    const { adapter } = adapterOf([]);
+    await withReferenceLabels({ ...adapter, remove }, () => references).remove("Invoice", "INV-1");
     expect(remove).toHaveBeenCalledWith("Invoice", "INV-1", undefined);
   });
 });

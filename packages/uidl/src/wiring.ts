@@ -13,6 +13,7 @@
  */
 
 import { decorateRowRoutes } from "./routes.js";
+import type { ScreenReference } from "./screens.js";
 import type { DataAdapter, Query } from "./types.js";
 
 /** The subset of UIDL-Runtime's `DocumentStateStore` these helpers use (structural). */
@@ -126,6 +127,66 @@ export function withRowRoutes(adapter: DataAdapter, routeFor: (query: Query) => 
       const template = routeFor(query);
       if (!template) return result;
       return { ...result, rows: decorateRowRoutes(result.rows as Record<string, unknown>[], template) as T[] };
+    },
+    get: (collection, id, signal) => adapter.get(collection, id, signal),
+    create: (mutation, signal) => adapter.create(mutation, signal),
+    update: (mutation, signal) => adapter.update(mutation, signal),
+    remove: (collection, id, signal) => adapter.remove(collection, id, signal),
+    transition: (mutation, signal) => adapter.transition(mutation, signal),
+    report: (name, params, signal) => adapter.report(name, params, signal),
+  };
+}
+
+/**
+ * Wraps a `DataAdapter` so every list read gives each row the fields of the records it points to.
+ *
+ * A Kerangka record holds only the id of a reference, and a table column can show nothing else.
+ * For a reference `{ field: "customer", entity: "Customer", fields: ["name"] }` each row gets
+ * `row["customer.name"]`, which is what a screen's `customer.name` column reads. Each distinct
+ * target is read once per query, through the adapter, so the server decides what the caller may
+ * see: a target that cannot be read leaves its cells empty. `referencesFor` maps a query (usually
+ * by collection) to the references to resolve, or `undefined` to leave the rows alone.
+ */
+export function withReferenceLabels(
+  adapter: DataAdapter,
+  referencesFor: (query: Query) => ScreenReference[] | undefined,
+): DataAdapter {
+  return {
+    query: async <T = Record<string, unknown>>(query: Query, signal?: AbortSignal) => {
+      const result = await adapter.query<T>(query, signal);
+      const references = referencesFor(query);
+      if (!references || references.length === 0 || result.rows.length === 0) return result;
+
+      const rows = result.rows as Record<string, unknown>[];
+      const targets = new Map<string, Promise<Record<string, unknown> | undefined>>();
+      const targetOf = (entity: string, id: string) => {
+        const key = `${entity}\u0000${id}`;
+        if (!targets.has(key)) {
+          targets.set(
+            key,
+            adapter.get<Record<string, unknown>>(entity, id, signal).then(
+              (found) => found?.record,
+              // A target the caller may not read, or that is gone, leaves its cells empty.
+              () => undefined,
+            ),
+          );
+        }
+        return targets.get(key)!;
+      };
+
+      const labelled = await Promise.all(
+        rows.map(async (row) => {
+          const next: Record<string, unknown> = { ...row };
+          for (const reference of references) {
+            const id = row[reference.field];
+            if (typeof id !== "string" || id === "") continue;
+            const target = await targetOf(reference.entity, id);
+            for (const name of reference.fields) next[`${reference.field}.${name}`] = target?.[name];
+          }
+          return next;
+        }),
+      );
+      return { ...result, rows: labelled as T[] };
     },
     get: (collection, id, signal) => adapter.get(collection, id, signal),
     create: (mutation, signal) => adapter.create(mutation, signal),

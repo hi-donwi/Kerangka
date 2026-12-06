@@ -1163,7 +1163,9 @@ export class KerangkaServer {
       owner.sendProblem(res, 403, "Forbidden", decision.reason, decision.code);
       return;
     }
-    owner.sendJson(res, 200, owner.screens.form(viewId, undefined, viewerOf(actor)));
+    // The defaults the engine would apply on create, for this caller: `today()` is today's date.
+    const defaults = owner.engine.encodeRecord(view.entity, owner.engine.applyDefaults(view.entity, {}, actor, new Date()));
+    owner.sendJson(res, 200, owner.screens.form(viewId, undefined, viewerOf(actor), defaults));
   }
 
   /**

@@ -50,6 +50,17 @@ export interface ProjectorOptions {
 export type ScreenKind = "list" | "form" | "dashboard";
 
 /**
+ * A reference a list shows by the target's own fields. The table reads each row's flat key
+ * `<field>.<name>`, which the host fills from the target records (`withReferenceLabels` in
+ * `@kerangka/uidl`); the model's rows hold only the target's id.
+ */
+export interface ScreenReference {
+  field: string;
+  entity: string;
+  fields: string[];
+}
+
+/**
  * Whom a screen is projected for. The viewer's roles filter the shell's navigation entries
  * (ADR-0052) and authorize nothing: the host has already decided whether this viewer may open
  * the screen. A screen projected without a viewer shows every entry.
@@ -70,6 +81,8 @@ export type ScreenView =
       entity: string;
       /** The route a host serves it at: `/{id}` for a list, `/{id}/:id` for a form. */
       route: string;
+      /** A list only: the references its columns show by name, not id. */
+      references?: ScreenReference[];
       sections?: string[][];
       sectionTitles?: string[];
       presentationPreset?: PresentationPresetReference;
@@ -128,7 +141,9 @@ export class RecipeProjector {
 
   /** Every screen this model projects, declared views first in their order, then scaffolds. */
   views(): ScreenView[] {
-    return this.screens.map((s) => ({ ...s }));
+    return this.screens.map((s) =>
+      s.kind === "list" && s.references ? { ...s, references: s.references.map((r) => ({ ...r, fields: [...r.fields] })) } : { ...s },
+    );
   }
 
   view(id: string): ScreenView | undefined {
@@ -172,20 +187,17 @@ export class RecipeProjector {
   /** The list screen for a list view. */
   list(viewId: string, viewer?: Viewer): Screen {
     const view = this.require(viewId, "list");
-    const entity = this.kir.entities[view.entity]!;
     const declared = (this.kir.views?.[viewId] ?? {}) as ViewDef;
-    const fields = this.fieldsOf(view.entity);
-    const declaredColumns = Array.isArray(declared.columns) ? (declared.columns as string[]) : undefined;
-    const columnNames = (declaredColumns ?? fields.map((f) => f.key))
-      .filter((name) => !name.includes(".") && entity.fields[name]?.type !== "list")
-      .slice(0, declaredColumns ? undefined : 5);
+    const plan = this.columnsOf(view.entity, Array.isArray(declared.columns) ? (declared.columns as string[]) : undefined);
+    // The first column the records themselves hold: a reference column cannot be sorted by.
+    const stored = plan.columns.find((key) => !key.includes(".")) ?? "id";
     const meta: ListPageMeta = {
       name: view.entity,
       label: both(humanize(viewId)),
-      titleField: columnNames[0] ?? "id",
-      fields,
-      columns: columnNames.map((field) => ({ field })),
-      defaultSort: { field: columnNames[0] ?? "id", dir: "asc" },
+      titleField: stored,
+      fields: [...this.fieldsOf(view.entity), ...plan.extraFields],
+      columns: plan.columns.map((field) => ({ field })),
+      defaultSort: { field: stored, dir: "asc" },
     };
     const formView = this.formFor(view.entity, typeof declared.open === "string" ? declared.open : undefined);
     const document = compileListPage(meta, {
@@ -204,13 +216,16 @@ export class RecipeProjector {
    * The form screen for a form view: a create document without `record`, an edit document for
    * the record given. Its workflow transitions and its input-free actions become buttons that
    * `mutate` the record; each shows only in the states the transition leaves from.
+   *
+   * `defaults` are the values the host evaluated, for this caller, of the model's expression
+   * defaults (`today()`, `actor.id`). A create form shows them; an edit form shows the record.
    */
-  form(viewId: string, record?: RecordToEdit, viewer?: Viewer): Screen {
+  form(viewId: string, record?: RecordToEdit, viewer?: Viewer, defaults?: Record<string, unknown>): Screen {
     const view = this.require(viewId, "form");
     const entity = this.kir.entities[view.entity]!;
     const declared = (this.kir.views?.[viewId] ?? {}) as ViewDef;
     const sections = Array.isArray(declared.sections) ? (declared.sections as string[][]) : undefined;
-    const fields = this.fieldsOf(view.entity, sections, declared.sectionTitles as string[] | undefined);
+    const fields = this.fieldsOf(view.entity, sections, declared.sectionTitles as string[] | undefined, record ? undefined : defaults);
     const meta: FormPageMeta = {
       name: view.entity,
       label: both(humanize(view.entity)),
@@ -249,11 +264,13 @@ export class RecipeProjector {
         });
       } else if (typeof def.list === "string" && this.kir.entities[def.list]) {
         const presentationPreset = this.presentationPreset(def);
+        const { references } = this.columnsOf(def.list, Array.isArray(def.columns) ? (def.columns as string[]) : undefined);
         screens.push({
           id,
           kind: "list",
           entity: def.list,
           route: `/${id}`,
+          ...(references.length > 0 ? { references } : {}),
           ...(presentationPreset ? { presentationPreset } : {}),
         });
       } else if (typeof def.form === "string" && this.kir.entities[def.form]) {
@@ -283,7 +300,8 @@ export class RecipeProjector {
       if (entity.embedded) continue;
       const base = name.toLowerCase();
       if (!screens.some((s) => s.kind === "list" && s.entity === name)) {
-        screens.push({ id: `${base}-list`, kind: "list", entity: name, route: `/${base}-list` });
+        const { references } = this.columnsOf(name);
+        screens.push({ id: `${base}-list`, kind: "list", entity: name, route: `/${base}-list`, ...(references.length > 0 ? { references } : {}) });
       }
       if (!screens.some((s) => s.kind === "form" && s.entity === name)) {
         screens.push({ id: `${base}-form`, kind: "form", entity: name, route: `/${base}-form/:id` });
@@ -352,7 +370,12 @@ export class RecipeProjector {
     return { collections, commands: [], transitions: [...transitions] };
   }
 
-  private fieldsOf(entityName: string, sections?: string[][], sectionTitles?: string[]): FieldMeta[] {
+  private fieldsOf(
+    entityName: string,
+    sections?: string[][],
+    sectionTitles?: string[],
+    defaults?: Record<string, unknown>,
+  ): FieldMeta[] {
     const entity = this.kir.entities[entityName]!;
     const sectionOf = new Map<string, string>();
     // Only a titled section gets a heading; without titles the fields keep the declared order.
@@ -368,9 +391,59 @@ export class RecipeProjector {
       const target = field.type === "ref" && field.target ? this.kir.entities[field.target] : undefined;
       const meta = fieldMeta(key, field, target && labelFieldOf(target.fields));
       if (!meta) continue;
-      out.push({ ...meta, ...(sectionOf.has(key) ? { section: sectionOf.get(key)! } : {}) });
+      // A literal default is already in the meta; an expression is the host's to evaluate.
+      const evaluated = defaults?.[key];
+      const filled =
+        evaluated !== undefined && evaluated !== null && field.default !== undefined && !isLiteralDefault(field.default)
+          ? { default: evaluated }
+          : {};
+      out.push({ ...meta, ...filled, ...(sectionOf.has(key) ? { section: sectionOf.get(key)! } : {}) });
     }
     return out;
+  }
+
+  /**
+   * The columns a list shows, as the keys its rows are read by. A column that names a field of a
+   * reference (`customer.name`) is read from the target. A plain reference column is read from the
+   * target's naming field when it has one, and shows the id when it has none. Any other dotted
+   * column is left out.
+   */
+  private columnsOf(
+    entityName: string,
+    declared?: string[],
+  ): { columns: string[]; extraFields: FieldMeta[]; references: ScreenReference[] } {
+    const entity = this.kir.entities[entityName]!;
+    const columns: string[] = [];
+    const extraFields: FieldMeta[] = [];
+    const references: ScreenReference[] = [];
+    const showTarget = (head: string, target: string, name: string, label: LocalizedText): boolean => {
+      const targetField = this.kir.entities[target]!.fields[name];
+      const meta = targetField && targetField.type !== "list" && targetField.type !== "ref" ? fieldMeta(name, targetField) : undefined;
+      if (!meta) return false;
+      const key = `${head}.${name}`;
+      if (!columns.includes(key)) {
+        columns.push(key);
+        extraFields.push({ key, label, widget: meta.widget, ...(meta.format ? { format: meta.format } : {}) });
+      }
+      const known = references.find((reference) => reference.field === head);
+      if (!known) references.push({ field: head, entity: target, fields: [name] });
+      else if (!known.fields.includes(name)) known.fields.push(name);
+      return true;
+    };
+    for (const name of declared ?? this.fieldsOf(entityName).map((f) => f.key)) {
+      if (!declared && columns.length >= 5) break;
+      const [head = "", tail, ...deeper] = name.split(".");
+      const field = entity.fields[head];
+      if (!field || field.type === "list" || deeper.length > 0) continue;
+      const target = field.type === "ref" && field.target && this.kir.entities[field.target] ? field.target : undefined;
+      if (tail === undefined) {
+        const naming = target ? labelFieldOf(this.kir.entities[target]!.fields) : "id";
+        if (!target || naming === "id" || !showTarget(head, target, naming, both(humanize(head)))) columns.push(name);
+      } else if (target && tail !== "id") {
+        showTarget(head, target, tail, both(`${humanize(head)} ${humanize(tail)}`));
+      }
+    }
+    return { columns, extraFields, references };
   }
 
   private statesOf(entityName: string): FormPageMeta["states"] | undefined {

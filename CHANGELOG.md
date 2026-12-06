@@ -6,6 +6,26 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **`withReferenceLabels` in `@kerangka/uidl`, and `references` on a list in `GET /screens`.** A
+  record holds only the id of what it references, so a table could show nothing else. Each list
+  now names the references its columns show (`{ field, entity, fields }`), and the wrapper gives
+  every row the target's fields as `<field>.<name>` keys (`customer.name`), reading each distinct
+  target once through the adapter, so the server still decides what the caller may see.
+
+### Fixed
+- **A list shows the name of a referenced record.** A declared column such as `customer.name`
+  was dropped; it now shows, labelled "Customer Name". A plain reference column shows the
+  target's `name`, `title`, `displayName`, `fullName` or `label`, else its first unique text
+  field, and still shows the id when the target has none of those. The list sorts by its first
+  stored column, never by a reference. `/app` uses the wrapper; a host of your own does so by
+  wrapping its adapter.
+- **A create form shows the value an expression default will record.** `issuedOn: date = today()`
+  was shown empty, and a required field with such a default (`createdBy`) could not be saved
+  empty. `GET /screens/{createForm}` now evaluates the model's defaults for the caller with the
+  engine, and the form is filled with them: today's date, the acting user. Literal defaults are
+  unchanged, and an edit form still shows the record.
+
 ## [0.1.5] - 2026-12-06
 
 ### Added
