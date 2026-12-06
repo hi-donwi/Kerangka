@@ -712,7 +712,20 @@ export function operationalOpenAPI(withQueues: boolean): {
                       id: { type: "string" },
                       kind: { type: "string", enum: ["list", "form"] },
                       entity: { type: "string" },
-                      route: { type: "string" }
+                      route: { type: "string" },
+                      references: {
+                        description: "A list only: the references its columns show by name.",
+                        type: "array",
+                        items: {
+                          type: "object",
+                          required: ["field", "entity", "fields"],
+                          properties: {
+                            field: { type: "string" },
+                            entity: { type: "string" },
+                            fields: { type: "array", items: { type: "string" } }
+                          }
+                        }
+                      }
                     }
                   }
                 },

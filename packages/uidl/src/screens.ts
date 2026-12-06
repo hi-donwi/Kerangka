@@ -11,11 +11,23 @@
 
 import { createKerangkaHttp, type KerangkaHttpOptions } from "./http.js";
 
+/** A reference a list shows by its target's fields; see `withReferenceLabels`. */
+export interface ScreenReference {
+  /** The field of the listed entity that holds the target's id. */
+  field: string;
+  /** The entity the field points to. */
+  entity: string;
+  /** The target fields the list's columns read, as `<field>.<name>` keys. */
+  fields: string[];
+}
+
 export interface ScreenView {
   id: string;
   kind: "list" | "form" | "dashboard";
   entity?: string;
   route: string;
+  /** A list only: the references its columns show by name rather than id. */
+  references?: ScreenReference[];
 }
 
 /** Where the calling actor lands: its first visible navigation entry (ADR-0052). */

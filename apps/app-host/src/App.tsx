@@ -13,6 +13,7 @@ import {
   createKerangkaDataAdapter,
   createKerangkaMutationHandler,
   createScreensClient,
+  withReferenceLabels,
   withRowRoutes,
   type DataAdapter,
   type MutationHandler,
@@ -150,14 +151,22 @@ function Screen({ target, screens }: { target: ScreenTarget; screens: ScreenView
   );
 }
 
-/** A list's rows need the route each one opens; the model's records have no such field. */
+/**
+ * A list's rows need the route each one opens and the names of the records they point to; the
+ * model's records have neither.
+ */
 function adapterFor(document: UIDLDocument, viewId: string, screens: ScreenView[]): DataAdapter {
   const view = screens.find((screen) => screen.id === viewId);
   if (view?.kind !== "list" || !view.entity) return records;
   const entity = view.entity;
+  const references = view.references ?? [];
+  const named =
+    references.length > 0
+      ? withReferenceLabels(records, (query) => (query.collection === entity ? references : undefined))
+      : records;
   const form = rowFormId(document, screens, entity);
-  if (!form) return records;
-  return withRowRoutes(records, (query) =>
+  if (!form) return named;
+  return withRowRoutes(named, (query) =>
     query.collection === entity ? `/${encodeURIComponent(form)}/:id` : undefined,
   );
 }

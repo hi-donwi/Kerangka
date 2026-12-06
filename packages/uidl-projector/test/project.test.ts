@@ -27,7 +27,7 @@ describe("RecipeProjector.views", () => {
   it("lists declared views in order, dashboards included, then scaffolds", () => {
     expect(new RecipeProjector(invoicing).views()).toEqual([
       { id: "home", kind: "dashboard", route: "/" },
-      { id: "invoices", kind: "list", entity: "Invoice", route: "/invoices" },
+      { id: "invoices", kind: "list", entity: "Invoice", route: "/invoices", references: [{ field: "customer", entity: "Customer", fields: ["name"] }] },
       { id: "invoice", kind: "form", entity: "Invoice", route: "/invoice/:id", sections: [["number","customer","issuedOn","dueDate"],["lines"],["total","status"]] },
       { id: "customer-list", kind: "list", entity: "Customer", route: "/customer-list" },
       { id: "customer-form", kind: "form", entity: "Customer", route: "/customer-form/:id" },
@@ -38,13 +38,74 @@ describe("RecipeProjector.views", () => {
 describe("RecipeProjector.list", () => {
   const screen = new RecipeProjector(invoicing).list("invoices");
 
-  it("reads the entity through a $query and keeps the declared top-level columns", () => {
+  const columnsOf = (s: Screen) => find(root(s), (n) => n.type === "DataTable")?.props?.columns as Array<{ key: string; label: string; format: string }>;
+
+  it("reads the entity through a $query and keeps the declared columns", () => {
     expect(screen.id).toBe("invoices");
     expect(screen.route).toBe("/invoices");
     expect(json(screen.dataSources)).toContain('"collection":"Invoice"');
-    // `customer.name` is a relation column the bridge flattens; the recipe lists stored fields.
-    expect(json(screen)).toContain('"number"');
-    expect(json(screen)).not.toContain('"customer.name"');
+    expect(columnsOf(screen).map((c) => c.key)).toEqual(["number", "customer.name", "dueDate", "total", "status"]);
+  });
+
+  it("reads a field of a reference from the key the bridge fills, and sorts by a stored column", () => {
+    expect(columnsOf(screen)[1]).toMatchObject({ key: "customer.name", label: "Customer Name", format: "text" });
+    expect(json(screen.dataSources)).toContain('"sort":[{"field":{"$bind":"state.sortField"}');
+    expect((screen as unknown as { state: Record<string, unknown> }).state.sortField).toBe("number");
+  });
+
+  describe("reference columns", () => {
+    const kir = compile(JSON.stringify({
+      kerangka: "0.1", app: "reference-columns",
+      entities: {
+        Author: { fields: { name: "string!", born: "date", country: "string" } },
+        Tag: { fields: { weight: "int" } },
+        Note: { fields: { author: "ref(Author)", tag: "ref(Tag)", text: "string" } },
+      },
+      views: {
+        notes: { list: "Note", columns: ["author", "tag", "text", "author.born", "author.country", "tag.weight", "text.length", "author.name.first"] },
+      },
+    }));
+    const projector = new RecipeProjector(kir);
+    const screen = projector.list("notes");
+
+    it("shows a plain reference by its target's naming field, labelled by the reference", () => {
+      expect(columnsOf(screen)[0]).toMatchObject({ key: "author.name", label: "Author" });
+    });
+
+    it("shows a plain reference by id when its target names nothing", () => {
+      expect(columnsOf(screen)[1]).toMatchObject({ key: "tag", label: "Tag" });
+    });
+
+    it("prints a target field as its own type does, and leaves out what is not a reference's field", () => {
+      expect(columnsOf(screen).map((c) => `${c.key}:${c.format}`)).toEqual([
+        "author.name:text", "tag:text", "text:text", "author.born:date", "author.country:text", "tag.weight:number",
+      ]);
+    });
+
+    it("names the references once, with the target fields the columns read", () => {
+      expect(projector.view("notes")).toMatchObject({
+        references: [
+          { field: "author", entity: "Author", fields: ["name", "born", "country"] },
+          { field: "tag", entity: "Tag", fields: ["weight"] },
+        ],
+      });
+    });
+
+    it("sorts by the first stored column when a reference comes first", () => {
+      expect((screen as unknown as { state: Record<string, unknown> }).state.sortField).toBe("tag");
+    });
+
+    it("gives a scaffolded list the same columns, five at most", () => {
+      const scaffolded = new RecipeProjector(compile(JSON.stringify({
+        kerangka: "0.1", app: "scaffolded-columns",
+        entities: {
+          Author: { fields: { name: "string!" } },
+          Note: { fields: { author: "ref(Author)", a: "string", b: "string", c: "string", d: "string", e: "string" } },
+        },
+      })));
+      expect(columnsOf(scaffolded.list("note-list")).map((c) => c.key)).toEqual(["author.name", "a", "b", "c", "d"]);
+      expect(scaffolded.view("note-list")).toMatchObject({ references: [{ field: "author", entity: "Author", fields: ["name"] }] });
+    });
   });
 
   it("opens a row at the route the bridge decorated it with, and creates through the form view", () => {
@@ -90,6 +151,20 @@ describe("RecipeProjector.form", () => {
     const screen = new RecipeProjector(kir).form("record");
     expect(find(root(screen), node => node.props?.value === "Identity")).toBeDefined();
     expect(find(root(screen), node => node.props?.value === "Lifecycle")).toBeDefined();
+  });
+
+  it("shows the defaults the host evaluated on a create form, and only for expression defaults", () => {
+    const state = (screen: Screen) => (screen as unknown as { state: Record<string, unknown> }).state;
+    const created = new RecipeProjector(invoicing).form("invoice", undefined, undefined, { issuedOn: "2026-12-06", status: "sent" });
+    // `today()` is the host's to evaluate; `draft` is a literal the model declares.
+    expect(state(created).issuedOn).toBe("2026-12-06");
+    expect(state(created).status).toBe("draft");
+    expect(state(new RecipeProjector(invoicing).form("invoice")).issuedOn).toBe("");
+  });
+
+  it("shows the record, not the defaults, on an edit form", () => {
+    const edited = new RecipeProjector(invoicing).form("invoice", { id: "INV-1", data: { id: "INV-1", issuedOn: "2025-01-01" } }, undefined, { issuedOn: "2026-12-06" });
+    expect((edited as unknown as { state: Record<string, unknown> }).state.issuedOn).toBe("2025-01-01");
   });
 
   it("prints no heading for sections the model leaves untitled", () => {

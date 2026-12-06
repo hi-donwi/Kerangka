@@ -47,6 +47,21 @@ describe("screens compiled per request", () => {
     expect(body.screens.map((s) => `${s.kind}:${s.id}`)).toEqual(["dashboard:home", "list:invoices", "form:invoice", "list:customer-list", "form:customer-form"]);
   });
 
+  it("names the references a list shows, so a host can read the target's fields", async () => {
+    const body = (await (await get("/screens")).json()) as { screens: Array<{ id: string; references?: unknown }> };
+    expect(body.screens.find((s) => s.id === "invoices")?.references).toEqual([{ field: "customer", entity: "Customer", fields: ["name"] }]);
+    expect(body.screens.find((s) => s.id === "invoice")).not.toHaveProperty("references");
+  });
+
+  it("fills the create form with the defaults the engine would apply, for the caller", async () => {
+    const doc = await (await get("/screens/invoice", as("billing"))).json();
+    // `today()` is evaluated by the server, so the form shows the date a save would record.
+    expect(doc.state.issuedOn).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(Math.abs(Date.parse(doc.state.issuedOn) - Date.now())).toBeLessThan(36 * 3600 * 1000);
+    expect(doc.state.status).toBe("draft");
+    expect(DocumentSchema.safeParse(doc).success).toBe(true);
+  });
+
   it("compiles a list screen for an actor who may read the entity", async () => {
     const res = await get("/screens/invoices", as("viewer"));
     expect(res.status).toBe(200);
