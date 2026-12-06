@@ -29,6 +29,7 @@ import {
 import { CloudEvent, Effect, Engine, type ActorContext } from "@kerangka/engine-ts";
 import { equalityConstraints, evaluateWhereInMemory } from "@kerangka/adapter-hono";
 import { RecipeProjector, type KpiResult, type Viewer } from "@kerangka/uidl-projector";
+import { APP_CONTENT_SECURITY_POLICY, DEFAULT_APP_DIR, readAppAsset, readAppPage } from "./app-page.js";
 import { describePlayground, renderPlayground } from "./playground.js";
 import { SchedulerRunner } from "./scheduler-runner.js";
 import { SessionStoreLike } from "./session-store.js";
@@ -72,6 +73,14 @@ export interface ServerOptions {
    * whatever roles its body named.
    */
   devActor?: ActorContext;
+  /**
+   * Serve the built app page at `/app`: the model's screens, rendered and working. Off by
+   * default. `kerangka dev` turns it on. The page signs no one in, so it suits a server that
+   * has a `devActor`.
+   */
+  appPage?: boolean;
+  /** Where the built app page is read from. Default: the copy shipped with this package. */
+  appPageDir?: string;
   /**
    * What the playground page tells a reader to type to open Studio, e.g.
    * `npx kerangka studio model.kerangka.json`. `kerangka dev` sets it because it knows the file;
@@ -259,6 +268,9 @@ export class KerangkaServer {
   /** See `ServerOptions.devActor`. */
   private readonly devActor?: ActorContext;
 
+  /** The built app page's directory, when `ServerOptions.appPage` asked for it. */
+  private readonly appDir?: string;
+
   /** See `ServerOptions.studioCommand`. */
   private readonly studioCommand?: string;
 
@@ -278,6 +290,7 @@ export class KerangkaServer {
     this.session = options.session ?? null;
     this.devActor = options.devActor;
     this.studioCommand = options.studioCommand;
+    this.appDir = options.appPage ? (options.appPageDir ?? DEFAULT_APP_DIR) : undefined;
     this.studioHost = options.studioHost;
     this.engine = new Engine(kir);
 
@@ -321,6 +334,7 @@ export class KerangkaServer {
         }
         if (!this.quiet) {
           console.log(`Kerangka Dev Server running at http://${this.host}:${this.port}`);
+          if (this.appDir) console.log(`- App: http://${this.host}:${this.port}/app`);
           console.log(`- Playground: http://${this.host}:${this.port}/`);
           console.log(`- OpenAPI Spec: http://${this.host}:${this.port}/openapi.json`);
           console.log(`- GraphQL SDL: http://${this.host}:${this.port}/schema.graphql`);
@@ -1050,6 +1064,33 @@ export class KerangkaServer {
     (server as KerangkaServer).sendHtml(res, (server as KerangkaServer).renderPlaygroundHtml());
   }
 
+  /** The app page, under the model's title. */
+  private async handleAppPage({ res }: OperationalContext): Promise<void> {
+    const page = this.appDir ? await readAppPage(this.appDir, this.kir.meta?.title || this.kir.app) : undefined;
+    if (page === undefined) {
+      const detail = this.appDir
+        ? "The app page has not been built. Run `npm run build`."
+        : "This server was started without the app page.";
+      this.sendProblem(res, 404, "Not Found", detail, "NOT_FOUND");
+      return;
+    }
+    res.setHeader("Content-Security-Policy", APP_CONTENT_SECURITY_POLICY);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    this.sendHtml(res, page);
+  }
+
+  private async handleAppAsset({ res, params }: OperationalContext): Promise<void> {
+    const asset = this.appDir ? await readAppAsset(this.appDir, params[0] ?? "") : undefined;
+    if (!asset) {
+      this.sendProblem(res, 404, "Not Found", "No such app file.", "NOT_FOUND");
+      return;
+    }
+    res.statusCode = 200;
+    res.setHeader("Content-Type", asset.contentType);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.end(asset.body);
+  }
+
   private handleOpenApi({ res, server }: OperationalContext): void {
     (server as KerangkaServer).sendJson(res, 200, (server as KerangkaServer).openApiSpec);
   }
@@ -1456,6 +1497,7 @@ export class KerangkaServer {
         devActor: this.devActor ? { id: this.devActor.id ?? "dev-actor", roles: [...(this.devActor.roles ?? [])] } : undefined,
         studioCommand: this.studioCommand,
         studioHost: this.studioHost,
+        appPage: this.appDir !== undefined,
       })
     );
   }

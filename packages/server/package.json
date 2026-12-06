@@ -12,7 +12,7 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && node scripts/copy-app.mjs",
     "clean": "rm -rf dist"
   },
   "dependencies": {
@@ -29,5 +29,8 @@
   ],
   "engines": {
     "node": ">=22.23.4 <23 || >=24.22.1 <25 || >=26.12.1 <27"
+  },
+  "devDependencies": {
+    "@kerangka/app-host": "*"
   }
 }

@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **`kerangka dev` serves the running application at `/app`.** The model's screens, rendered by
+  `uidl-runtime`: lists, create and edit forms, dashboards, navigation and actions, with the
+  server applying the model's permissions and rules. The playground at `/` links to it. A server
+  embedded in your own host serves it only with `appPage: true`; `kerangka serve` does not serve
+  it. Embedded lists (such as invoice lines) are not editable yet, and a reference field lists
+  record ids.
+
 ### Changed
 - **The dev playground looks like Kerangka Studio.** It uses Studio's warm light palette, method
   colours, system fonts and mark (also as the page icon). It no longer follows the browser's dark

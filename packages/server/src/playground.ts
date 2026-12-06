@@ -54,6 +54,8 @@ export interface PlaygroundInput {
   studioCommand: string;
   /** Present when Studio was started next to this server; the address never carries a token. */
   studioHost?: { address: string; writable: boolean };
+  /** True when this server serves the app page at `/app`. */
+  appPage?: boolean;
 }
 
 export interface PlaygroundContext {
@@ -65,6 +67,7 @@ export interface PlaygroundContext {
   devActor?: { id: string; roles: string[] };
   studioCommand?: string;
   studioHost?: { address: string; writable: boolean };
+  appPage?: boolean;
 }
 
 /** What `kerangka dev` prints and the page shows when the caller did not name a model file. */
@@ -207,6 +210,7 @@ export function describePlayground(kir: KIRDocument, context: PlaygroundContext)
     mcpTools: context.mcpTools,
     studioCommand: context.studioCommand ?? DEFAULT_STUDIO_COMMAND,
     studioHost: context.studioHost,
+    appPage: context.appPage,
   };
 }
 
@@ -268,6 +272,9 @@ code,pre{font-family:var(--mono)}
 .hero{padding:36px 0 8px}
 .hero h1{margin:0 0 6px;font-size:30px;line-height:1.2;letter-spacing:-.01em}
 .hero p{margin:0;max-width:70ch;color:var(--muted);font-size:16px}
+.open{margin:18px 0 0}
+.open a{display:inline-flex;align-items:center;gap:8px;height:38px;padding:0 16px;border-radius:var(--radius);background:var(--accent);color:#fff;font-weight:600}
+.open a:hover{text-decoration:none;filter:brightness(.9)}
 .facts{display:flex;flex-wrap:wrap;gap:8px 20px;margin:18px 0 0;padding:0;list-style:none;color:var(--muted);font-size:13px}
 .facts b{color:var(--text);font-weight:600;margin-right:6px}
 .facts code{color:var(--text)}
@@ -580,6 +587,7 @@ ${sprite()}
   <section class="hero" aria-labelledby="page-title">
     <h1 id="page-title">${esc(input.title)}</h1>
     <p>${esc(input.description || "Zero-config development server for this model: REST, GraphQL, MCP and screens, compiled from one source file.")}</p>
+    ${input.appPage ? `<div class="open"><a href="/app">${icon("layout")}Open the app</a></div>` : ""}
     <ul class="facts">${facts}</ul>
     <div class="stats" role="list" aria-label="Model summary">
       ${stat("database", input.entities.length, input.entities.length === 1 ? "Entity" : "Entities")}

@@ -74,7 +74,22 @@ try {
     const project = await openProject(model);
     const result = await inspectProject(await project.read());
     assert.equal(result.inspection?.app, "todo", JSON.stringify(result.diagnostics));
-    console.log("Standalone SDK and Studio inspection passed");
+    const { KerangkaServer } = await import("kerangka/server");
+    const probe = (await import("node:net")).createServer();
+    await new Promise((done) => probe.listen(0, "127.0.0.1", done));
+    const { port } = probe.address();
+    await new Promise((done) => probe.close(done));
+    const server = new KerangkaServer(compile(readFileSync(model, "utf8")), { port, host: "127.0.0.1", appPage: true, quiet: true });
+    await server.start();
+    try {
+      const page = await (await fetch("http://127.0.0.1:" + port + "/app")).text();
+      const files = [...page.matchAll(/(?:src|href)="(\\/app\\/assets\\/[^"]+)"/g)].map((match) => match[1]);
+      assert.ok(files.some((file) => file.endsWith(".js")), "The app page names no script: " + page.slice(0, 200));
+      for (const file of files) assert.equal((await fetch("http://127.0.0.1:" + port + file)).status, 200, file);
+    } finally {
+      await server.stop();
+    }
+    console.log("Standalone SDK, app page and Studio inspection passed");
   `];
   run(process.execPath, sdkCheck);
 

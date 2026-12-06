@@ -13,7 +13,7 @@
     "test:conformance": "vitest run conformance",
     "test:watch": "vitest",
     "test:studio:e2e": "PLAYWRIGHT_BROWSERS_PATH=0 playwright test --config apps/studio/playwright.config.ts",
-    "typecheck": "tsc --noEmit && npm run typecheck -w @kerangka/studio",
+    "typecheck": "tsc --noEmit && npm run typecheck -w @kerangka/studio -w @kerangka/app-host",
     "packages:verify": "node scripts/verify-packages.mjs",
     "pack:public": "node scripts/pack-public.mjs",
     "test:public-package": "node scripts/test-public-package.mjs",

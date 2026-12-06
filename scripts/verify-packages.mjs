@@ -19,6 +19,7 @@ function exportPaths(value) {
 
 const requiredAssets = {
   kerangka: ["starters/todo/starter.json", "starters/todo/model.json"],
+  "@kerangka/server": ["dist/app/index.html", "dist/app/assets/licenses.md"],
   "@kerangka/std": ["kerangka.json"],
   "@kerangka/studio-server": ["dist/public/index.html", "dist/public/preview.html", "dist/public/editor-metadata.json"],
 };

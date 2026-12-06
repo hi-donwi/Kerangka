@@ -1,0 +1,131 @@
+/* The host chrome only; the screens are styled by uidl-runtime and the theme. Studio's tokens. */
+:root {
+  --ground: #f4f1ea;
+  --surface: #ffffff;
+  --surface-2: #fbfaf7;
+  --ink: #1c1b19;
+  --muted: #5f5a51;
+  --line: #d8d1c4;
+  --teal: #0b6e64;
+  --teal-soft: #d5ebe6;
+  --red: #b42318;
+  --red-soft: #fbe4e1;
+  --radius: 8px;
+  color-scheme: light;
+}
+
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--ink);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  min-height: 52px;
+  padding: 6px 20px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+
+.bar a {
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.bar .brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 600;
+}
+
+.bar nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.bar nav a {
+  padding: 6px 12px;
+  border-radius: var(--radius);
+  color: var(--muted);
+}
+
+.bar nav a[aria-current="page"] {
+  background: var(--teal-soft);
+  color: var(--teal);
+  font-weight: 600;
+}
+
+.bar .index {
+  margin-left: auto;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.bar a:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 2px;
+}
+
+/* The page's own main only: a screen may render a main of its own. */
+#root > main {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 20px;
+}
+
+/*
+ * Two gaps in uidl-runtime 0.1.13 that every screen shows. Its form rows use `ps-4`, which its
+ * stylesheet does not define. Its shell recipe gives the root row no flex, so the sidebar stacks.
+ */
+#root > main .ps-4 {
+  padding-inline-start: 1rem;
+}
+
+#root > main div:has(> aside) {
+  display: flex;
+}
+
+#root > main div:has(> aside) > aside {
+  flex-shrink: 0;
+}
+
+#root > main div:has(> aside) > aside + div {
+  flex: 1;
+  min-width: 0;
+}
+
+@media (max-width: 720px) {
+  #root > main div:has(> aside) {
+    display: block;
+  }
+
+  #root > main div:has(> aside) > aside {
+    width: auto;
+  }
+}
+
+.notice {
+  margin: 0 0 16px;
+  padding: 10px 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  font-size: 14px;
+}
+
+.notice.error {
+  background: var(--red-soft);
+  border-color: var(--red);
+}
+
+.notice.done {
+  background: var(--teal-soft);
+  border-color: var(--teal);
+}

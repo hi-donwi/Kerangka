@@ -71,6 +71,8 @@ export async function devCommand(filePath: string, options: DevOptions = {}): Pr
       // A local playground drives guarded actions without a login: a request that names no
       // actor acts as one holding every role the model declares. `kerangka serve` never does.
       devActor: { id: "dev-user", roles: kir.roles ?? [] },
+      // The model's screens, rendered, at `/app`.
+      appPage: true,
       // The page tells the reader how to open Studio for the model being served, or where it
       // listens when it was started here. The launch link carries a token and is not part of
       // the page: the address below is the URL with its fragment removed.
