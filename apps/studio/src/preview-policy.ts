@@ -63,14 +63,18 @@ function checkPresentation(value: unknown, depth = 0): void {
 }
 
 /**
- * A form edits the rows of an embedded list through a `custom` node the host supplies
- * (`EmbeddedRows`). The preview has no host component and writes nothing, so that node is left
- * out of what it shows. Only this one node the projector emits is dropped: any other `custom`
- * node, and every component outside the list above, is still refused.
+ * A form asks the host for two `custom` components. `EmbeddedRows` edits the rows of an embedded
+ * list; the preview has no host component and writes nothing, so that node is left out of what it
+ * shows. `DateTimeInput` wraps the field's own text box, which is what the preview draws in its
+ * place. Only these two nodes the projector emits are changed: any other `custom` node, and every
+ * component outside the list above, is still refused.
  */
-function withoutRowEditors(node: UIDLNode): UIDLNode {
-  const isEditor = (child: UIDLNode) => child.type === "custom" && child.props?.component === "EmbeddedRows";
-  const children = node.children?.filter((child) => !isEditor(child)).map(withoutRowEditors);
+function withPreviewFallbacks(node: UIDLNode): UIDLNode {
+  const is = (child: UIDLNode, component: string) => child.type === "custom" && child.props?.component === component;
+  const children = node.children
+    ?.filter((child) => !is(child, "EmbeddedRows"))
+    .flatMap((child) => (is(child, "DateTimeInput") ? (child.children ?? []) : [child]))
+    .map(withPreviewFallbacks);
   return children ? { ...node, children } : node;
 }
 
@@ -83,7 +87,7 @@ export function preparePreview(screen: Pick<ScreenInfo, "kind" | "document">): U
   if (!parsed.success) throw new Error("The UIDL document does not match the runtime schema.");
   assertSupportedDocumentVersion(parsed.data.version);
   const document = structuredClone(parsed.data) as UIDLDocument;
-  document.root = withoutRowEditors(document.root);
+  document.root = withPreviewFallbacks(document.root);
   if (document.theme && !editorThemes.some((theme) => theme.id === document.theme))
     throw new Error("The document theme is unavailable in the host renderer; source is unchanged.");
   if (Object.keys(document.definitions ?? {}).length)

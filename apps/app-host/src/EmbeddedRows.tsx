@@ -7,13 +7,14 @@
  */
 
 import type { ChangeEvent } from "react";
+import { fromLocalInput, toLocalInput } from "./DateTimeInput.js";
 
 type Row = Record<string, unknown>;
 
 interface Column {
   key: string;
   label: string;
-  kind: "text" | "number" | "decimal" | "date" | "boolean" | "select";
+  kind: "text" | "number" | "decimal" | "date" | "datetime" | "boolean" | "select";
   required?: boolean;
   min?: number;
   max?: number;
@@ -73,6 +74,19 @@ export function EmbeddedRows({ field, label, addLabel, columns, value, errors, o
           max={column.max}
           value={typeof held === "number" || typeof held === "string" ? String(held) : ""}
           onChange={(e) => edit(index, column.key, e.target.value === "" ? "" : Number(e.target.value))}
+        />
+      );
+    }
+    if (column.kind === "datetime") {
+      return (
+        <input
+          {...common}
+          type="datetime-local"
+          value={toLocalInput(held)}
+          onChange={(e) => {
+            const next = e.target.value === "" ? "" : fromLocalInput(e.target.value);
+            if (next !== undefined) edit(index, column.key, next);
+          }}
         />
       );
     }

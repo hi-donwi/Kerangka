@@ -44,6 +44,19 @@ describe("synthetic static preview admission", () => {
     expect(() => preparePreview(withRows({ id: "x", type: "custom", props: { component: "Anything" } }))).toThrow(/outside the static P1 preview profile/);
   });
 
+  it("draws the text box of a datetime field in place of its picker, and keeps a date's own input type", () => {
+    const text = { id: "form-Task-field-doneAt", type: "TextField", props: { placeholder: "YYYY-MM-DDTHH:MM:SSZ", value: "2026-12-06T04:50:10.000Z" } };
+    const picker = { id: "form-Task-field-doneAt-picker", type: "custom", props: { component: "DateTimeInput", field: "doneAt" }, children: [text] };
+    const day = { id: "form-Task-field-dueOn", type: "TextField", props: { type: "date", value: "2026-12-06" } };
+    const prepared = preparePreview(screen({ ...doc(), root: { ...doc().root, children: [...doc().root.children, picker, day] } }));
+    const ids = JSON.stringify(prepared);
+    expect(ids).not.toContain("DateTimeInput");
+    expect(ids).not.toContain("-picker");
+    expect(ids).toContain("form-Task-field-doneAt");
+    expect(prepared.root.children?.find((child) => child.id === "form-Task-field-doneAt")?.props).toMatchObject({ readOnly: true, disabled: true });
+    expect(prepared.root.children?.find((child) => child.id === "form-Task-field-dueOn")?.props).toMatchObject({ type: "date", readOnly: true });
+  });
+
   it("admits the standard recipe popover without enabling its event handlers", () => {
     const input = screen({
       ...doc(),
