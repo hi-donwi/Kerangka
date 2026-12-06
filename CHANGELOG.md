@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.10] - 2026-12-06
+
 ### Fixed
 - **`/app` names a home page "Home", not `home`.** The navigation and the welcome page's list of
   your screens named a list by its entity ("Greeting") but any other screen by its raw id, so a
