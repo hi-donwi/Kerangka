@@ -306,6 +306,17 @@ describe("KerangkaServer (Dev Server & REST/MCP/UIDL Runtime)", () => {
     expect((await send("2030-02-28", "INV-GOOD-DATE")).status).toBe(201);
   });
 
+  it("stores a date a form left blank as null, not as an empty string", async () => {
+    const res = await fetch(`${baseUrl}/api/invoice`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: "INV-BLANK-PAID", number: "INV-BLANK-PAID", customer: "c-1", dueDate: "2030-02-28", paidAt: "" }),
+    });
+    expect(res.status).toBe(201);
+    const stored = await (await fetch(`${baseUrl}/api/invoice/INV-BLANK-PAID`)).json();
+    expect(stored.paidAt).toBeNull();
+  });
+
   it("replays response when Idempotency-Key is provided", async () => {
     const key = "server-idem-key-1";
     const res1 = await fetch(`${baseUrl}/api/customer`, {

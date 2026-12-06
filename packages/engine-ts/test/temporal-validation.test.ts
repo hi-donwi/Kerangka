@@ -35,6 +35,14 @@ describe("date and datetime on write", () => {
     expect(errorsOf({ dueOn: "", doneAt: "", seenAt: "" })).toEqual([]);
   });
 
+  it("reads a blank date as no value, so the record holds null and not an empty string", () => {
+    expect(engine.decodeRecord("Task", { title: "A", dueOn: "", doneAt: "", seenAt: "" })).toEqual({ title: "A", dueOn: null, doneAt: null, seenAt: null });
+    expect(engine.applyDefaults("Task", { title: "A", dueOn: "" }).dueOn).toBeNull();
+    expect(engine.compute("Task", { title: "A", dueOn: "" }).dueOn).toBeNull();
+    expect(engine.decodeRecord("Task", { title: "A", reviews: [{ on: "2026-12-06", at: "" }] }).reviews).toEqual([{ on: "2026-12-06", at: null }]);
+    expect(engine.decodeRecord("Task", { title: "" }).title).toBe("");
+  });
+
   it("accepts a Date object, which a SQL adapter returns for a stored column", () => {
     expect(errorsOf({ dueOn: new Date("2026-12-06T00:00:00Z"), doneAt: new Date("2026-12-06T04:50:10Z") })).toEqual([]);
   });

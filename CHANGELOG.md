@@ -16,7 +16,9 @@ All notable changes to this project are documented here. The format follows
   SQL adapter returns for a stored column, passes. **Check your data:** a `date` field that holds a
   timestamp such as `2026-12-06T00:00:00Z` is now refused on write; keep the timestamp in a
   `datetime` field or cut it to the day. A stored record is not rewritten, but a patch to it is
-  validated whole, so an old value that does not fit must be corrected with the patch.
+  validated whole, so an old value that does not fit must be corrected with the patch. A date
+  a form left blank (`""`) is stored as `null`, not as an empty string, which a SQL date or
+  timestamp column refuses.
 
 ### Fixed
 - **A datetime field in a form asks for a datetime.** The form recipe's date input is a text box

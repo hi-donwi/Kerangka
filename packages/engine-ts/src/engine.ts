@@ -530,6 +530,9 @@ export class Engine {
     if (type === "decimal") {
       return typeof value === "string" && DECIMAL_WIRE.test(value.trim()) ? Number(value.trim()) : value;
     }
+    // A form sends "" for a date it left empty. That is no value, and a SQL column of a date or
+    // timestamp type refuses an empty string, so it is stored as null.
+    if (value === "" && (type === "date" || type === "datetime" || type === "instant")) return null;
     if (type === "list") {
       const element = (def as { element?: unknown }).element;
       return Array.isArray(value) && element !== undefined
