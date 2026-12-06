@@ -54,6 +54,17 @@ export type ScreenKind = "list" | "form" | "dashboard";
  * `<field>.<name>`, which the host fills from the target records (`withReferenceLabels` in
  * `@kerangka/uidl`); the model's rows hold only the target's id.
  */
+/** One column of the rows an `EmbeddedRows` node edits. */
+export interface EmbeddedRowColumn {
+  key: string;
+  label: string;
+  kind: "text" | "number" | "decimal" | "date" | "boolean" | "select";
+  required?: boolean;
+  min?: number;
+  max?: number;
+  options?: Array<{ value: string; label: string }>;
+}
+
 export interface ScreenReference {
   field: string;
   entity: string;
@@ -248,7 +259,9 @@ export class RecipeProjector {
     });
     const route = record ? `/${viewId}/${record.id}` : `/${viewId}/new`;
     const named = record ? this.nameOf(view.entity, record.data) : undefined;
-    const titled = named ? withHeaderTitle(document, `${meta.label[this.lang]}: ${named}`) : document;
+    const editors = this.rowEditorsOf(entity, sections);
+    const rowed = editors.length > 0 ? withEmbeddedRows(document, editors, sections?.flat(), record?.data) : document;
+    const titled = named ? withHeaderTitle(rowed, `${meta.label[this.lang]}: ${named}`) : rowed;
     return this.inShell(this.withPresentationPreset({ ...titled, route }, view.presentationPreset), listView ? `/${listView.id}` : route, viewer);
   }
 
@@ -453,6 +466,40 @@ export class RecipeProjector {
   }
 
   /**
+   * The lists of embedded rows (invoice lines) a form edits: a stored list of an embedded entity
+   * that the model does not compute or leave to the server, and that a declared `sections` names.
+   */
+  private rowEditorsOf(entity: KIRDocument["entities"][string], sections: string[][] | undefined): RowEditor[] {
+    const editors: RowEditor[] = [];
+    for (const [key, field] of Object.entries(entity.fields)) {
+      if (field.type !== "list" || field.compute !== undefined || isSystem(field)) continue;
+      if (sections && !sections.flat().includes(key)) continue;
+      const element = field.element;
+      const targetName = element?.type === "ref" ? element.target : element?.type;
+      const target = targetName ? this.kir.entities[targetName] : undefined;
+      if (!target?.embedded) continue;
+      const columns: EmbeddedRowColumn[] = [];
+      for (const [name, column] of Object.entries(target.fields)) {
+        if (name === "id" || column.compute !== undefined || isSystem(column)) continue;
+        const meta = fieldMeta(name, column);
+        if (!meta) continue;
+        columns.push({
+          key: name,
+          label: meta.label[this.lang],
+          kind: rowKindOf(column, meta.widget),
+          ...(column.required ? { required: true } : {}),
+          ...(typeof column.min === "number" ? { min: column.min } : {}),
+          ...(typeof column.max === "number" ? { max: column.max } : {}),
+          ...(Array.isArray(meta.options) ? { options: meta.options.map((o) => ({ value: o.value, label: o.label })) } : {}),
+        });
+      }
+      if (columns.length === 0) continue;
+      editors.push({ field: key, label: humanize(key), addLabel: `Add ${humanize(targetName!)}`, columns });
+    }
+    return editors;
+  }
+
+  /**
    * What a person calls this record: its naming field, else its first required text field (an
    * expense's description), when the record has a value there. A long value is cut short.
    */
@@ -568,7 +615,92 @@ function isSystem(field: object | undefined): boolean {
   return (field as { system?: boolean } | undefined)?.system === true;
 }
 
-type TitledNode = { id?: string; props?: Record<string, unknown>; children?: TitledNode[] };
+interface RowEditor {
+  field: string;
+  label: string;
+  addLabel: string;
+  columns: EmbeddedRowColumn[];
+}
+
+function rowKindOf(field: FieldDefinition, widget: FieldWidget): EmbeddedRowColumn["kind"] {
+  if (widget === "Checkbox") return "boolean";
+  if (widget === "Select") return "select";
+  if (widget === "Date") return "date";
+  if (widget === "Currency") return "decimal";
+  if (field.type === "int" || field.type === "integer" || field.type === "float") return "number";
+  return "text";
+}
+
+type TitledNode = { id?: string; type?: string; props?: Record<string, unknown>; children?: TitledNode[] };
+
+type Action = { mutate?: { operation?: string; payload?: Record<string, unknown> } } & Record<string, unknown>;
+type ActionNode = TitledNode & { events?: Record<string, Action[]> };
+
+/**
+ * Adds an `EmbeddedRows` node for each list of embedded rows to a form, where the model's sections
+ * put it (after the last field that comes before it, else at the top), seeds its rows into the
+ * state, and makes a create or update send them. The recipe's own form edits fields only.
+ *
+ * The node is a `custom` one: the host supplies the component named `EmbeddedRows`. A host that
+ * does not shows a labelled empty slot, and the form saves as it did without the rows.
+ */
+function withEmbeddedRows<T extends { root: unknown; state?: unknown }>(
+  document: T,
+  editors: RowEditor[],
+  order: string[] | undefined,
+  data: Record<string, unknown> | undefined,
+): T {
+  const nodeFor = (editor: RowEditor): TitledNode => ({
+    id: `rows-${editor.field}`,
+    type: "custom",
+    props: {
+      component: "EmbeddedRows",
+      field: editor.field,
+      label: editor.label,
+      addLabel: editor.addLabel,
+      columns: editor.columns,
+      value: { $bind: `state.${editor.field}` },
+      errors: { $bind: "state.formErrors" },
+    },
+  });
+  const sends = Object.fromEntries(editors.map((editor) => [editor.field, { $expr: { path: `state.${editor.field}` } }]));
+  const send = (action: Action): Action => {
+    const mutate = action.mutate;
+    if (!mutate?.payload || (mutate.operation !== "create" && mutate.operation !== "update")) return action;
+    return { ...action, mutate: { ...mutate, payload: { ...mutate.payload, ...sends } } };
+  };
+  const place = (children: TitledNode[]): TitledNode[] => {
+    const out = [...children];
+    for (const editor of editors) {
+      const before = order ? order.slice(0, Math.max(order.indexOf(editor.field), 0)) : undefined;
+      const anchor = before ? [...before].reverse().map((key) => out.findIndex((child) => child.id === `row-${key}`)).find((i) => i >= 0) : undefined;
+      const header = out.findIndex((child) => child.id === "form-header");
+      const actions = out.findIndex((child) => child.id === "form-actions");
+      const at = anchor !== undefined ? anchor + 1 : order ? header + 1 : actions >= 0 ? actions : out.length;
+      out.splice(at, 0, nodeFor(editor));
+    }
+    return out;
+  };
+  const visit = (node: ActionNode): ActionNode => {
+    const children = node.children?.map(visit);
+    const events = node.events
+      ? Object.fromEntries(Object.entries(node.events).map(([name, actions]) => [name, actions.map(send)]))
+      : undefined;
+    const next: ActionNode = { ...node, ...(children ? { children } : {}), ...(events ? { events } : {}) };
+    return node.id === "form-shell" && children ? { ...next, children: place(children) } : next;
+  };
+  const seeded = Object.fromEntries(
+    editors.map((editor) => {
+      const held = data?.[editor.field];
+      return [editor.field, Array.isArray(held) ? structuredClone(held) : []];
+    }),
+  );
+  return {
+    ...document,
+    state: { ...(document.state as Record<string, unknown> | undefined), ...seeded },
+    root: visit(document.root as ActionNode),
+  };
+}
 
 /** The form recipe titles an edit form `Label (id)`, in the page and in its header; this gives both a title a person can read. */
 function withHeaderTitle<T extends { name?: unknown; root: unknown }>(document: T, title: string): T {

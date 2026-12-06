@@ -22,11 +22,14 @@ import {
 } from "@kerangka/uidl";
 import mark from "../../studio/src/mark.svg";
 import { pathFromHash, resolveRoute, routeOf, rowFormId, type ScreenTarget } from "./routes";
+import { EmbeddedRows } from "./EmbeddedRows";
 import { kerangkaTheme } from "./theme";
 
 const baseUrl = window.location.origin;
 const screensClient = createScreensClient({ baseUrl });
 const records = createKerangkaDataAdapter({ baseUrl });
+/** The components the screens ask the host for by name. */
+const customComponents = { EmbeddedRows } as unknown as NonNullable<React.ComponentProps<typeof UIDocumentRenderer>["customComponents"]>;
 
 interface Catalog {
   screens: ScreenView[];
@@ -137,6 +140,7 @@ function Screen({ target, screens }: { target: ScreenTarget; screens: ScreenView
         key={rendered.generation}
         document={rendered.document}
         theme={kerangkaTheme}
+        customComponents={customComponents}
         stateStore={rendered.store}
         dataAdapter={rendered.adapter}
         mutationHandler={rendered.mutate}

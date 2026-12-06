@@ -35,6 +35,15 @@ describe("synthetic static preview admission", () => {
     expect(input).toEqual(before);
   });
 
+  it("leaves out the editor of embedded rows, and still refuses any other custom node", () => {
+    const rows = { id: "rows-lines", type: "custom", props: { component: "EmbeddedRows", field: "lines", columns: [] } };
+    const withRows = (child: unknown) => screen({ ...doc(), root: { ...doc().root, children: [...doc().root.children, child] } });
+    const prepared = preparePreview(withRows(rows));
+    expect(JSON.stringify(prepared)).not.toContain("EmbeddedRows");
+    expect(JSON.stringify(prepared)).toContain("Synthetic help");
+    expect(() => preparePreview(withRows({ id: "x", type: "custom", props: { component: "Anything" } }))).toThrow(/outside the static P1 preview profile/);
+  });
+
   it("admits the standard recipe popover without enabling its event handlers", () => {
     const input = screen({
       ...doc(),

@@ -129,3 +129,98 @@ body {
   background: var(--teal-soft);
   border-color: var(--teal);
 }
+
+/* The editor of embedded rows (invoice lines), inside a form card. */
+.rows {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+}
+
+.rows-title {
+  margin-bottom: 8px;
+  color: var(--muted);
+}
+
+.rows table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.rows th {
+  padding: 4px 8px 4px 0;
+  text-align: left;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.rows td {
+  padding: 4px 8px 4px 0;
+  vertical-align: top;
+}
+
+.rows input:not([type="checkbox"]),
+.rows select {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 80px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+
+.rows input:focus-visible,
+.rows select:focus-visible,
+.rows button:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 1px;
+}
+
+.rows input[aria-invalid="true"],
+.rows select[aria-invalid="true"] {
+  border-color: var(--red);
+  background: var(--red-soft);
+}
+
+.rows-problem {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--red);
+}
+
+.rows-empty {
+  margin-bottom: 8px;
+  color: var(--muted);
+}
+
+.rows-add,
+.rows-remove {
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+
+.rows-add {
+  margin-top: 8px;
+}
+
+.rows-add:hover,
+.rows-remove:hover {
+  background: var(--surface-2);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}

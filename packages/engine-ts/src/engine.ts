@@ -772,6 +772,92 @@ export class Engine {
     return result;
   }
 
+  /**
+   * The field constraints of one record, or of one row of an embedded entity. A row's errors name
+   * the field by its path (`lines.0.qty`), so a caller can tell which row broke which constraint.
+   */
+  private validateFields(
+    defs: Record<string, unknown>,
+    record: Record<string, unknown>,
+    prefix: string,
+    errors: ValidationErrorItem[],
+    depth: number
+  ): void {
+    for (const [fieldName, fieldDef] of Object.entries(defs)) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const f = fieldDef as any;
+      const val = record[fieldName];
+      const path = `${prefix}${fieldName}`;
+
+      if (f.required && (val === undefined || val === null || val === "")) {
+        errors.push({
+          field: path,
+          message: `Field '${path}' is required`,
+          code: "REQUIRED_FIELD",
+        });
+        continue;
+      }
+
+      if (val !== undefined && val !== null) {
+        // Decoded above, so a decimal that is still not a number was never one. Its min and
+        // max below compare numbers only, so letting it through would skip them silently.
+        if (f.type === "decimal" && typeof val !== "number") {
+          errors.push({
+            field: path,
+            message: `Field '${path}' must be a decimal number, such as "12.50"`,
+            code: "INVALID_DECIMAL",
+          });
+          continue;
+        }
+        if (f.min !== undefined && typeof val === "number" && val < f.min) {
+          errors.push({
+            field: path,
+            message: `Field '${path}' must be >= ${f.min}`,
+            code: "MIN_CONSTRAINT",
+          });
+        }
+        if (f.max !== undefined && typeof val === "number" && val > f.max) {
+          errors.push({
+            field: path,
+            message: `Field '${path}' must be <= ${f.max}`,
+            code: "MAX_CONSTRAINT",
+          });
+        }
+        if (f.type === "enum" && Array.isArray(f.values) && !f.values.includes(String(val))) {
+          errors.push({
+            field: path,
+            message: `Field '${path}' must be one of: ${f.values.join(", ")}`,
+            code: "INVALID_ENUM_VALUE",
+          });
+        }
+        this.validateEmbedded(f, val, path, errors, depth);
+      }
+    }
+  }
+
+  /** Walks into a list of embedded rows, or one embedded row, and checks each against its entity. */
+  private validateEmbedded(
+    def: unknown,
+    value: unknown,
+    path: string,
+    errors: ValidationErrorItem[],
+    depth: number
+  ): void {
+    if (depth > MAX_DECODE_DEPTH) return;
+    const type = fieldTypeName(def);
+    if (type === "list") {
+      const element = (def as { element?: unknown }).element;
+      if (Array.isArray(value) && element !== undefined) {
+        value.forEach((entry, index) => this.validateEmbedded(element, entry, `${path}.${index}`, errors, depth + 1));
+      }
+      return;
+    }
+    const target = type === "ref" ? (def as { target?: string }).target : type;
+    if (!target || !isPlainRecord(value)) return;
+    const entity = this.ir.entities?.[target];
+    if (entity?.embedded) this.validateFields(entity.fields ?? {}, value, `${path}.`, errors, depth + 1);
+  }
+
   validate(
     entityName: string,
     record: Record<string, unknown>,
@@ -788,55 +874,8 @@ export class Engine {
     const errors: ValidationErrorItem[] = [];
     record = this.decodeRecord(entityName, record);
 
-    // 1. Field-level validation
-    for (const [fieldName, fieldDef] of Object.entries(entity.fields ?? {})) {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const f = fieldDef as any;
-      const val = record[fieldName];
-
-      if (f.required && (val === undefined || val === null || val === "")) {
-        errors.push({
-          field: fieldName,
-          message: `Field '${fieldName}' is required`,
-          code: "REQUIRED_FIELD",
-        });
-        continue;
-      }
-
-      if (val !== undefined && val !== null) {
-        // Decoded above, so a decimal that is still not a number was never one. Its min and
-        // max below compare numbers only, so letting it through would skip them silently.
-        if (f.type === "decimal" && typeof val !== "number") {
-          errors.push({
-            field: fieldName,
-            message: `Field '${fieldName}' must be a decimal number, such as "12.50"`,
-            code: "INVALID_DECIMAL",
-          });
-          continue;
-        }
-        if (f.min !== undefined && typeof val === "number" && val < f.min) {
-          errors.push({
-            field: fieldName,
-            message: `Field '${fieldName}' must be >= ${f.min}`,
-            code: "MIN_CONSTRAINT",
-          });
-        }
-        if (f.max !== undefined && typeof val === "number" && val > f.max) {
-          errors.push({
-            field: fieldName,
-            message: `Field '${fieldName}' must be <= ${f.max}`,
-            code: "MAX_CONSTRAINT",
-          });
-        }
-        if (f.type === "enum" && Array.isArray(f.values) && !f.values.includes(String(val))) {
-          errors.push({
-            field: fieldName,
-            message: `Field '${fieldName}' must be one of: ${f.values.join(", ")}`,
-            code: "INVALID_ENUM_VALUE",
-          });
-        }
-      }
-    }
+    // 1. Field-level validation, and the rows of an embedded entity the record holds
+    this.validateFields(entity.fields ?? {}, record, "", errors, 0);
 
     // 2. Business Rules validation
     if (Array.isArray(entity.rules)) {

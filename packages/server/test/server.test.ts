@@ -269,6 +269,25 @@ describe("KerangkaServer (Dev Server & REST/MCP/UIDL Runtime)", () => {
     expect(problem.title).toBe("Validation Failed");
   });
 
+  it("refuses an invoice whose line breaks the line's constraints, and says which line", async () => {
+    const send = (lines: unknown[], id: string) =>
+      fetch(`${baseUrl}/api/invoice`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, number: id, customer: "c-1", dueDate: "2030-01-01", lines }),
+      });
+    const good = { description: "Widget", qty: 2, unitPrice: "5.00" };
+
+    const res = await send([good, { description: "", qty: 0, unitPrice: "-1.00" }], "INV-BAD-LINE");
+    expect(res.status).toBe(422);
+    const problem = await res.json();
+    expect(JSON.stringify(problem)).toContain("lines.1.description");
+    expect(JSON.stringify(problem)).toContain("lines.1.qty");
+    expect(JSON.stringify(problem)).not.toContain("lines.0");
+
+    expect((await send([good], "INV-GOOD-LINE")).status).toBe(201);
+  });
+
   it("replays response when Idempotency-Key is provided", async () => {
     const key = "server-idem-key-1";
     const res1 = await fetch(`${baseUrl}/api/customer`, {
