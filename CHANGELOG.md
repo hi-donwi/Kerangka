@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.8] - 2026-12-06
+
 ### Changed
 - **The app host and Studio run on `uidl-runtime` 0.2.1.** Kerangka bundles the runtime, so a
   project gets its fixes with this release. Two of them reach `/app`: a border that names no
