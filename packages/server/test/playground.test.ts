@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { compile } from "@kerangka/compiler";
 import {
@@ -7,6 +8,7 @@ import {
   renderPlayground,
   sampleValue,
   shellQuote,
+  STUDIO_MARK,
   type PlaygroundContext,
 } from "../src/playground.js";
 
@@ -203,6 +205,31 @@ describe("renderPlayground", () => {
   it("mentions the in-memory store only when records live in memory", () => {
     expect(html).toContain("In-memory store");
     expect(renderPlayground({ ...describeModel(), memoryStore: false })).not.toContain("In-memory store");
+  });
+});
+
+describe("the playground looks like Kerangka Studio", () => {
+  const studioFile = (name: string) => readFileSync(new URL(`../../../apps/studio/src/${name}`, import.meta.url), "utf8");
+  const hexTokens = (css: string) => new Map([...css.matchAll(/--([a-z0-9-]+):\s*(#[0-9a-f]{6})/g)].map((match) => [match[1], match[2]]));
+
+  it("uses Studio's mark in the header and as the page icon", () => {
+    const studioMark = studioFile("mark.svg").split("\n").map((line) => line.trim()).join("");
+    expect(STUDIO_MARK).toBe(studioMark);
+
+    const html = renderPlayground(describeModel());
+    expect(html).toContain('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" class="mark" aria-hidden="true">');
+    expect(html).toContain(`<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,${encodeURIComponent(studioMark)}">`);
+  });
+
+  it("uses Studio's colour tokens and stays light, as Studio does", () => {
+    const html = renderPlayground(describeModel());
+    const studio = hexTokens(studioFile("style.css"));
+    const page = hexTokens(html.slice(html.indexOf("<style>"), html.indexOf("</style>")));
+
+    expect(page.size).toBeGreaterThanOrEqual(15);
+    for (const [name, value] of page) expect([name, value]).toEqual([name, studio.get(name)]);
+    expect(html).not.toContain("prefers-color-scheme");
+    expect(html).toContain('<meta name="color-scheme" content="light">');
   });
 });
 

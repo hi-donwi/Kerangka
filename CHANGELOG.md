@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- **The dev playground looks like Kerangka Studio.** It uses Studio's warm light palette, method
+  colours, system fonts and mark (also as the page icon). It no longer follows the browser's dark
+  mode, because Studio is light only.
+
 ## [0.1.4] - 2026-12-06
 
 ### Security
