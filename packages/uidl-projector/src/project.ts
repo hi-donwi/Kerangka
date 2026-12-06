@@ -225,7 +225,9 @@ export class RecipeProjector {
     const entity = this.kir.entities[view.entity]!;
     const declared = (this.kir.views?.[viewId] ?? {}) as ViewDef;
     const sections = Array.isArray(declared.sections) ? (declared.sections as string[][]) : undefined;
-    const fields = this.fieldsOf(view.entity, sections, declared.sectionTitles as string[] | undefined, record ? undefined : defaults);
+    // The audit and tenant fields are the server's. A form shows one only when its sections name it.
+    const fields = this.fieldsOf(view.entity, sections, declared.sectionTitles as string[] | undefined, record ? undefined : defaults)
+      .filter((field) => sections !== undefined || !isSystem(entity.fields[field.key]));
     const meta: FormPageMeta = {
       name: view.entity,
       label: both(humanize(view.entity)),
@@ -245,7 +247,9 @@ export class RecipeProjector {
       extraHeaderActions: record ? this.actionButtons(view.entity, entity) : [],
     });
     const route = record ? `/${viewId}/${record.id}` : `/${viewId}/new`;
-    return this.inShell(this.withPresentationPreset({ ...document, route }, view.presentationPreset), listView ? `/${listView.id}` : route, viewer);
+    const named = record ? this.nameOf(view.entity, record.data) : undefined;
+    const titled = named ? withHeaderTitle(document, `${meta.label[this.lang]}: ${named}`) : document;
+    return this.inShell(this.withPresentationPreset({ ...titled, route }, view.presentationPreset), listView ? `/${listView.id}` : route, viewer);
   }
 
   // ------------------------------------------------------------------ internals
@@ -391,6 +395,7 @@ export class RecipeProjector {
       const target = field.type === "ref" && field.target ? this.kir.entities[field.target] : undefined;
       const meta = fieldMeta(key, field, target && labelFieldOf(target.fields));
       if (!meta) continue;
+      if (isSystem(field)) meta.readOnly = true;
       // A literal default is already in the meta; an expression is the host's to evaluate.
       const evaluated = defaults?.[key];
       const filled =
@@ -430,7 +435,8 @@ export class RecipeProjector {
       else if (!known.fields.includes(name)) known.fields.push(name);
       return true;
     };
-    for (const name of declared ?? this.fieldsOf(entityName).map((f) => f.key)) {
+    const shown = declared ?? this.fieldsOf(entityName).filter((f) => !isSystem(entity.fields[f.key])).map((f) => f.key);
+    for (const name of shown) {
       if (!declared && columns.length >= 5) break;
       const [head = "", tail, ...deeper] = name.split(".");
       const field = entity.fields[head];
@@ -444,6 +450,22 @@ export class RecipeProjector {
       }
     }
     return { columns, extraFields, references };
+  }
+
+  /**
+   * What a person calls this record: its naming field, else its first required text field (an
+   * expense's description), when the record has a value there. A long value is cut short.
+   */
+  private nameOf(entityName: string, data: Record<string, unknown>): string | undefined {
+    const fields = this.kir.entities[entityName]!.fields;
+    const named = labelFieldOf(fields);
+    const key = named !== "id"
+      ? named
+      : Object.keys(fields).find((k) => k !== "id" && !isSystem(fields[k]) && fields[k]!.required && ["string", "text"].includes(fields[k]!.type));
+    const value = key === undefined ? undefined : data[key];
+    if ((typeof value !== "string" && typeof value !== "number") || String(value).trim() === "") return undefined;
+    const text = String(value).trim().replace(/\s+/g, " ");
+    return text.length > 60 ? `${text.slice(0, 59)}\u2026` : text;
   }
 
   private statesOf(entityName: string): FormPageMeta["states"] | undefined {
@@ -535,6 +557,26 @@ export class ScreenNotFoundError extends Error {
     super(message);
     this.name = "ScreenNotFoundError";
   }
+}
+
+/**
+ * The std traits (`auditable`, `softDelete`, `tenantScoped`) mark the fields they add `system`:
+ * the server keeps them. The flag is the compiler's output, not a key a model may write, so the
+ * model's field type does not declare it.
+ */
+function isSystem(field: object | undefined): boolean {
+  return (field as { system?: boolean } | undefined)?.system === true;
+}
+
+type TitledNode = { id?: string; props?: Record<string, unknown>; children?: TitledNode[] };
+
+/** The form recipe titles an edit form `Label (id)`, in the page and in its header; this gives both a title a person can read. */
+function withHeaderTitle<T extends { name?: unknown; root: unknown }>(document: T, title: string): T {
+  const retitle = (node: TitledNode): TitledNode => {
+    if (node.id === "form-header-title") return { ...node, props: { ...node.props, value: title } };
+    return node.children ? { ...node, children: node.children.map(retitle) } : node;
+  };
+  return { ...document, name: title, root: retitle(document.root as TitledNode) };
 }
 
 /**
