@@ -1,6 +1,6 @@
 {
   "name": "@kerangka/client",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "description": "Offline-first client runtime, mutation outbox, and action replay engine for Kerangka",
   "type": "module",
   "main": "./dist/index.js",
@@ -16,7 +16,7 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "@kerangka/ports": "0.1.6"
+    "@kerangka/ports": "0.1.7"
   },
   "license": "Apache-2.0",
   "files": [

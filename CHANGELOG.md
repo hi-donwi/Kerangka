@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.7] - 2026-12-06
+
 ### Added
 - **`/app` forms have a date and a datetime picker.** A `date` field uses the browser's date input,
   and a `datetime` or `instant` field its date-and-time input, in a form and in the rows of an
