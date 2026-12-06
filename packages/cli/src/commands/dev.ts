@@ -12,7 +12,7 @@ import { KerangkaServer } from "@kerangka/server";
 import { MemoryStore } from "@kerangka/ports";
 import { startStudio, type StudioHost } from "@kerangka/studio-server";
 import { announceStudio, isStudioPort } from "./studio.js";
-import { studioCommandFor } from "./studio-hint.js";
+import { studioCommandFor, studioNotRunningLine } from "./studio-hint.js";
 
 export interface DevOptions {
   port?: number;
@@ -85,7 +85,7 @@ export async function devCommand(filePath: string, options: DevOptions = {}): Pr
     await server.start();
 
     if (!studio) {
-      console.log(`- Studio: not running. Add --studio to start it here, or run: ${studioCommandFor(filePath)}`);
+      console.log(studioNotRunningLine(filePath));
       // Keep process alive
       await new Promise<void>(() => {});
       return true;

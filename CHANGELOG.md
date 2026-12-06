@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- **`kerangka dev` says how to pass `--studio` through npm.** `npm run dev --studio` starts no
+  Studio: npm reads a flag written without `--` itself and never passes it to the script, so the
+  server only printed that Studio was not running. Started by `npm run`, that line now names the
+  command that works (`npm run dev -- --studio`) and says so when npm took the flag. A direct run,
+  `npx`, pnpm and Yarn print the same line as before.
+
 ## [0.1.9] - 2026-12-06
 
 ### Changed
