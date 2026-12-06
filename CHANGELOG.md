@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Fixed
+- **Studio inspection works under Yarn Plug'n'Play.** Studio inspects a model in a child `node`
+  process whose working directory and worker script sit inside the `kerangka` package. Plug'n'Play
+  keeps a package in a zip, so the process could not start (`spawn ENOTDIR`) and `/api/project`
+  answered `STUDIO_PROJECT_UNAVAILABLE`. The package now sets `preferUnplugged`, so Yarn unpacks it
+  on install; no setting in your project is needed. npm and pnpm ignore the field. The note under
+  0.1.2 that Studio inspection does not work under Plug'n'Play no longer applies from this release.
 - **A datetime field in a form asks for a datetime.** The form recipe's date input is a text box
   whose hint reads `YYYY-MM-DD`, so a field such as `paidAt: datetime` was offered as a day while
   it holds a value like `2026-12-06T04:50:10.000Z`. Its hint now reads `YYYY-MM-DDTHH:MM:SSZ`.

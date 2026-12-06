@@ -21,6 +21,8 @@ try {
     "--install-strategy=nested", "--no-audit", "--no-fund", tarball,
   ]);
   const installed = JSON.parse(readFileSync(join(consumer, "node_modules", "kerangka", "package.json"), "utf8"));
+  // Yarn Plug'n'Play would otherwise keep the package in a zip, and Studio's inspection could not start.
+  assert.equal(installed.preferUnplugged, true, "The package must ask Yarn to unplug it");
   // Installers that ignore bundleDependencies resolve every declared name against the registry.
   const declared = Object.keys({ ...installed.dependencies, ...installed.peerDependencies, ...installed.optionalDependencies });
   assert.deepEqual(declared.filter((name) => name.startsWith("@kerangka/")), [], "Unpublished workspace names are declared");

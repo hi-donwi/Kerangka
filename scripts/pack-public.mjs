@@ -55,6 +55,10 @@ try {
   manifest.bugs = { url: "https://github.com/hi-donwi/Kerangka/issues" };
   manifest.files.push("sdk", "lib");
   manifest.bundleDependencies = [];
+  // Studio inspects a model in a child `node` process whose working directory and worker script sit
+  // inside this package, and that process reads files by path. Yarn Plug'n'Play keeps a package in
+  // a zip, where neither exists (`spawn ENOTDIR`), so ask Yarn to unpack it. npm and pnpm ignore this.
+  manifest.preferUnplugged = true;
   // Workspace names are not on the registry; their code ships under lib/.
   for (const name of Object.keys(manifest.dependencies ?? {})) {
     if (byName.has(name)) delete manifest.dependencies[name];
