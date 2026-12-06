@@ -1,6 +1,6 @@
 {
   "name": "@kerangka/adapter-hono",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Standard Hono HTTP adapter for Kerangka applications with RFC 9457 Problem Details and Idempotency-Key",
   "type": "module",
   "main": "./dist/index.js",
@@ -16,9 +16,9 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "@kerangka/compiler": "0.1.5",
-    "@kerangka/engine-ts": "0.1.5",
-    "@kerangka/ports": "0.1.5",
+    "@kerangka/compiler": "0.1.6",
+    "@kerangka/engine-ts": "0.1.6",
+    "@kerangka/ports": "0.1.6",
     "hono": "^4.13.23"
   },
   "license": "Apache-2.0",
