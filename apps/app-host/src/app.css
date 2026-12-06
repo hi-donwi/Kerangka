@@ -160,6 +160,12 @@ body {
   color: var(--red);
 }
 
+.datetime-note {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
 .rows-empty {
   margin-bottom: 8px;
   color: var(--muted);

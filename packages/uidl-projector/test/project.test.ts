@@ -309,15 +309,63 @@ describe("RecipeProjector.form", () => {
     });
   });
 
-  it("shows the stored form of a datetime in its input, and `YYYY-MM-DD` for a date", () => {
+  describe("date inputs", () => {
     const kir = compile(JSON.stringify({
       kerangka: "0.1", app: "instants",
-      entities: { Task: { fields: { title: "string!", dueOn: "date", doneAt: "datetime" } } },
+      entities: { Task: { fields: { title: "string!", dueOn: "date", doneAt: "datetime", seenAt: "instant" } } },
     }));
     const screen = new RecipeProjector(kir).form("task-form");
-    const placeholder = (field: string) => find(root(screen), (node) => json(node.props?.value) === json({ $bind: `state.${field}` }))?.props?.placeholder;
-    expect(placeholder("dueOn")).toBe("YYYY-MM-DD");
-    expect(placeholder("doneAt")).toBe("YYYY-MM-DDTHH:MM:SSZ");
+    const textBox = (field: string) => find(root(screen), (node) => node.type === "TextField" && json(node.props?.value) === json({ $bind: `state.${field}` }));
+    const picker = (field: string) => find(root(screen), (node) => node.type === "custom" && node.props?.field === field);
+
+    it("gives a date the browser's own picker, and no `YYYY-MM-DD` hint to type against", () => {
+      expect(textBox("dueOn")?.props).toMatchObject({ type: "date" });
+      expect(textBox("dueOn")?.props).not.toHaveProperty("placeholder");
+      expect(picker("dueOn")).toBeUndefined();
+    });
+
+    it("wraps a datetime's text box in a DateTimeInput the host can answer, and keeps the box as its child", () => {
+      for (const field of ["doneAt", "seenAt"]) {
+        const node = picker(field);
+        expect(node?.type).toBe("custom");
+        expect(node?.props).toMatchObject({
+          component: "DateTimeInput",
+          field,
+          value: { $bind: `state.${field}` },
+          error: { $bind: `state.formErrors.${field}` },
+        });
+        expect(node?.children).toHaveLength(1);
+        expect(node?.children?.[0]).toMatchObject({ type: "TextField", props: { placeholder: "YYYY-MM-DDTHH:MM:SSZ" } });
+        expect(node?.children?.[0]?.props).not.toHaveProperty("type");
+      }
+    });
+
+    it("keeps the wrapped box where the field sits, under its label", () => {
+      const control = find(root(screen), (node) => node.id === "row-doneAt-control");
+      expect(control?.children?.map((child) => child.type)).toEqual(["custom"]);
+    });
+
+    it("draws a screen the runtime accepts", () => {
+      expect(DocumentSchema.safeParse(screen).success).toBe(true);
+    });
+
+    it("leaves a form with no date field as the recipe drew it", () => {
+      expect(json(new RecipeProjector(invoicing).form("customer-form"))).not.toContain("DateTimeInput");
+    });
+
+    it("lists a datetime as a datetime column of the rows editor, not a date", () => {
+      const lines = compile(JSON.stringify({
+        kerangka: "0.1", app: "visits",
+        entities: {
+          Trip: { fields: { name: "string!", stops: "list(Stop)" } },
+          Stop: { embedded: true, fields: { on: "date", arrivedAt: "datetime", leftAt: "instant" } },
+        },
+      }));
+      const rows = find(root(new RecipeProjector(lines).form("trip-form")), (node) => node.props?.component === "EmbeddedRows");
+      expect((rows?.props?.columns as Array<{ key: string; kind: string }>).map((c) => [c.key, c.kind])).toEqual([
+        ["on", "date"], ["arrivedAt", "datetime"], ["leftAt", "datetime"],
+      ]);
+    });
   });
 
   it("prints no heading for sections the model leaves untitled", () => {
@@ -466,6 +514,7 @@ describe("fieldMeta", () => {
     expect(f("decimal")?.widget).toBe("Currency");
     expect(f("date")?.widget).toBe("Date");
     expect(f("datetime")?.widget).toBe("Date");
+    expect(f("instant")?.widget).toBe("Date");
     expect(f("enum", { values: ["draft", "sent"] })).toMatchObject({ widget: "Select", options: [{ value: "draft", label: "Draft" }, { value: "sent", label: "Sent" }] });
     expect(f("ref", { target: "Customer" })).toMatchObject({ widget: "Link", options: { doctype: "Customer" } });
     expect(f("list")).toBeUndefined();
@@ -473,6 +522,7 @@ describe("fieldMeta", () => {
 
   it("asks a datetime for the form it is stored in, and a date for a day", () => {
     expect(f("datetime")?.placeholder).toBe("YYYY-MM-DDTHH:MM:SSZ");
+    expect(f("instant")?.placeholder).toBe("YYYY-MM-DDTHH:MM:SSZ");
     expect(f("date")).not.toHaveProperty("placeholder");
   });
 

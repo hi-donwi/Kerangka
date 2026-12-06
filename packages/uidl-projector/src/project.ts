@@ -58,7 +58,7 @@ export type ScreenKind = "list" | "form" | "dashboard";
 export interface EmbeddedRowColumn {
   key: string;
   label: string;
-  kind: "text" | "number" | "decimal" | "date" | "boolean" | "select";
+  kind: "text" | "number" | "decimal" | "date" | "datetime" | "boolean" | "select";
   required?: boolean;
   min?: number;
   max?: number;
@@ -259,8 +259,15 @@ export class RecipeProjector {
     });
     const route = record ? `/${viewId}/${record.id}` : `/${viewId}/new`;
     const named = record ? this.nameOf(view.entity, record.data) : undefined;
+    const kinds = new Map<string, "date" | "datetime">();
+    for (const field of fields) {
+      const type = entity.fields[field.key]?.type;
+      if (type === "date") kinds.set(field.key, "date");
+      else if (type === "datetime" || type === "instant") kinds.set(field.key, "datetime");
+    }
+    const picked = kinds.size > 0 ? withDateInputs(document, kinds) : document;
     const editors = this.rowEditorsOf(entity, sections);
-    const rowed = editors.length > 0 ? withEmbeddedRows(document, editors, sections?.flat(), record?.data) : document;
+    const rowed = editors.length > 0 ? withEmbeddedRows(picked, editors, sections?.flat(), record?.data) : picked;
     const titled = named ? withHeaderTitle(rowed, `${meta.label[this.lang]}: ${named}`) : rowed;
     return this.inShell(this.withPresentationPreset({ ...titled, route }, view.presentationPreset), listView ? `/${listView.id}` : route, viewer);
   }
@@ -623,6 +630,7 @@ interface RowEditor {
 }
 
 function rowKindOf(field: FieldDefinition, widget: FieldWidget): EmbeddedRowColumn["kind"] {
+  if (field.type === "datetime" || field.type === "instant") return "datetime";
   if (widget === "Checkbox") return "boolean";
   if (widget === "Select") return "select";
   if (widget === "Date") return "date";
@@ -702,6 +710,48 @@ function withEmbeddedRows<T extends { root: unknown; state?: unknown }>(
   };
 }
 
+/**
+ * The recipe draws a date as a text box. A `date` field takes the browser's own picker by saying
+ * so (`type: "date"`; its value is already `YYYY-MM-DD`). A `datetime` field holds a UTC instant,
+ * which no native input shows as it is stored, so the box is wrapped in a `custom` node the host
+ * answers with `DateTimeInput` (local time in the picker, the UTC instant in the record). The text
+ * box stays inside as the child: a host without that component shows it and types the instant.
+ */
+function withDateInputs<T extends { root: unknown }>(document: T, kinds: Map<string, "date" | "datetime">): T {
+  const boundKey = (node: TitledNode): string | undefined => {
+    const path = (node.props?.value as { $bind?: unknown } | undefined)?.$bind;
+    return typeof path === "string" && path.startsWith("state.") ? path.slice("state.".length) : undefined;
+  };
+  const visit = (node: TitledNode): TitledNode => {
+    const key = node.type === "TextField" ? boundKey(node) : undefined;
+    const kind = key === undefined ? undefined : kinds.get(key);
+    if (key !== undefined && kind === "date") {
+      const props: Record<string, unknown> = { ...node.props, type: "date" };
+      delete props.placeholder;
+      return { ...node, props };
+    }
+    if (key !== undefined && kind === "datetime") {
+      const held = node.props ?? {};
+      return {
+        id: `${node.id ?? key}-picker`,
+        type: "custom",
+        props: {
+          component: "DateTimeInput",
+          field: key,
+          label: held["aria-label"],
+          value: held.value,
+          error: held.error,
+          ...(held.readOnly ? { readOnly: true } : {}),
+          ...(held.disabled ? { disabled: true } : {}),
+        },
+        children: [node],
+      };
+    }
+    return node.children ? { ...node, children: node.children.map(visit) } : node;
+  };
+  return { ...document, root: visit(document.root as TitledNode) };
+}
+
 /** The form recipe titles an edit form `Label (id)`, in the page and in its header; this gives both a title a person can read. */
 function withHeaderTitle<T extends { name?: unknown; root: unknown }>(document: T, title: string): T {
   const retitle = (node: TitledNode): TitledNode => {
@@ -768,6 +818,7 @@ export function fieldMeta(key: string, field: FieldDefinition, refLabel = "id"):
     case "date":
       return widget("Date", { format: "date" });
     case "datetime":
+    case "instant":
       // The Date widget is a text box that asks for `YYYY-MM-DD`; a datetime holds an instant.
       return widget("Date", { format: "date", placeholder: DATETIME_PLACEHOLDER });
     case "text":

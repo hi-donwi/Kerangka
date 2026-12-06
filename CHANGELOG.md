@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **`/app` forms have a date and a datetime picker.** A `date` field uses the browser's date input,
+  and a `datetime` or `instant` field its date-and-time input, in a form and in the rows of an
+  embedded list. `uidl-runtime` has no date widget, but its text field passes `type` through to the
+  input, so a date needs no new component. A datetime is stored as a UTC instant and picked on the
+  browser's own clock, so the host converts both ways (`DateTimeInput`) and shows the stored instant
+  under the box. The projector wraps the datetime's text box in a `custom` node named `DateTimeInput`
+  and keeps the box as its child: a host that does not provide the component, such as Studio's
+  preview or one that embeds the projector, still shows the text box and takes the instant typed as
+  before. A `datetime` cell in an embedded row was offered as a date; it is now a datetime.
+
 ### Changed
 - **The engine refuses a date or a datetime that is not in its wire form.** The temporal spec
   (`spec/semantics/temporal.md`, section 2) fixes a `date` as `YYYY-MM-DD` and a `datetime` or
@@ -30,8 +41,8 @@ All notable changes to this project are documented here. The format follows
 - **A datetime field in a form asks for a datetime.** The form recipe's date input is a text box
   whose hint reads `YYYY-MM-DD`, so a field such as `paidAt: datetime` was offered as a day while
   it holds a value like `2026-12-06T04:50:10.000Z`. Its hint now reads `YYYY-MM-DDTHH:MM:SSZ`.
-  A `date` field is unchanged. There is still no date picker: `uidl-runtime` 0.2.0 has no widget
-  for one, and the engine does not check the form of a date or a datetime on write.
+  A `date` field is unchanged. (A host that provides `DateTimeInput`, as `/app` does, shows a picker
+  instead; the hint is what a host without it shows.)
 
 ## [0.1.6] - 2026-12-06
 
