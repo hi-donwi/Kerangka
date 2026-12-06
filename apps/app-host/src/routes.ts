@@ -23,6 +23,27 @@ export function homeTarget(screens: ScreenView[], landing: ScreenLanding | null)
   return home ? { viewId: home.id } : undefined;
 }
 
+/**
+ * Whether the page opens on the welcome page: the location names no screen, and the model gave
+ * the page no home of its own, neither a view at `/` (a view named `home`) nor a landing page
+ * (from its `navigation`).
+ */
+export function showsWelcome(path: string, screens: ScreenView[], landing: ScreenLanding | null): boolean {
+  if (landing) return false;
+  if (screens.some((screen) => screen.route === "/")) return false;
+  return path.split("/").filter(Boolean).length === 0;
+}
+
+/** The screens the page offers a link to: every one that is not a form. */
+export function listedScreens(screens: ScreenView[]): ScreenView[] {
+  return screens.filter((screen) => screen.kind !== "form");
+}
+
+/** What a link to a screen says: a list by its entity, any other screen by its id. */
+export function screenLabel(screen: ScreenView): string {
+  return screen.kind === "list" && screen.entity ? screen.entity : screen.id;
+}
+
 /** The screen a document path names, or `undefined` when no screen answers to it. */
 export function resolveRoute(
   path: string,

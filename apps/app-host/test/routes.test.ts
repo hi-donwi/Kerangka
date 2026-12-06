@@ -3,7 +3,16 @@ import * as fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { compile } from "@kerangka/compiler";
 import { RecipeProjector } from "@kerangka/uidl-projector";
-import { homeTarget, pathFromHash, resolveRoute, routeOf, rowFormId } from "../src/routes.js";
+import {
+  homeTarget,
+  listedScreens,
+  pathFromHash,
+  resolveRoute,
+  routeOf,
+  rowFormId,
+  screenLabel,
+  showsWelcome,
+} from "../src/routes.js";
 
 const example = (name: string) =>
   compile(fs.readFileSync(fileURLToPath(new URL(`../../../examples/${name}.kerangka.json`, import.meta.url)), "utf8"));
@@ -38,6 +47,42 @@ describe("homeTarget", () => {
     expect(homeTarget(screens, null)).toEqual({ viewId: "todos" });
     expect(homeTarget(screens, { view: "todo-form", route: "/todo-form" })).toEqual({ viewId: "todo-form" });
     expect(homeTarget([], null)).toBeUndefined();
+  });
+});
+
+describe("showsWelcome", () => {
+  const withHome = invoicing.views();
+  const withoutHome = todo.views();
+  const landing = { view: "todo-form", route: "/todo-form" };
+
+  it("opens on the root path of a model that has no home of its own", () => {
+    expect(showsWelcome("/", withoutHome, null)).toBe(true);
+    expect(showsWelcome("", withoutHome, null)).toBe(true);
+    expect(showsWelcome("/", [], null)).toBe(true);
+  });
+
+  it("leaves a model's own home alone", () => {
+    expect(withHome.some((screen) => screen.route === "/")).toBe(true);
+    expect(showsWelcome("/", withHome, null)).toBe(false);
+  });
+
+  it("leaves a landing page from the navigation alone", () => {
+    expect(showsWelcome("/", withoutHome, landing)).toBe(false);
+  });
+
+  it("is only the root path, so a screen and an unknown path keep their answer", () => {
+    expect(showsWelcome("/todos", withoutHome, null)).toBe(false);
+    expect(showsWelcome("/nowhere", withoutHome, null)).toBe(false);
+  });
+});
+
+describe("what the page links", () => {
+  it("lists every screen that is not a form, and names a list by its entity", () => {
+    const screens = todo.views();
+    expect(listedScreens(screens).every((screen) => screen.kind !== "form")).toBe(true);
+    const list = screens.find((screen) => screen.kind === "list");
+    expect(list && screenLabel(list)).toBe(list?.entity);
+    expect(screenLabel({ id: "home", kind: "dashboard", route: "/" })).toBe("home");
   });
 });
 

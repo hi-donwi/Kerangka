@@ -199,3 +199,129 @@ body {
   clip: rect(0 0 0 0);
   white-space: nowrap;
 }
+
+/* The page `/app` opens on when the model has no home of its own. */
+.welcome {
+  max-width: 680px;
+  margin: 0 auto;
+  padding: 40px 0 24px;
+}
+
+.welcome-mark {
+  display: block;
+}
+
+.welcome h1 {
+  margin: 20px 0 8px;
+  font-size: clamp(2.25rem, 6vw, 3.25rem);
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+}
+
+.welcome-lead {
+  margin: 0 0 36px;
+  max-width: 56ch;
+  font-size: 17px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+
+.welcome-label {
+  margin: 0 0 12px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.welcome-data {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 32px;
+  padding: 0;
+  list-style: none;
+}
+
+.welcome-data a {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  color: var(--ink);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.welcome-data a:hover,
+.welcome-card:hover {
+  border-color: var(--teal);
+}
+
+.welcome-data a:hover .welcome-icon {
+  color: var(--teal);
+}
+
+.welcome-empty {
+  margin: 0 0 32px;
+  color: var(--muted);
+}
+
+.welcome-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 12px;
+  margin-bottom: 32px;
+}
+
+.welcome-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.welcome-card-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.welcome-card-title .welcome-icon {
+  color: var(--teal);
+}
+
+.welcome-card-text {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.welcome a:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 2px;
+}
+
+.welcome-note {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.welcome-note code {
+  padding: 1px 5px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font-size: 12px;
+}
