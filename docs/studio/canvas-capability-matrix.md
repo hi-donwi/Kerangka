@@ -30,7 +30,7 @@ The implementation exposes `VIEW_KEYS`, `VIEW_KINDS`, `INVARIANT_KEYS`, and `TEM
 
 ## UIDL Runtime contract
 
-Studio pins `uidl-runtime@0.1.13` in its manifest and lockfile. The npm package version and the runtime's own `UIDL_RUNTIME_VERSION` value are distinct; do not compare them as if they were the same version.
+Studio pins `uidl-runtime@0.2.0` in its manifest and lockfile. The npm package version and the runtime's own `UIDL_RUNTIME_VERSION` value are distinct; do not compare them as if they were the same version.
 
 The public `DocumentSchema` currently exposes document fields:
 

@@ -80,37 +80,6 @@ body {
   padding: 20px;
 }
 
-/*
- * Two gaps in uidl-runtime 0.1.13 that every screen shows. Its form rows use `ps-4`, which its
- * stylesheet does not define. Its shell recipe gives the root row no flex, so the sidebar stacks.
- */
-#root > main .ps-4 {
-  padding-inline-start: 1rem;
-}
-
-#root > main div:has(> aside) {
-  display: flex;
-}
-
-#root > main div:has(> aside) > aside {
-  flex-shrink: 0;
-}
-
-#root > main div:has(> aside) > aside + div {
-  flex: 1;
-  min-width: 0;
-}
-
-@media (max-width: 720px) {
-  #root > main div:has(> aside) {
-    display: block;
-  }
-
-  #root > main div:has(> aside) > aside {
-    width: auto;
-  }
-}
-
 .notice {
   margin: 0 0 16px;
   padding: 10px 14px;

@@ -13,6 +13,12 @@ All notable changes to this project are documented here. The format follows
   every row the target's fields as `<field>.<name>` keys (`customer.name`), reading each distinct
   target once through the adapter, so the server still decides what the caller may see.
 
+### Changed
+- **The application at `/app` runs on `uidl-runtime` 0.2.0.** `@kerangka/uidl-projector` requires
+  `^0.2.0`, and Studio and the app host pin it. The app host no longer patches the runtime's
+  stylesheet: 0.2.0 lays the sidebar of the shell out beside the screen, stacks it on a narrow
+  screen, and defines the inset its form rows use.
+
 ### Fixed
 - **A list shows the name of a referenced record.** A declared column such as `customer.name`
   was dropped; it now shows, labelled "Customer Name". A plain reference column shows the
