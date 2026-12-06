@@ -92,6 +92,26 @@ describe("RecipeProjector.form", () => {
     expect(find(root(screen), node => node.props?.value === "Lifecycle")).toBeDefined();
   });
 
+  it("prints no heading for sections the model leaves untitled", () => {
+    expect(json(new RecipeProjector(invoicing).form("invoice"))).not.toContain("section-");
+  });
+
+  it("offers referenced records by a naming field, else a unique text field, else the id", () => {
+    const kir = compile(JSON.stringify({
+      kerangka: "0.1", app: "reference-labels",
+      entities: {
+        Book: { fields: { code: "string! unique", title: "string!" } },
+        Shelf: { fields: { note: "string", code: "string! unique" } },
+        Reading: { fields: { note: "string!", serial: "int unique" } },
+        Pick: { fields: { book: "ref(Book)", shelf: "ref(Shelf)", reading: "ref(Reading)" } },
+      },
+    }));
+    const screen = new RecipeProjector(kir).form("pick-form");
+    const labelKey = (field: string) =>
+      find(root(screen), (node) => node.type === "Select" && json(node.props?.value) === json({ $bind: `state.${field}` }))?.props?.optionLabelKey;
+    expect([labelKey("book"), labelKey("shelf"), labelKey("reading")]).toEqual(["title", "code", "id"]);
+  });
+
   const projector = new RecipeProjector(invoicing);
 
   it("edits the given record with its version, and offers the workflow from its state", () => {

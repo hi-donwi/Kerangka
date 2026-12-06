@@ -11,13 +11,18 @@ All notable changes to this project are documented here. The format follows
   `uidl-runtime`: lists, create and edit forms, dashboards, navigation and actions, with the
   server applying the model's permissions and rules. The playground at `/` links to it. A server
   embedded in your own host serves it only with `appPage: true`; `kerangka serve` does not serve
-  it. Embedded lists (such as invoice lines) are not editable yet, and a reference field lists
-  record ids.
+  it. Embedded lists (such as invoice lines) are not editable yet, and a table column that holds
+  a reference shows the record id.
 
 ### Changed
 - **The dev playground looks like Kerangka Studio.** It uses Studio's warm light palette, method
   colours, system fonts and mark (also as the page icon). It no longer follows the browser's dark
   mode, because Studio is light only.
+- **A reference field in a form names its records.** `/screens` now offers the target's `name`,
+  `title`, `displayName`, `fullName` or `label`, else its first unique text field, instead of the
+  record id. A target with none of those still lists ids.
+- **Untitled form sections have no heading.** A form with `sections` and no `sectionTitles`
+  printed `section-1`, `section-2`; its fields now follow each other in the declared order.
 
 ## [0.1.4] - 2026-12-06
 
