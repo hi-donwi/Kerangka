@@ -63,9 +63,9 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/')
+        # No body: on a release that exists, the action keeps its notes, such as the
+        # CHANGELOG section `gh release create --notes-file` wrote before the tag push.
         with:
           name: Release ${{ steps.release_notes.outputs.tag }}
-          body: |
-            Official Kerangka release. See [CHANGELOG.md](https://github.com/hi-donwi/Kerangka/blob/main/CHANGELOG.md) for full change notes.
           draft: false
           prerelease: false
