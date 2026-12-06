@@ -1,5 +1,6 @@
 import { describe, expect, it, beforeAll, afterAll } from "vitest";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { compile } from "@kerangka/compiler";
@@ -26,12 +27,19 @@ describe("KerangkaServer (Dev Server & REST/MCP/UIDL Runtime)", () => {
   const port = 3987;
   const baseUrl = `http://localhost:${port}`;
   let server: KerangkaServer;
+  // A stand-in build, so these tests need no built app page.
+  const appPageDir = fs.mkdtempSync(path.join(os.tmpdir(), "kerangka-app-"));
 
   beforeAll(async () => {
+    fs.mkdirSync(path.join(appPageDir, "assets"));
+    fs.writeFileSync(path.join(appPageDir, "index.html"), "<!doctype html><title>Kerangka App</title>");
+    fs.writeFileSync(path.join(appPageDir, "assets", "app.js"), "export {};");
     server = new KerangkaServer(kir, {
       devActor: devActorFor(kir),
       port,
       store: new MemoryStore(),
+      appPage: true,
+      appPageDir,
       quiet: true
     });
     await server.start();
@@ -39,6 +47,7 @@ describe("KerangkaServer (Dev Server & REST/MCP/UIDL Runtime)", () => {
 
   afterAll(async () => {
     await server.stop();
+    fs.rmSync(appPageDir, { recursive: true, force: true });
   });
 
   it("serves OpenAPI 3.1 specification at /openapi.json", async () => {
@@ -1242,7 +1251,8 @@ describe("KerangkaServer (Dev Server & REST/MCP/UIDL Runtime)", () => {
       // Excluded from the document is not excluded from the server. The playground, the
       // document, the SDL and the UIDL index all still answer.
       for (const route of OPERATIONAL_ROUTES.filter((r) => !r.document.included)) {
-        const res = await fetch(`${baseUrl}${route.path}`);
+        // A templated route is asked for a name it serves.
+        const res = await fetch(`${baseUrl}${route.path.replace("{file}", "app.js")}`);
         expect(res.status, `${route.path} is excluded from the document but not served`)
           .toBe(200);
       }

@@ -423,6 +423,57 @@ const ROUTE_SPECS: Array<Omit<OperationalRoute, "pattern">> = [
     }
   },
   {
+    path: "/app",
+    method: "GET",
+    session: "not-needed",
+    handler: "handleAppPage",
+    operationId: "get_app_page",
+    tag: "meta",
+    summary: "The app page",
+    description:
+      "The model's screens, rendered and working. Served only by a server started with the app page, as `kerangka dev` does; otherwise it is a 404.",
+    document: {
+      included: false,
+      reason:
+        "Serves part of a page for a person: HTML, or a script or style it loads. A generated " +
+        "client method for it would return markup or code, which is not API surface."
+    }
+  },
+  {
+    path: "/app/",
+    method: "GET",
+    session: "not-needed",
+    handler: "handleAppPage",
+    operationId: "get_app_page_slash",
+    tag: "meta",
+    summary: "The app page, with a trailing slash",
+    description:
+      "The same page as `/app`.",
+    document: {
+      included: false,
+      reason:
+        "Serves part of a page for a person: HTML, or a script or style it loads. A generated " +
+        "client method for it would return markup or code, which is not API surface."
+    }
+  },
+  {
+    path: "/app/assets/{file}",
+    method: "GET",
+    session: "not-needed",
+    handler: "handleAppAsset",
+    operationId: "get_app_asset",
+    tag: "meta",
+    summary: "A script or style of the app page",
+    description:
+      "One built file of the app page. Served only by a server started with the app page.",
+    document: {
+      included: false,
+      reason:
+        "Serves part of a page for a person: HTML, or a script or style it loads. A generated " +
+        "client method for it would return markup or code, which is not API surface."
+    }
+  },
+  {
     path: "/openapi.json",
     method: "GET",
     session: "not-needed",

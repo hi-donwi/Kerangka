@@ -34,7 +34,7 @@ across stacks.
 - **The Delivery Queue Opens Before the Dispatch (ADR-0037):** a run's events and effects are queued *before* the effects are dispatched and settled after, rather than recorded once the dispatch has already finished. The crash window between writing the record and recording what the run promised used to span the whole dispatch — every connector call, email and timer registration in the run. A connector that takes thirty seconds was a thirty-second window in which a crash lost every event the run emitted and every effect it owed. It is now two adjacent store calls with no I/O between them, and an interrupted dispatch leaves the effects pending and drainable. The record write still comes first, because queueing before it would let a host perform effects for a write that never committed. The MCP action path records delivery the same way, and takes the actor's roles from the tool arguments so it can drive role-guarded actions at all.
 - **Two OpenAPI Documents (ADR-0036):** `kerangka emit openapi` describes the **model**; `GET /openapi.json` on a running server describes the **running server**, and includes the operational routes the model does not describe — `/api/mcp/*`, and `/api/events` and `/api/effects` with their `ack`/`nack` routes when the server was started with a session. The two are not the same document and are not meant to be: the emitter cannot know whether a deployment has a session, so the queue routes are added by the server, and a path this deployment cannot serve is not advertised.
 
-  Every route the server serves outside the model's own REST surface is declared once, in `OPERATIONAL_ROUTES`, and that single table is what the router matches against and what the document is built from — so a route cannot be served without being described. Each entry says whether it belongs in the document, and the four that do not (`/`, `/playground`, `/openapi.json`, `/schema.graphql`) carry the reason in writing. Excluded means absent from the document, not absent from the server.
+  Every route the server serves outside the model's own REST surface is declared once, in `OPERATIONAL_ROUTES`, and that single table is what the router matches against and what the document is built from — so a route cannot be served without being described. Each entry says whether it belongs in the document, and those that do not (`/`, `/playground`, `/app`, `/app/`, `/app/assets/{file}`, `/openapi.json`, `/schema.graphql`) carry the reason in writing. Excluded means absent from the document, not absent from the server.
 - **An Event Outbox on the HTTP Path:** started with a `session`, the events a run emitted are queued as well as returned, so a client that drops the response does not lose them. `GET /api/events` lists the outbox, `POST /api/events/{id}/ack` or `/nack` settles one, and events are keyed by CloudEvent id so a retried request cannot queue the same event twice. The response is unchanged — the ids are already in it, so a host correlates without a second list.
 - **Undelivered effects on the HTTP path:** a run whose connector call failed or that nothing could perform answers with `effectsFailed`, naming each effect and whether it was unhandled or failed — the connector's own error stays in the log. Started with a `session`, those effects are also queued: `GET /api/effects` lists them, and `POST /api/effects/{id}/ack` or `/nack` settles one, so a failed effect is retried rather than lost. Without a session the endpoints answer 501, because an empty list would read as "nothing failed".
 - **Pure Reference Engine:** Executes computations, rules, invariants, and state transitions deterministically without direct I/O.
@@ -46,7 +46,7 @@ across stacks.
   - **GraphQL SDL:** Generates complete GraphQL schemas with queries, mutations, and filter inputs.
   - **Model Context Protocol (MCP):** Generates tool schemas for AI coding agents (`list_*`, `get_*`, `create_*`, `update_*`, `delete_*`, `transition_*`).
   - **UIDL Screens:** Co-evolved with [UIDL-Runtime](https://github.com/hi-donwi/UIDL-Runtime) to project declarative dashboards, tables, forms, and navigation shells directly into valid UIDL documents.
-- **Zero-Config Dev Server:** Instant local server (`kerangka dev`) providing REST endpoints, MCP dispatch, and an interactive developer playground.
+- **Zero-Config Dev Server:** Instant local server (`kerangka dev`) providing REST endpoints, MCP dispatch, the model's screens as a working application at `/app`, and a developer index at `/`.
 - **Cross-Platform Conformance:** Validated by language-neutral cross-platform test fixtures.
 
 ## CLI Usage
@@ -138,7 +138,7 @@ kerangka emit json-schema examples/invoicing.kerangka.json -o schema.json
 kerangka emit json-schema examples/invoicing.kerangka.json --entity Invoice   # one form
 kerangka emit json-schema examples/commerce --event OrderPlaced              # one payload
 
-# Launch zero-config dev server with interactive playground
+# Launch zero-config dev server: the application at /app, the developer index at /
 kerangka dev examples/invoicing.kerangka.json --port 3000
 
 # Same, plus Studio on its own loopback port (launch link with its token prints in the terminal)
@@ -156,7 +156,7 @@ kerangka dev examples/invoicing.kerangka.json --studio
 | `@kerangka/client` | `packages/client` | Offline-first client runtime, mutation outbox, and action replay sync |
 | `@kerangka/adapter-sqlite` | `packages/adapter-sqlite` | Native SQLite adapter using Node 22 `node:sqlite` |
 | `@kerangka/adapter-postgres` | `packages/adapter-postgres` | Parameterized PostgreSQL query builder and store adapter |
-| `@kerangka/server` | `packages/server` | Dev server with REST, MCP dispatcher, and UIDL playground |
+| `@kerangka/server` | `packages/server` | Dev server with REST, MCP dispatcher, application page, and developer playground |
 | `kerangka` | `packages/cli` | Command-line developer interface |
 | `conformance` | `conformance/` | Language-neutral cross-platform conformance fixtures |
 | `sdk/go` | `sdk/go` | Go SDK with reference engine and `net/http` REST server adapter |

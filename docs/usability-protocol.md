@@ -20,7 +20,7 @@
 
 ### Task 1: Scaffolding and First Run (5 minutes)
 - **Goal:** Run `npx kerangka dev todo.kerangka.json`.
-- **Observation:** Does the participant successfully open `localhost:3000` and interact with the rendered UI?
+- **Observation:** Does the participant successfully open `localhost:3000/app` and interact with the rendered UI?
 
 ### Task 2: Adding a Field with Constraints (10 minutes)
 - **Goal:** Add a `notes` string field with a maximum length of 200 characters to `Customer` in `invoicing.kerangka.json`.
