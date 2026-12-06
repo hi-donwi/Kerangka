@@ -1,6 +1,6 @@
 {
   "name": "@kerangka/ports",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "description": "Standard runtime port interfaces and contracts for Kerangka",
   "type": "module",
   "main": "./dist/index.js",
