@@ -167,6 +167,64 @@ describe("RecipeProjector.form", () => {
     expect((edited as unknown as { state: Record<string, unknown> }).state.issuedOn).toBe("2025-01-01");
   });
 
+  describe("system fields", () => {
+    const entities = { Expense: { traits: ["std:auditable"], fields: { description: "string!", amount: "int" } } };
+    const audited = compile(JSON.stringify({ kerangka: "0.1", app: "audited", entities }));
+    const named = compile(JSON.stringify({
+      kerangka: "0.1", app: "audited-named", entities,
+      views: { sheet: { form: "Expense", sections: [["description", "createdAt"]] } },
+    }));
+    const columnKeys = (screen: Screen) =>
+      (find(root(screen), (n) => n.type === "DataTable")?.props?.columns as Array<{ key: string }>).map((column) => column.key);
+    const inputKeys = (screen: Screen) => Object.keys((screen as unknown as { state: Record<string, unknown> }).state).filter((key) => !key.startsWith("_"));
+
+    it("leaves the audit fields out of a scaffolded form, since the server keeps them", () => {
+      const keys = inputKeys(new RecipeProjector(audited).form("expense-form"));
+      expect(keys).toEqual(expect.arrayContaining(["description", "amount"]));
+      expect(keys.filter((key) => /^(created|updated)(At|By)$/.test(key))).toEqual([]);
+    });
+
+    it("shows one a model names, but read-only", () => {
+      const screen = new RecipeProjector(named).form("sheet");
+      const created = find(root(screen), (node) => json(node.props?.value) === json({ $bind: "state.createdAt" }));
+      expect(created?.props?.disabled ?? created?.props?.readOnly).toBeTruthy();
+      expect(find(root(screen), (node) => json(node.props?.value) === json({ $bind: "state.updatedAt" }))).toBeUndefined();
+    });
+
+    it("keeps the audit fields out of a scaffolded list's default columns", () => {
+      expect(columnKeys(new RecipeProjector(audited).list("expense-list"))).toEqual(["description", "amount"]);
+    });
+  });
+
+  describe("the title of an edit form", () => {
+    const titleOf = (screen: Screen) => find(root(screen), (node) => node.id === "form-header-title")?.props?.value;
+
+    it("names the record by its naming field, not its id", () => {
+      const screen = new RecipeProjector(invoicing).form("customer-form", { id: "cust_17", data: { id: "cust_17", name: "Globex" } });
+      expect(titleOf(screen)).toBe("Customer: Globex");
+      expect(json(screen)).not.toContain("cust_17)");
+    });
+
+    it("falls back to the first required text field, cut short when long", () => {
+      const kir = compile(JSON.stringify({
+        kerangka: "0.1", app: "unnamed",
+        entities: { Expense: { traits: ["std:auditable"], fields: { description: "string!", amount: "int" } } },
+      }));
+      const edit = (description: string) => titleOf(new RecipeProjector(kir).form("expense-form", { id: "e-1", data: { id: "e-1", description } }));
+      expect(edit("Taxi")).toBe("Expense: Taxi");
+      expect(edit("x".repeat(80))).toBe(`Expense: ${"x".repeat(59)}\u2026`);
+    });
+
+    it("keeps the recipe's own title when the record has no name to give", () => {
+      const screen = new RecipeProjector(invoicing).form("customer-form", { id: "cust_17", data: { id: "cust_17", name: "  " } });
+      expect(titleOf(screen)).toContain("cust_17");
+    });
+
+    it("leaves a create form's title alone", () => {
+      expect(titleOf(new RecipeProjector(invoicing).form("customer-form"))).not.toContain(":");
+    });
+  });
+
   it("prints no heading for sections the model leaves untitled", () => {
     expect(json(new RecipeProjector(invoicing).form("invoice"))).not.toContain("section-");
   });

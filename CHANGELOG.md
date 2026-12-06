@@ -25,6 +25,15 @@ All notable changes to this project are documented here. The format follows
   empty. `GET /screens/{createForm}` now evaluates the model's defaults for the caller with the
   engine, and the form is filled with them: today's date, the acting user. Literal defaults are
   unchanged, and an edit form still shows the record.
+- **A form does not ask for what the server keeps.** The fields of `std:auditable`,
+  `std:softDelete` and `std:tenantScoped` (`createdAt`, `updatedBy`, `deletedAt`, `tenantId` and
+  the like) are marked `system` and no longer appear in a scaffolded form or among a scaffolded
+  list's default columns. A form view whose `sections` name one still shows it, read-only. The
+  server stamps them on write, and an edit keeps the ones the form leaves out.
+- **An edit form is titled by the record's name.** `Customer: Globex` instead of
+  `Customer (cust_1796...)`, in the page title and the header. The name is the record's naming
+  field (`name`, `title`, ...), else its first required text field, cut at 60 characters; a
+  record with neither keeps the id.
 
 ## [0.1.5] - 2026-12-06
 
