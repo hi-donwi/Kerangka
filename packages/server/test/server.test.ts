@@ -288,6 +288,24 @@ describe("KerangkaServer (Dev Server & REST/MCP/UIDL Runtime)", () => {
     expect((await send([good], "INV-GOOD-LINE")).status).toBe(201);
   });
 
+  it("refuses a date that is not a day, and names the field", async () => {
+    const send = (dueDate: unknown, id: string) =>
+      fetch(`${baseUrl}/api/invoice`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, number: id, customer: "c-1", dueDate }),
+      });
+
+    const res = await send("next friday", "INV-BAD-DATE");
+    expect(res.status).toBe(422);
+    const problem = JSON.stringify(await res.json());
+    expect(problem).toContain("dueDate");
+    expect(problem).toContain("YYYY-MM-DD");
+
+    expect((await send("2030-02-30", "INV-NO-SUCH-DAY")).status).toBe(422);
+    expect((await send("2030-02-28", "INV-GOOD-DATE")).status).toBe(201);
+  });
+
   it("replays response when Idempotency-Key is provided", async () => {
     const key = "server-idem-key-1";
     const res1 = await fetch(`${baseUrl}/api/customer`, {

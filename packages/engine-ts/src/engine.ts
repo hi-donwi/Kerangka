@@ -99,6 +99,33 @@ function fieldTypeName(def: unknown): string | undefined {
   return undefined;
 }
 
+/** Whether `year-month-day` is a day on the calendar, so `2026-02-30` is not. */
+function isCalendarDay(year: number, month: number, day: number): boolean {
+  const probe = new Date(0);
+  probe.setUTCFullYear(year, month - 1, day);
+  return probe.getUTCFullYear() === year && probe.getUTCMonth() === month - 1 && probe.getUTCDate() === day;
+}
+
+/**
+ * What a `date`, `datetime` or `instant` field must look like on the wire (spec/semantics/temporal.md
+ * section 2): a date is `YYYY-MM-DD`, an instant is `YYYY-MM-DDTHH:MM:SS`, optional fraction, then
+ * `Z`. Returns the form the value should have, or `undefined` when it already has it. A `Date`
+ * object passes: SQL adapters hand one back for a stored column, and it is a valid instant.
+ */
+function temporalProblem(type: string, value: unknown): string | undefined {
+  if (type !== "date" && type !== "datetime" && type !== "instant") return undefined;
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? "a valid date" : undefined;
+  const expected = type === "date"
+    ? 'a date written YYYY-MM-DD, such as "2026-12-06"'
+    : 'a UTC datetime written YYYY-MM-DDTHH:MM:SSZ, such as "2026-12-06T04:50:10.000Z"';
+  if (typeof value !== "string") return expected;
+  const match = type === "date"
+    ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
+    : /^(\d{4})-(\d{2})-(\d{2})T([01]\d|2[0-3]):([0-5]\d):([0-5]\d)(?:\.\d{1,9})?Z$/.exec(value);
+  if (!match || !isCalendarDay(Number(match[1]), Number(match[2]), Number(match[3]))) return expected;
+  return undefined;
+}
+
 export class Engine {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   readonly ir: any;
@@ -806,6 +833,16 @@ export class Engine {
             field: path,
             message: `Field '${path}' must be a decimal number, such as "12.50"`,
             code: "INVALID_DECIMAL",
+          });
+          continue;
+        }
+        // A blank is how a form says "no value": `required` above already treats it so.
+        const temporal = val === "" ? undefined : temporalProblem(String(f.type), val);
+        if (temporal) {
+          errors.push({
+            field: path,
+            message: `Field '${path}' must be ${temporal}`,
+            code: "TYPE_MISMATCH",
           });
           continue;
         }

@@ -6,6 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- **The engine refuses a date or a datetime that is not in its wire form.** The temporal spec
+  (`spec/semantics/temporal.md`, section 2) fixes a `date` as `YYYY-MM-DD` and a `datetime` or
+  `instant` as a UTC instant ending in `Z`, and says anything else fails with `TYPE_MISMATCH`. The
+  engine stored whatever text a field was given, so `"next friday"` was saved as a due date. A
+  create or update now answers 422 and names the field (`dueOn`, or `lines.1.on` inside a row of an
+  embedded list). A blank, `null` or absent value is still no value, and a `Date` object, which a
+  SQL adapter returns for a stored column, passes. **Check your data:** a `date` field that holds a
+  timestamp such as `2026-12-06T00:00:00Z` is now refused on write; keep the timestamp in a
+  `datetime` field or cut it to the day. A stored record is not rewritten, but a patch to it is
+  validated whole, so an old value that does not fit must be corrected with the patch.
+
 ### Fixed
 - **A datetime field in a form asks for a datetime.** The form recipe's date input is a text box
   whose hint reads `YYYY-MM-DD`, so a field such as `paidAt: datetime` was offered as a day while

@@ -30,6 +30,22 @@ const model = compile(
           },
         ],
       },
+      Booking: {
+        fields: { issuedAt: "datetime!", amount: "decimal(12,2)!" },
+        rules: [
+          {
+            id: "feeFloor",
+            field: "amount",
+            message: "Amount is below the floor for its period",
+            check: "amount > 0",
+            effectiveDate: "issuedAt",
+            versions: [
+              { validFrom: "2026-01-01", check: "amount > 10" },
+              { validFrom: "2027-01-01", check: "amount > 100" },
+            ],
+          },
+        ],
+      },
     },
     decisions: {
       serviceFeeRate: {
@@ -70,8 +86,10 @@ describe("an effective-dated rule", () => {
   });
 
   it("reads a full timestamp as the day it falls on", () => {
-    expect(codes("2027-01-01T23:59:59Z", 50)).toEqual(["RULE_FAILED"]);
-    expect(codes("2026-12-31T23:59:59Z", 50)).toEqual([]);
+    // A `date` field holds a day only, so the timestamp sits in a `datetime` field.
+    const at = (issuedAt: string) => engine.validate("Booking", { issuedAt, amount: 50 }).errors.map((error) => error.code);
+    expect(at("2027-01-01T23:59:59Z")).toEqual(["RULE_FAILED"]);
+    expect(at("2026-12-31T23:59:59Z")).toEqual([]);
   });
 
   it("takes the message from the period, so the reader is told which rule failed", () => {
