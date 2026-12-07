@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.11] - 2026-12-07
+
 ### Changed
 - **`kerangka dev` and `kerangka serve` keep references between records, as the database stores
   do.** A `ref(Entity)` field was an unchecked string on the in-memory store, so a record could
