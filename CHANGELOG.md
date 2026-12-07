@@ -89,6 +89,14 @@ All notable changes to this project are documented here. The format follows
 - **A new form no longer starts an amount at `0`.** A required `decimal` that nobody typed into
   was saved as zero. It now starts empty and is reported as required.
 - **A list in `/app` shows a whole number as one**, `5` where it showed `5.00`.
+### Fixed
+- **An optional unique field is no longer taken as the entity's key.** An entity with no `id` and
+  no `key` used its first `unique` field as the key, required or not. With
+  `"mail": "email unique"`, a record saved without an address was given a generated id in `mail`,
+  and the SQL schema made the column the primary key. Only a required unique field
+  (`"string! unique"`) stands in for `id` now; otherwise the key is `id`. For a model this
+  affects, the generated schema changes: add the `id` column to an existing table and move the
+  primary key to it, or declare `"key": "<field>"` and make the field required to keep it.
 
 ## [0.1.11] - 2026-12-07
 

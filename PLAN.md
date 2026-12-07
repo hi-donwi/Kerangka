@@ -443,7 +443,8 @@ Multi-file applications use a workspace manifest (`kerangka.json`), context file
 deployment file. They are specified in Phase 1 and built in Phases 1–2 (§7, §19), because
 modularity shapes the IR and cannot be added later.
 
-Entity keys: `fields`, `key` (identity; default `id: uuid`), `rules`, `permissions`,
+Entity keys: `fields`, `key` (identity; default `id: uuid`, or, in an entity that declares no
+`id`, its first required `unique` field), `rules`, `permissions`,
 `actions`, `workflow`, `embedded` (no identity, lives inside a parent), `audit`
 (`createdAt`, `updatedAt`, `createdBy`, `updatedBy`), and `version` (optimistic
 concurrency, on by default), plus `storage` and `indexes` for database mapping (§8.4).
