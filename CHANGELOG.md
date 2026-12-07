@@ -19,6 +19,21 @@ All notable changes to this project are documented here. The format follows
   nothing, so a test that seeds records in any order is not affected; pass
   `{ references: declaredReferences(kir) }` as its second argument to enforce a model's
   references. `@kerangka/compiler` exports `declaredReferences`.
+- **A field must hold a value of its declared type, and its bounds are applied (ADR-0054).**
+  Validation checked required fields, numeric bounds, decimals, dates and enums, and let every
+  other value through. A `string >= 2 <= 5` took a text of any length, `int` took `2.5` and
+  `"many"`, `bool` took `"yes"`, a `url` took `javascript:alert(1)`, and a reference took an
+  object. A write with such a value now answers `422 INPUT_INVALID` with a field-level error:
+  `TYPE_MISMATCH` for a value of the wrong type, `INVALID_FORMAT` for an `email`, `url` or `uuid`
+  that is not one, and `MIN_CONSTRAINT` or `MAX_CONSTRAINT` for a bound. `min` and `max` bound a
+  text by its length in Unicode code points and a list by its number of items. A blank optional
+  field is still no value and is not checked, and a whole number written as text, as a form
+  sends it, is stored as the number. Records already stored are not rechecked until they are
+  written again. Only the TypeScript engine checks this so far; the other SDK engines are not
+  changed by this release.
+- **JSON Schema and OpenAPI publish those bounds.** A text's `min` and `max` become `minLength`
+  and `maxLength`, a list's become `minItems` and `maxItems`, and a `url` is `format: uri` with
+  `pattern: ^https?://`. A decimal and a date keep `x-kerangka-min` and `x-kerangka-max`.
 
 ### Fixed
 - **A request body that is not a JSON object is answered `400`, not `500`.** Invalid JSON reached
@@ -33,6 +48,11 @@ All notable changes to this project are documented here. The format follows
   model's rules and `409` for a version conflict or a record still in use. A create now declares
   `422`, an update `403`, `409` and `422`, a delete `403` and `409`, and every action `404` and
   `422`. The additions only describe answers that were already given.
+- **A list written in shorthand keeps its bounds.** `list<string> >= 1 <= 3` dropped `>= 1 <= 3`
+  while compiling, so the model never bounded the list.
+- **A default of `= []` or `= {}` is an empty list or object, not the text "[]".** The SQL
+  `DEFAULT` and the Python generator now write it as JSON, and JSON Schema publishes an array
+  default as `default`.
 
 ## [0.1.10] - 2026-12-06
 

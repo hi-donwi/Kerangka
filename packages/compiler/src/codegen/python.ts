@@ -50,7 +50,12 @@ export class PythonCodegen {
         if (field.required && field.default === undefined) {
           lines.push(`    ${pyName}: ${pyType}`);
         } else if (field.default !== undefined) {
-          const defVal = typeof field.default === "string" ? `"${field.default}"` : field.default;
+          const defVal =
+            typeof field.default === "string"
+              ? `"${field.default}"`
+              : typeof field.default === "object" && field.default !== null
+              ? JSON.stringify(field.default)
+              : field.default;
           lines.push(`    ${pyName}: Optional[${pyType}] = ${defVal}`);
         } else {
           lines.push(`    ${pyName}: Optional[${pyType}] = None`);

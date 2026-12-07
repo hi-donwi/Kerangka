@@ -40,6 +40,10 @@ export function parseFieldShorthand(shorthand: string): FieldDefinition {
     if (rawDef === "true") defaultValue = true;
     else if (rawDef === "false") defaultValue = false;
     else if (rawDef === "null") defaultValue = null;
+    // An empty list or object is the value it spells, not the text "[]": a list field that
+    // defaulted to a string was stored as one and failed the check of its own type.
+    else if (rawDef === "[]") defaultValue = [];
+    else if (rawDef === "{}") defaultValue = {};
     else if (/^-?\d+(\.\d+)?$/.test(rawDef)) defaultValue = Number(rawDef);
     else defaultValue = rawDef.replace(/^['"]|['"]$/g, "");
   }
@@ -99,10 +103,14 @@ export function parseFieldShorthand(shorthand: string): FieldDefinition {
       ? { type: innerName, required: true }
       : { type: "ref", target: innerName, required: true };
 
+    // `>= 1 <= 3` bounds the number of items. They were parsed above and then dropped here, so a
+    // list written in shorthand never had a bound.
     return {
       type: "list",
       element,
       required,
+      ...(min !== undefined ? { min } : {}),
+      ...(max !== undefined ? { max } : {}),
       ...(defaultValue !== undefined ? { default: defaultValue } : {}),
     };
   }

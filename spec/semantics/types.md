@@ -15,14 +15,38 @@ Every field declaration specifies a base type and nullability:
 
 | Type | Description | Wire Representation | Constraints |
 |---|---|---|---|
-| `string` | Unicode character sequence | JSON String | `minLength`, `maxLength`, `pattern` (RE2) |
-| `int` | Signed 64-bit integer | JSON Number / String | `min`, `max` |
+| `string` | Unicode character sequence | JSON String | `min`, `max` (length in code points), `pattern` (RE2) |
+| `int` | Signed integer within +/-(2^53 - 1) | JSON Number / String | `min`, `max` |
 | `decimal(p,s)` | Exact fixed-point decimal (≤ 28 digits) | JSON String | `min`, `max`, `scale`, `precision` |
 | `bool` | Boolean value (`true` or `false`) | JSON Boolean | None |
 | `date` | ISO 8601 calendar date (`YYYY-MM-DD`) | JSON String | `min`, `max` |
 | `instant` | ISO 8601 UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ`) | JSON String | `min`, `max` |
-| `uuid` | RFC 4122 UUID (v4 or v7) | JSON String | Canonical lowercase 8-4-4-4-12 |
-| `email` | RFC 5322 Email address | JSON String | Format validation |
+| `uuid` | RFC 4122 UUID (v4 or v7) | JSON String | 8-4-4-4-12 hexadecimal digits, either case |
+| `email` | Email address | JSON String | Simple format check: one `@`, a dot in the domain, no whitespace |
+| `url` | Web address | JSON String | `http://` or `https://` followed by a host, no whitespace |
+
+### 2.1 A value is of its field's type
+
+Validation checks that a present value is the kind of JSON value its field's type travels as,
+before it applies any bound. A value of the wrong kind is reported as `TYPE_MISMATCH` and the
+bounds are not evaluated for it.
+
+- `string`, `text`, `email`, `url`, `uuid`: a JSON string. `min` and `max` bound its length in
+  Unicode code points (see `strings.md`), not in UTF-16 units or bytes.
+- `email`, `url`, `uuid`: a JSON string of the shape in the table above, otherwise
+  `INVALID_FORMAT`. The check is simple on purpose and is not a full RFC parser. A `url` is a
+  web address, so a `javascript:` or `data:` link is refused wherever a front end would render it.
+- `int`: a JSON number that is a whole number within +/-(2^53 - 1). A JSON string that spells
+  such a number is read as that number before validation, because a form sends text. A fraction,
+  a word, an unsafe integer or a boolean is `TYPE_MISMATCH`.
+- `float`: a finite JSON number. A string that spells one is read as that number.
+- `bool`: `true` or `false`. No other value, not `"yes"` and not `1`.
+- `ref(E)` to a stored entity: the key of the record, a string or a finite number. An object is
+  `TYPE_MISMATCH`.
+- `list<T>`: a JSON array. `min` and `max` bound the number of items. An item of the wrong kind
+  is reported at its position, such as `tags.1`.
+- An optional field that is absent, `null` or the empty string has no value: no type, format or
+  bound is checked for it. `required` treats the empty string the same way.
 
 ## 3. Composite and Complex Types
 
