@@ -466,12 +466,19 @@ Everything else uses the object form. The two forms may be mixed, and
 | `"string!"` | `{"type": "string", "required": true}` |
 | `"string! unique"` | `{"type": "string", "required": true, "unique": true}` |
 | `"int! >= 1"` | `{"type": "int", "required": true, "min": 1}` |
-| `"decimal(5,2)! > 0 <= 50"` | `{"type": "decimal", "precision": 5, "scale": 2, "required": true, "exclusiveMin": "0", "max": "50"}` |
+| `"decimal(5,2)! > 0 <= 50"` | `{"type": "decimal", "precision": 5, "scale": 2, "required": true, "min": "0.01", "max": "50"}` |
 | `"decimal(12,2) >= 0 = 0"` | `{"type": "decimal", "precision": 12, "scale": 2, "min": "0", "default": "0.00"}` |
 | `"enum(draft, sent) = draft"` | `{"type": "enum", "values": ["draft", "sent"], "default": "draft"}` |
 | `"ref(Customer)!"` | `{"type": "ref", "entity": "Customer", "required": true}` |
 | `"list(Line)"` | `{"type": "list", "of": "Line"}` |
 | `"date! = today()"` | `{"type": "date", "required": true, "default": {"$expr": "today()"}}` |
+
+The model has inclusive bounds only, so `>` and `<` are read as the inclusive bound next to them
+on the steps the value can take: `> 0` is `min` 1 on an `int` and `min` 0.01 on a `decimal(5,2)`,
+and `< 10` is `max` 9 on an `int`. That holds for an `int`, a `decimal(p,s)` and the size of a
+`string`, `text` or `list`. A `float`, and a `decimal` with no scale, have no next value, so `>`
+and `<` are refused there with `INVALID_BOUND`: write `>=` or `<=`, or add a rule such as
+`price > 0`.
 
 Mixed form, for anything beyond the shorthand:
 

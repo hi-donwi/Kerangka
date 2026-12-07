@@ -82,8 +82,10 @@ measure what the type measures.
 - The other SDK engines (Python, Java, Rust, Go, Dart) are not changed by this decision. The
   conformance cases it adds are read only by the TypeScript engine's runner. Each SDK engine
   that validates fields needs the same checks, tracked as follow-up work.
-- Shorthand supports `>=` and `<=` only; `>` and `<`, which PLAN section 5.4 documents, still fail
-  compilation. That is a separate fix.
+- Shorthand supported `>=` and `<=` only at the time of this decision; `>` and `<`, which PLAN
+  section 5.4 documents, failed compilation with "Unknown type". They are now read as the
+  inclusive bound next to them for an `int`, a `decimal(p,s)` and a size, and refused with
+  `INVALID_BOUND` for a `float` or a `decimal` without a scale. The model gains no exclusive bound.
 - The error codes are the engine's (`MIN_CONSTRAINT`, `MAX_CONSTRAINT`, `REQUIRED_FIELD`, ...).
   `spec/semantics/errors.md` lists `REQUIRED` and `OUT_OF_RANGE`. Reconciling the two is out of
   scope here; `INVALID_FORMAT` is added to that table.

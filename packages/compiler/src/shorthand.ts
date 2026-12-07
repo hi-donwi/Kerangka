@@ -26,6 +26,7 @@ export const COMPOSITE_TYPES: readonly string[] = ["enum", "ref", "list"];
  *   "enum(draft, sent, paid, void) = draft"
  *   "decimal(12,2)! >= 0"
  *   "int! >= 0 = 0"
+ *   "int! > 0 < 10"       (read as >= 1 and <= 9)
  */
 export function parseFieldShorthand(shorthand: string): FieldDefinition {
   let text = shorthand.trim();
@@ -62,6 +63,18 @@ export function parseFieldShorthand(shorthand: string): FieldDefinition {
   if (maxMatch) {
     max = Number(maxMatch[1]);
     text = text.replace(maxMatch[0], "").trim();
+  }
+
+  // 3b. Exclusive bounds: "> 0" and "< 10". The model has inclusive bounds only, so an exclusive
+  // one is read as the inclusive bound next to it on the grid the value can take: `> n` is
+  // `>= n + step`. That is exact for an int, a size (a string, a text, a list) and a decimal with
+  // a declared scale, whose values lie on a grid. A float has none, so its bound is left in the
+  // text, where the validator names it. So is a second lower or upper bound.
+  const exclusive = readExclusiveBounds(text, min, max);
+  if (exclusive) {
+    if (exclusive.min !== undefined) min = exclusive.min;
+    if (exclusive.max !== undefined) max = exclusive.max;
+    text = exclusive.text;
   }
 
   // 4. Extract unique modifier
@@ -159,6 +172,67 @@ export function parseFieldShorthand(shorthand: string): FieldDefinition {
     ...(unique ? { unique: true } : {}),
     ...(defaultValue !== undefined ? { default: defaultValue } : {}),
   };
+}
+
+/** How many decimals the values of a type can have, so the step between two of them is 10^-n. */
+function gridDecimals(type: string): number | undefined {
+  if (type === "int" || type === "integer" || type === "string" || type === "text") return 0;
+  if (/^list(?:<|\()/.test(type)) return 0;
+  const decimal = type.match(/^decimal\((\d+),(\d+)\)$/);
+  return decimal ? Number(decimal[2]) : undefined;
+}
+
+/** `floor(value * 10^decimals)` of a plain decimal number, and whether nothing was rounded away. */
+function scaled(value: string, decimals: number): { floor: bigint; exact: boolean } {
+  const negative = value.startsWith("-");
+  const [whole = "0", fraction = ""] = value.replace(/^-/, "").split(".");
+  const kept = fraction.slice(0, decimals).padEnd(decimals, "0");
+  const exact = /^0*$/.test(fraction.slice(decimals));
+  const magnitude = BigInt(whole + kept);
+  return { floor: negative ? (exact ? -magnitude : -magnitude - 1n) : magnitude, exact };
+}
+
+/** `units / 10^decimals`, written out so that no float arithmetic is involved. */
+function fromScaled(units: bigint, decimals: number): number {
+  const sign = units < 0n ? "-" : "";
+  const digits = (units < 0n ? -units : units).toString().padStart(decimals + 1, "0");
+  const cut = digits.length - decimals;
+  return Number(`${sign}${digits.slice(0, cut)}${decimals > 0 ? "." + digits.slice(cut) : ""}`);
+}
+
+/**
+ * Reads `> n` and `< n` out of the text left of a field shorthand, as the inclusive bounds they
+ * come to for the type that is left. Returns nothing when there is no exclusive bound, or when
+ * one cannot be read: then the text stays as it is and the validator says why.
+ */
+function readExclusiveBounds(
+  text: string,
+  min: number | undefined,
+  max: number | undefined
+): { text: string; min?: number; max?: number } | undefined {
+  const lower = text.match(/>\s*(-?\d+(?:\.\d+)?)/);
+  const upper = text.match(/<\s*(-?\d+(?:\.\d+)?)/);
+  if (!lower && !upper) return undefined;
+  if ((lower && min !== undefined) || (upper && max !== undefined)) return undefined;
+
+  let rest = text;
+  if (lower) rest = rest.replace(lower[0], "");
+  if (upper) rest = rest.replace(upper[0], "");
+  rest = rest.replace(/[!?]/g, "").replace(/\bunique\b/, "").trim();
+  const decimals = gridDecimals(rest);
+  if (decimals === undefined) return undefined;
+
+  const result: { text: string; min?: number; max?: number } = { text: text };
+  if (lower) {
+    result.min = fromScaled(scaled(lower[1]!, decimals).floor + 1n, decimals);
+    result.text = result.text.replace(lower[0], "").trim();
+  }
+  if (upper) {
+    const { floor, exact } = scaled(upper[1]!, decimals);
+    result.max = fromScaled(exact ? floor - 1n : floor, decimals);
+    result.text = result.text.replace(upper[0], "").trim();
+  }
+  return result;
 }
 
 /**

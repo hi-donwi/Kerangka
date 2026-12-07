@@ -45,6 +45,16 @@ All notable changes to this project are documented here. The format follows
   answered `422` for the fields it seemed to lack, and an action ran as if it had been sent no
   input. It now answers `400` with the code `INVALID_JSON`, or `INVALID_BODY` when the JSON is not
   an object. An empty body is still an empty object.
+### Fixed
+- **`>` and `<` work in field shorthand, as PLAN section 5.4 documents.** `"int! > 0"` and
+  `"decimal(5,2)! > 0 <= 50"` failed compilation with "Unknown type 'int > 0'". The model has
+  inclusive bounds only, so an exclusive bound is read as the inclusive one next to it on the
+  steps the value can take: `> 0` is `min: 1` on an `int` and `min: 0.01` on a `decimal(5,2)`, and
+  `< 10` is `max: 9` on an `int`. The same holds for the size of a `string`, `text` or `list`. A
+  `float`, and a `decimal` with no scale, have no next value: they now fail with
+  `INVALID_BOUND`, "Cannot read the bound in 'float > 0'", and a hint to use `>=` or a rule, in
+  place of the misleading unknown type. A misspelled type before a bound is still reported as
+  the unknown type it is.
 
 ## [0.1.11] - 2026-12-07
 
