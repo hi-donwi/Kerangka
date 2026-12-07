@@ -516,7 +516,8 @@ export class Compiler {
 
     for (const [fieldName, fieldDef] of Object.entries(entity.fields ?? {})) {
       const normalized = normalizeField(fieldDef);
-      if (normalized.unique && !uniqueCandidate) {
+      // A key is never empty, so only a required unique field can stand in for a missing `id`.
+      if (normalized.unique && normalized.required && !uniqueCandidate) {
         uniqueCandidate = fieldName;
       }
 
