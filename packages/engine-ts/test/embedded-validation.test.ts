@@ -81,11 +81,22 @@ describe("validating the rows of an embedded entity", () => {
     expect(errorsOf({ shipTo: { street: "Main St" } })).toEqual([]);
   });
 
-  it("leaves a reference to a stored entity alone: that entity is checked where it is saved", () => {
-    expect(errorsOf({ customer: { name: "" } })).toEqual([]);
+  it("takes a reference to a stored entity as its key: that entity is checked where it is saved", () => {
+    expect(errorsOf({ customer: "cust-1" })).toEqual([]);
   });
 
-  it("skips a row that is not an object instead of throwing", () => {
-    expect(errorsOf({ lines: ["not a row", null, 3] })).toEqual([]);
+  it("refuses an object where the key of a stored entity belongs", () => {
+    expect(errorsOf({ customer: { name: "" } })).toEqual([["customer", "TYPE_MISMATCH"]]);
+  });
+
+  it("refuses a row that is not an object, without throwing, and skips a missing one", () => {
+    expect(errorsOf({ lines: ["not a row", null, 3] })).toEqual([
+      ["lines.0", "TYPE_MISMATCH"],
+      ["lines.2", "TYPE_MISMATCH"],
+    ]);
+  });
+
+  it("refuses a value that is not an object where one embedded value belongs", () => {
+    expect(errorsOf({ shipTo: "Main St" })).toEqual([["shipTo", "TYPE_MISMATCH"]]);
   });
 });

@@ -126,6 +126,45 @@ function temporalProblem(type: string, value: unknown): string | undefined {
   return undefined;
 }
 
+const INT_WIRE = /^-?\d+$/;
+const EMAIL_SIMPLE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The length of a string as spec/semantics/strings.md counts it: Unicode code points, not UTF-16 units. */
+function codePointLength(text: string): number {
+  let count = 0;
+  for (const _ of text) count++;
+  return count;
+}
+
+/** Whether `text` is an absolute `http` or `https` URL: what a `url` field is shown and followed as. */
+function isWebUrl(text: string): boolean {
+  if (/\s/.test(text)) return false;
+  try {
+    const url = new URL(text);
+    return (url.protocol === "http:" || url.protocol === "https:") && url.hostname !== "";
+  } catch {
+    return false;
+  }
+}
+
+/** What a bound on this value counts: the code points of a text, the items of a list. */
+function sizeOf(type: string | undefined, value: unknown): { count: number; unit: "character" | "item" } | undefined {
+  if (typeof value === "string" && (type === "string" || type === "text" || type === "email" || type === "url")) {
+    return { count: codePointLength(value), unit: "character" };
+  }
+  if (Array.isArray(value) && type === "list") return { count: value.length, unit: "item" };
+  return undefined;
+}
+
+interface ValueProblem {
+  code: "TYPE_MISMATCH" | "INVALID_FORMAT";
+  expected: string;
+}
+
+const mismatch = (expected: string): ValueProblem => ({ code: "TYPE_MISMATCH", expected });
+const badFormat = (expected: string): ValueProblem => ({ code: "INVALID_FORMAT", expected });
+
 export class Engine {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   readonly ir: any;
@@ -530,6 +569,16 @@ export class Engine {
     if (type === "decimal") {
       return typeof value === "string" && DECIMAL_WIRE.test(value.trim()) ? Number(value.trim()) : value;
     }
+    // An int may travel as a string (spec/semantics/types.md), and a form sends one. A whole
+    // number inside the safe range becomes the number it names; anything else is left as it is,
+    // for `validate` to refuse.
+    if ((type === "int" || type === "integer") && typeof value === "string" && INT_WIRE.test(value.trim())) {
+      const whole = Number(value.trim());
+      return Number.isSafeInteger(whole) ? whole : value;
+    }
+    if ((type === "float" || type === "number" || type === "double") && typeof value === "string" && DECIMAL_WIRE.test(value.trim())) {
+      return Number(value.trim());
+    }
     // A form sends "" for a date it left empty. That is no value, and a SQL column of a date or
     // timestamp type refuses an empty string, so it is stored as null.
     if (value === "" && (type === "date" || type === "datetime" || type === "instant")) return null;
@@ -849,6 +898,35 @@ export class Engine {
           });
           continue;
         }
+        // A value of the wrong type is reported as that, not as whatever the bounds below make
+        // of it. A blank is no value (see `required`), so it is neither a type nor a bound.
+        const wrong = val === "" ? undefined : this.valueProblem(f, val);
+        if (wrong) {
+          errors.push({
+            field: path,
+            message: `Field '${path}' must be ${wrong.expected}`,
+            code: wrong.code,
+          });
+          continue;
+        }
+        const size = val === "" ? undefined : sizeOf(fieldTypeName(f), val);
+        if (size !== undefined) {
+          const unit = (count: number) => `${count} ${size.unit}${count === 1 ? "" : "s"}`;
+          if (f.min !== undefined && size.count < f.min) {
+            errors.push({
+              field: path,
+              message: `Field '${path}' must have at least ${unit(f.min)}`,
+              code: "MIN_CONSTRAINT",
+            });
+          }
+          if (f.max !== undefined && size.count > f.max) {
+            errors.push({
+              field: path,
+              message: `Field '${path}' must have at most ${unit(f.max)}`,
+              code: "MAX_CONSTRAINT",
+            });
+          }
+        }
         if (f.min !== undefined && typeof val === "number" && val < f.min) {
           errors.push({
             field: path,
@@ -875,6 +953,58 @@ export class Engine {
     }
   }
 
+  /**
+   * Whether a value is one of the field's type (PLAN.md section 9.1, spec/semantics/types.md): the
+   * kind of JSON value it travels as, and for `email`, `url` and `uuid` the simple format check
+   * that is specified. Returns what the value should have been, or `undefined` when it is fine.
+   * A decimal, a date and an enum are checked by their own rules in `validateFields`.
+   */
+  private valueProblem(def: unknown, value: unknown): ValueProblem | undefined {
+    const type = fieldTypeName(def);
+    switch (type) {
+      case "string":
+      case "text":
+        return typeof value === "string" ? undefined : mismatch("text");
+      case "email":
+        if (typeof value !== "string") return mismatch("text");
+        return EMAIL_SIMPLE.test(value) ? undefined : badFormat('an email address, such as "name@example.com"');
+      case "url":
+        if (typeof value !== "string") return mismatch("text");
+        return isWebUrl(value) ? undefined : badFormat('a web address starting with http:// or https://, such as "https://example.com"');
+      case "uuid":
+        if (typeof value !== "string") return mismatch("text");
+        return UUID_SHAPE.test(value) ? undefined : badFormat('a UUID, such as "123e4567-e89b-12d3-a456-426614174000"');
+      case "int":
+      case "integer":
+        return typeof value === "number" && Number.isSafeInteger(value)
+          ? undefined
+          : mismatch("a whole number between -9007199254740991 and 9007199254740991");
+      case "float":
+      case "number":
+      case "double":
+        return typeof value === "number" && Number.isFinite(value) ? undefined : mismatch("a number");
+      case "boolean":
+      case "bool":
+        return typeof value === "boolean" ? undefined : mismatch("true or false");
+      case "list":
+        return Array.isArray(value) ? undefined : mismatch("a list");
+      case "ref": {
+        const target = (def as { target?: string }).target;
+        if (target && this.ir.entities?.[target]?.embedded) {
+          return isPlainRecord(value) ? undefined : mismatch("an object");
+        }
+        return typeof value === "string" || (typeof value === "number" && Number.isFinite(value))
+          ? undefined
+          : mismatch(`the key of a ${target ?? "referenced"} record`);
+      }
+      default: {
+        if (!type) return undefined;
+        const embedded = this.ir.entities?.[type]?.embedded || this.ir.types?.[type];
+        return embedded && !isPlainRecord(value) ? mismatch("an object") : undefined;
+      }
+    }
+  }
+
   /** Walks into a list of embedded rows, or one embedded row, and checks each against its entity. */
   private validateEmbedded(
     def: unknown,
@@ -888,7 +1018,15 @@ export class Engine {
     if (type === "list") {
       const element = (def as { element?: unknown }).element;
       if (Array.isArray(value) && element !== undefined) {
-        value.forEach((entry, index) => this.validateEmbedded(element, entry, `${path}.${index}`, errors, depth + 1));
+        value.forEach((entry, index) => {
+          const at = `${path}.${index}`;
+          const wrong = entry === undefined || entry === null || entry === "" ? undefined : this.valueProblem(element, entry);
+          if (wrong) {
+            errors.push({ field: at, message: `Field '${at}' must be ${wrong.expected}`, code: wrong.code });
+            return;
+          }
+          this.validateEmbedded(element, entry, at, errors, depth + 1);
+        });
       }
       return;
     }

@@ -47,6 +47,7 @@ export interface Diagnostic {
 | `REQUIRED` | Non-nullable field is missing or null |
 | `OUT_OF_RANGE` | Numeric or length constraint exceeded (`min`, `max`, `minLength`, `maxLength`) |
 | `PATTERN_MISMATCH` | String does not match declared regular expression |
+| `INVALID_FORMAT` | String is not in the format its type specifies (`email`, `url`, `uuid`) |
 | `NOT_UNIQUE` | Field value violates a uniqueness constraint |
 | `RULE_FAILED` | Custom entity business rule evaluated to `false` or `null` |
 | `RULE_INDETERMINATE` | Rule could not be conclusively evaluated due to missing input |

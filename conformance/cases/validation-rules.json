@@ -886,6 +886,756 @@
         "errorCode": "INVALID_DECIMAL",
         "errorField": "amount"
       }
+    },
+    {
+      "id": "val-string-too-short",
+      "description": "A text shorter than its lower bound is refused",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-types",
+          "entities": {
+            "Item": {
+              "fields": {
+                "name": "string >= 2 <= 5"
+              }
+            }
+          }
+        },
+        "record": {
+          "name": "a"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "errorCode": "MIN_CONSTRAINT",
+        "errorField": "name"
+      }
+    },
+    {
+      "id": "val-string-too-long",
+      "description": "A text longer than its upper bound is refused",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-types",
+          "entities": {
+            "Item": {
+              "fields": {
+                "name": "string >= 2 <= 5"
+              }
+            }
+          }
+        },
+        "record": {
+          "name": "abcdef"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "errorCode": "MAX_CONSTRAINT",
+        "errorField": "name"
+      }
+    },
+    {
+      "id": "val-string-within-bounds",
+      "description": "A text at both bounds is accepted",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-types",
+          "entities": {
+            "Item": {
+              "fields": {
+                "name": "string >= 2 <= 5"
+              }
+            }
+          }
+        },
+        "record": {
+          "name": "abcde"
+        }
+      },
+      "expect": {
+        "valid": true
+      }
+    },
+    {
+      "id": "val-string-length-counts-code-points",
+      "description": "Length counts Unicode code points: one astral character is one, not two",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-types",
+          "entities": {
+            "Item": {
+              "fields": {
+                "name": "string >= 2 <= 2"
+              }
+            }
+          }
+        },
+        "record": {
+          "name": "\ud83d\ude80\ud83d\ude80"
+        }
+      },
+      "expect": {
+        "valid": true
+      }
+    },
+    {
+      "id": "val-string-length-astral-too-short",
+      "description": "One astral character is a single code point, so it is below a lower bound of 2",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-types",
+          "entities": {
+            "Item": {
+              "fields": {
+                "name": "string >= 2"
+              }
+            }
+          }
+        },
+        "record": {
+          "name": "\ud83d\ude80"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "errorCode": "MIN_CONSTRAINT",
+        "errorField": "name"
+      }
+    },
+    {
+      "id": "val-string-wrong-type",
+      "description": "A number in a text field is refused",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-types",
+          "entities": {
+            "Item": {
+              "fields": {
+                "name": "string"
+              }
+            }
+          }
+        },
+        "record": {
+          "name": 42
+        }
+      },
+      "expect": {
+        "valid": false,
+        "errorCode": "TYPE_MISMATCH",
+        "errorField": "name"
+      }
+    },
+    {
+      "id": "val-blank-string-skips-bounds",
+      "description": "A blank text is no value, so a lower bound does not apply to it",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-types",
+          "entities": {
+            "Item": {
+              "fields": {
+                "name": "string >= 2"
+              }
+            }
+          }
+        },
+        "record": {
+          "name": ""
+        }
+      },
+      "expect": {
+        "valid": true
+      }
+    },
+    {
+      "id": "val-int-fraction",
+      "description": "A fraction in an int field is refused",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-types",
+          "entities": {
+            "Item": {
+              "fields": {
+                "count": "int"
+              }
+            }
+          }
+        },
+        "record": {
+          "count": 2.5
+        }
+      },
+      "expect": {
+        "valid": false,
+        "errorCode": "TYPE_MISMATCH",
+        "errorField": "count"
+      }
+    },
+    {
+      "id": "val-int-not-a-number",
+      "description": "Text that is not a number in an int field is refused",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-types",
+          "entities": {
+            "Item": {
+              "fields": {
+                "count": "int"
+              }
+            }
+          }
+        },
+        "record": {
+          "count": "many"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "errorCode": "TYPE_MISMATCH",
+        "errorField": "count"
+      }
+    },
+    {
+      "id": "val-int-beyond-safe-range",
+      "description": "An int outside the safe integer range is refused",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-types",
+          "entities": {
+            "Item": {
+              "fields": {
+                "count": "int"
+              }
+            }
+          }
+        },
+        "record": {
+          "count": 9007199254740993
+        }
+      },
+      "expect": {
+        "valid": false,
+        "errorCode": "TYPE_MISMATCH",
+        "errorField": "count"
+      }
+    },
+    {
+      "id": "val-int-written-as-string",
+      "description": "A whole number written as a string is the number it names, as a form sends it",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-types",
+          "entities": {
+            "Item": {
+              "fields": {
+                "count": "int >= 0"
+              }
+            }
+          }
+        },
+        "record": {
+          "count": "5"
+        }
+      },
+      "expect": {
+        "valid": true
+      }
+    },
+    {
+      "id": "val-int-string-bound",
+      "description": "The bounds apply to the number a string names",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-types",
+          "entities": {
+            "Item": {
+              "fields": {
+                "count": "int >= 0 <= 10"
+              }
+            }
+          }
+        },
+        "record": {
+          "count": "11"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "errorCode": "MAX_CONSTRAINT",
+        "errorField": "count"
+      }
+    },
+    {
+      "id": "val-float-wrong-type",
+      "description": "Text in a float field is refused",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-types",
+          "entities": {
+            "Item": {
+              "fields": {
+                "ratio": "float"
+              }
+            }
+          }
+        },
+        "record": {
+          "ratio": "x"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "errorCode": "TYPE_MISMATCH",
+        "errorField": "ratio"
+      }
+    },
+    {
+      "id": "val-bool-wrong-type",
+      "description": "A word in a bool field is refused",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-types",
+          "entities": {
+            "Item": {
+              "fields": {
+                "active": "bool"
+              }
+            }
+          }
+        },
+        "record": {
+          "active": "yes"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "errorCode": "TYPE_MISMATCH",
+        "errorField": "active"
+      }
+    },
+    {
+      "id": "val-bool-accepts-false",
+      "description": "false is a value of a bool field",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-types",
+          "entities": {
+            "Item": {
+              "fields": {
+                "active": "bool!"
+              }
+            }
+          }
+        },
+        "record": {
+          "active": false
+        }
+      },
+      "expect": {
+        "valid": true
+      }
+    },
+    {
+      "id": "val-email-invalid",
+      "description": "A text that is not an address is refused in an email field",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-types",
+          "entities": {
+            "Item": {
+              "fields": {
+                "contact": "email"
+              }
+            }
+          }
+        },
+        "record": {
+          "contact": "not-an-email"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "errorCode": "INVALID_FORMAT",
+        "errorField": "contact"
+      }
+    },
+    {
+      "id": "val-email-valid",
+      "description": "An address is accepted in an email field",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-types",
+          "entities": {
+            "Item": {
+              "fields": {
+                "contact": "email"
+              }
+            }
+          }
+        },
+        "record": {
+          "contact": "ada@example.com"
+        }
+      },
+      "expect": {
+        "valid": true
+      }
+    },
+    {
+      "id": "val-url-not-web",
+      "description": "A javascript: address is refused in a url field",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-types",
+          "entities": {
+            "Item": {
+              "fields": {
+                "site": "url"
+              }
+            }
+          }
+        },
+        "record": {
+          "site": "javascript:alert(1)"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "errorCode": "INVALID_FORMAT",
+        "errorField": "site"
+      }
+    },
+    {
+      "id": "val-url-without-scheme",
+      "description": "An address without a scheme is refused in a url field",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-types",
+          "entities": {
+            "Item": {
+              "fields": {
+                "site": "url"
+              }
+            }
+          }
+        },
+        "record": {
+          "site": "example.com"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "errorCode": "INVALID_FORMAT",
+        "errorField": "site"
+      }
+    },
+    {
+      "id": "val-url-valid",
+      "description": "An https address is accepted in a url field",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-types",
+          "entities": {
+            "Item": {
+              "fields": {
+                "site": "url"
+              }
+            }
+          }
+        },
+        "record": {
+          "site": "https://example.com/a?b=1"
+        }
+      },
+      "expect": {
+        "valid": true
+      }
+    },
+    {
+      "id": "val-uuid-invalid",
+      "description": "Text that is not a UUID is refused in a uuid field",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-types",
+          "entities": {
+            "Item": {
+              "fields": {
+                "token": "uuid"
+              }
+            }
+          }
+        },
+        "record": {
+          "token": "nope"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "errorCode": "INVALID_FORMAT",
+        "errorField": "token"
+      }
+    },
+    {
+      "id": "val-uuid-valid",
+      "description": "A UUID in the 8-4-4-4-12 shape is accepted",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-types",
+          "entities": {
+            "Item": {
+              "fields": {
+                "token": "uuid"
+              }
+            }
+          }
+        },
+        "record": {
+          "token": "123e4567-e89b-12d3-a456-426614174000"
+        }
+      },
+      "expect": {
+        "valid": true
+      }
+    },
+    {
+      "id": "val-blank-format-skipped",
+      "description": "A blank email is no value, so its format is not checked",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-types",
+          "entities": {
+            "Item": {
+              "fields": {
+                "contact": "email"
+              }
+            }
+          }
+        },
+        "record": {
+          "contact": ""
+        }
+      },
+      "expect": {
+        "valid": true
+      }
+    },
+    {
+      "id": "val-ref-is-a-key",
+      "description": "A reference holds the key of a record, so an object is refused",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-types",
+          "entities": {
+            "Item": {
+              "fields": {
+                "owner": "ref(Owner)"
+              }
+            },
+            "Owner": {
+              "fields": {
+                "name": "string"
+              }
+            }
+          }
+        },
+        "record": {
+          "owner": {
+            "id": "o-1"
+          }
+        }
+      },
+      "expect": {
+        "valid": false,
+        "errorCode": "TYPE_MISMATCH",
+        "errorField": "owner"
+      }
+    },
+    {
+      "id": "val-ref-key-accepted",
+      "description": "A reference holds the key of a record",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-types",
+          "entities": {
+            "Item": {
+              "fields": {
+                "owner": "ref(Owner)"
+              }
+            },
+            "Owner": {
+              "fields": {
+                "name": "string"
+              }
+            }
+          }
+        },
+        "record": {
+          "owner": "o-1"
+        }
+      },
+      "expect": {
+        "valid": true
+      }
+    },
+    {
+      "id": "val-list-not-an-array",
+      "description": "A text in a list field is refused",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-types",
+          "entities": {
+            "Item": {
+              "fields": {
+                "tags": "list<string>"
+              }
+            }
+          }
+        },
+        "record": {
+          "tags": "a,b"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "errorCode": "TYPE_MISMATCH",
+        "errorField": "tags"
+      }
+    },
+    {
+      "id": "val-list-element-type",
+      "description": "An element of the wrong type is named by its position",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-types",
+          "entities": {
+            "Item": {
+              "fields": {
+                "tags": "list<string>"
+              }
+            }
+          }
+        },
+        "record": {
+          "tags": [
+            "a",
+            2
+          ]
+        }
+      },
+      "expect": {
+        "valid": false,
+        "errorCode": "TYPE_MISMATCH",
+        "errorField": "tags.1"
+      }
+    },
+    {
+      "id": "val-list-too-few-items",
+      "description": "A list with fewer items than its lower bound is refused",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-types",
+          "entities": {
+            "Item": {
+              "fields": {
+                "tags": "list<string> >= 1"
+              }
+            }
+          }
+        },
+        "record": {
+          "tags": []
+        }
+      },
+      "expect": {
+        "valid": false,
+        "errorCode": "MIN_CONSTRAINT",
+        "errorField": "tags"
+      }
+    },
+    {
+      "id": "val-list-too-many-items",
+      "description": "A list with more items than its upper bound is refused",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-types",
+          "entities": {
+            "Item": {
+              "fields": {
+                "tags": "list<string> <= 2"
+              }
+            }
+          }
+        },
+        "record": {
+          "tags": [
+            "a",
+            "b",
+            "c"
+          ]
+        }
+      },
+      "expect": {
+        "valid": false,
+        "errorCode": "MAX_CONSTRAINT",
+        "errorField": "tags"
+      }
+    },
+    {
+      "id": "val-list-within-bounds",
+      "description": "A list within its item bounds is accepted",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-types",
+          "entities": {
+            "Item": {
+              "fields": {
+                "tags": "list<string> >= 1 <= 3"
+              }
+            }
+          }
+        },
+        "record": {
+          "tags": [
+            "a",
+            "b"
+          ]
+        }
+      },
+      "expect": {
+        "valid": true
+      }
     }
   ]
 }

@@ -35,6 +35,9 @@ export function embeddedTargetsOf(entities: Record<string, { embedded?: boolean 
   );
 }
 
+/** The types whose `min` and `max` bound a length in characters. */
+const TEXT_TYPES: ReadonlySet<string> = new Set(["string", "text", "email", "url"]);
+
 export function toJsonSchemaField(
   field: FieldDefinition,
   options: JsonSchemaFieldOptions
@@ -54,6 +57,13 @@ export function toJsonSchemaField(
     case "email":
       schema.type = "string";
       schema.format = "email";
+      break;
+    case "url":
+      // The engine accepts an http or https address and nothing else, so a link a form
+      // renders can never be `javascript:`. `format: uri` alone would allow every scheme.
+      schema.type = "string";
+      schema.format = "uri";
+      schema.pattern = "^https?://";
       break;
     case "date":
       schema.type = "string";
@@ -124,11 +134,19 @@ export function toJsonSchemaField(
       schema.type = "string";
   }
 
-  // A bound only means something to a number. On a string it would be an ignored
-  // keyword, so it is published rather than dropped.
+  // `min` and `max` bound what the type measures: a number's value, a text's length in code
+  // points (JSON Schema counts characters, so `minLength` agrees with the engine), a list's
+  // item count. Anywhere else (a decimal travels as a string, a date as text) a keyword would
+  // measure the wrong thing, so the bound is published as an annotation rather than dropped.
   if (schema.type === "number" || schema.type === "integer") {
     if (field.min !== undefined) schema.minimum = field.min;
     if (field.max !== undefined) schema.maximum = field.max;
+  } else if (TEXT_TYPES.has(type)) {
+    if (field.min !== undefined) schema.minLength = field.min;
+    if (field.max !== undefined) schema.maxLength = field.max;
+  } else if (schema.type === "array") {
+    if (field.min !== undefined) schema.minItems = field.min;
+    if (field.max !== undefined) schema.maxItems = field.max;
   } else {
     if (field.min !== undefined) schema["x-kerangka-min"] = field.min;
     if (field.max !== undefined) schema["x-kerangka-max"] = field.max;
@@ -157,6 +175,9 @@ export function toJsonSchemaField(
  */
 function isJsonValue(value: unknown): boolean {
   if (typeof value === "number" || typeof value === "boolean" || value === null) return true;
+  // A list default such as `[]` is a JSON value. An object is not taken the same way: an
+  // expression AST is an object, and the two cannot be told apart from the value alone.
+  if (Array.isArray(value)) return value.every(isJsonValue);
   if (typeof value !== "string") return false;
   const text = value.trim();
   if (text.startsWith('"') || text.startsWith("'")) return true;

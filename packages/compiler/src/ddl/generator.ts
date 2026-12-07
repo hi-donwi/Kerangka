@@ -60,6 +60,11 @@ export function formatSqlDefault(field: FieldDefinition, dialect: SQLDialect): s
     return dialect === "postgres" ? (field.default ? "TRUE" : "FALSE") : field.default ? "1" : "0";
   }
 
+  // A list or an object is stored as its JSON text, which is what the column holds.
+  if (typeof field.default === "object" && field.default !== null) {
+    return quoteSqlString(JSON.stringify(field.default));
+  }
+
   return String(field.default);
 }
 
