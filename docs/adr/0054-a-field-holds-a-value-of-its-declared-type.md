@@ -87,5 +87,6 @@ measure what the type measures.
   inclusive bound next to them for an `int`, a `decimal(p,s)` and a size, and refused with
   `INVALID_BOUND` for a `float` or a `decimal` without a scale. The model gains no exclusive bound.
 - The error codes are the engine's (`MIN_CONSTRAINT`, `MAX_CONSTRAINT`, `REQUIRED_FIELD`, ...).
-  `spec/semantics/errors.md` lists `REQUIRED` and `OUT_OF_RANGE`. Reconciling the two is out of
-  scope here; `INVALID_FORMAT` is added to that table.
+  `spec/semantics/errors.md` listed `REQUIRED` and `OUT_OF_RANGE`, which no engine emitted;
+  `INVALID_FORMAT` was added to that table here, and the rest of the table was brought to the
+  codes the engine emits afterwards, since a client already matches on those.
