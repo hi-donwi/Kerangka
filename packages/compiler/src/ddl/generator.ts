@@ -280,6 +280,15 @@ export class DDLGenerator {
         typeSql = isPg ? "JSONB" : "TEXT";
         break;
 
+      case "json":
+        typeSql = isPg ? "JSONB" : "TEXT";
+        break;
+
+      // A number stored as text sorts and compares as text, so `10` came before `9`.
+      case "float":
+        typeSql = isPg ? "DOUBLE PRECISION" : "REAL";
+        break;
+
       default:
         typeSql = isPg ? "TEXT" : "TEXT";
         break;

@@ -6,6 +6,7 @@
  */
 
 import { KIRDocument, toSnakeCase } from "@kerangka/compiler";
+import { calendarDate } from "./calendar-date.js";
 import {
   OutboxMessage,
   QueryFilter,
@@ -230,9 +231,16 @@ export class PostgresQueryBuilder {
     const values: any[] = [];
     let paramIndex = 1;
 
+    // The columns this statement sets itself. A caller that sends a whole record back, as the
+    // server does after merging a change into the stored one, holds them too, and PostgreSQL
+    // refuses a statement that assigns one column twice.
+    const assigned = new Set(["updated_at"]);
+    if (options?.actor?.id) assigned.add("updated_by");
+    if (options?.expectedVersion !== undefined) assigned.add("version");
+
     for (const [k, v] of Object.entries(patch)) {
       const colName = toSnakeCase(k);
-      if (colName === pkCol) continue;
+      if (colName === pkCol || assigned.has(colName)) continue;
       sets.push(`${colName} = $${paramIndex++}`);
       values.push(this.serializeValue(entityName, k, v));
     }
@@ -506,9 +514,11 @@ export class PostgresQueryBuilder {
   private serializeValue(entityName: string, fieldProp: string, val: unknown): unknown {
     if (val === null || val === undefined) return null;
     const fieldDef = this.kir?.entities[entityName]?.fields[fieldProp];
-    if (fieldDef?.type === "list" || typeof val === "object") {
-      return JSON.stringify(val);
-    }
+    // A JSON document and a list go in as JSON text, a string included: a `jsonb` column
+    // reads the text, so a bare `abc` would be refused.
+    if (fieldDef?.type === "json" || fieldDef?.type === "list") return JSON.stringify(val);
+    if (val instanceof Date) return fieldDef?.type === "date" ? calendarDate(val) : val.toISOString();
+    if (typeof val === "object") return JSON.stringify(val);
     return val;
   }
 }

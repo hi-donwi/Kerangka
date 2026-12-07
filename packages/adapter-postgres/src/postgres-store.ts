@@ -18,6 +18,7 @@ import {
   UniqueConstraintError,
   VersionConflictError,
 } from "@kerangka/ports";
+import { calendarDate } from "./calendar-date.js";
 import { PostgresQueryBuilder } from "./query-builder.js";
 
 export interface PostgresExecutor {
@@ -289,9 +290,23 @@ export class PostgresStore implements StorePort {
           ? tenantField
           : colName;
 
-      result[fieldProp] = val;
+      result[fieldProp] = decodeColumn(entity?.fields?.[fieldProp]?.type, val);
     }
 
     return result;
   }
+}
+
+/**
+ * A column value as the other stores hand it out. The `pg` driver turns a `date` into a `Date` at
+ * local midnight, which reads as the day before once it is written as UTC, and every update that
+ * sent the record back moved the field a day. Timestamps become the text they serialize to. A
+ * `float` in a table made before the column was `double precision` comes back as text.
+ */
+function decodeColumn(type: string | undefined, value: unknown): unknown {
+  if (value instanceof Date) return type === "date" ? calendarDate(value) : value.toISOString();
+  if (type === "float" && typeof value === "string" && value.trim() !== "" && Number.isFinite(Number(value))) {
+    return Number(value);
+  }
+  return value;
 }

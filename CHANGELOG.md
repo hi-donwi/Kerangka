@@ -62,6 +62,23 @@ All notable changes to this project are documented here. The format follows
   The table now describes them, including what `min` and `max` measure on a number, a string and
   a list. `PATTERN_MISMATCH` and `LIMIT_EXCEEDED` are marked reserved, since no engine emits them.
   No code changed.
+### Fixed
+- **An update works on PostgreSQL.** The server sends the whole record back after merging a
+  change into the stored one, so the statement assigned `updated_at` twice, which PostgreSQL
+  refuses: every `PUT` and every action that wrote a record answered `500`.
+- **A `date` stays the date that was stored.** The `pg` driver reads a `date` as midnight in
+  local time, which is the day before once written as UTC, so east of Greenwich each save moved
+  the field back a day. The PostgreSQL store now hands out a `date` as `YYYY-MM-DD` and
+  timestamps as ISO 8601 text, as the other stores do.
+- **`float` and `json` fields are a number and a document on PostgreSQL.** Both were `TEXT`
+  columns, so a `float` came back as text and sorted as text (`10` before `9`), and a `json` field
+  came back as the JSON text of what was sent. The DDL now makes them `DOUBLE PRECISION` and
+  `JSONB` (`REAL` and `TEXT` on SQLite). `initSchema` does not change a table that already exists,
+  and `kerangka db diff` compares two models, so it does not show this either. Change such a
+  column by hand, for example
+  `ALTER TABLE task ALTER COLUMN ratio TYPE DOUBLE PRECISION USING ratio::double precision;` and
+  `ALTER TABLE task ALTER COLUMN meta TYPE JSONB USING meta::jsonb;`. Until then a `float` held as
+  text is still read as a number, and a `json` field reads back as its JSON text.
 
 ## [0.1.11] - 2026-12-07
 
