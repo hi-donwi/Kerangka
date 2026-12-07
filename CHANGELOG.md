@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- **A field left blank in a form is stored as no value.** Only a date was. An optional `decimal`
+  left empty was refused with `INVALID_DECIMAL`, an optional `enum` with `INVALID_ENUM_VALUE`,
+  and an `int`, `float`, `bool`, `email`, `url`, `uuid`, `time` or `ref` kept an empty string,
+  which a typed PostgreSQL column refuses. The empty string is now read as `null` for all of
+  these; `string`, `text` and `json` fields keep it. A rule that compared one of these fields with
+  `""` has to compare it with `null`. Records already stored with `""` are not rewritten.
+- **A new form no longer starts an amount at `0`.** A required `decimal` that nobody typed into
+  was saved as zero. It now starts empty and is reported as required.
+- **A list in `/app` shows a whole number as one**, `5` where it showed `5.00`.
+
 ## [0.1.11] - 2026-12-07
 
 ### Changed

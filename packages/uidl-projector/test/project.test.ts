@@ -78,7 +78,7 @@ describe("RecipeProjector.list", () => {
 
     it("prints a target field as its own type does, and leaves out what is not a reference's field", () => {
       expect(columnsOf(screen).map((c) => `${c.key}:${c.format}`)).toEqual([
-        "author.name:text", "tag:text", "text:text", "author.born:date", "author.country:text", "tag.weight:number",
+        "author.name:text", "tag:text", "text:text", "author.born:date", "author.country:text", "tag.weight:integer",
       ]);
     });
 
@@ -578,5 +578,33 @@ describe("navigation for a viewer (ADR-0052)", () => {
     expect(navIds(projector.form("request-form", undefined, employee))).toEqual(["requests", "home"]);
     expect(navIds(projector.list("requests"))).toEqual(["approvals", "requests", "home"]);
     expect(DocumentSchema.safeParse(projector.list("requests", employee)).success).toBe(true);
+  });
+});
+
+describe("amounts and whole numbers", () => {
+  const kir = compile(JSON.stringify({
+    kerangka: "0.1", app: "amounts",
+    entities: { Item: { fields: { name: "string!", price: "decimal(12,2)!", fee: "decimal(12,2) = 5", quantity: "int", ratio: "float" } } },
+  }));
+  const projector = new RecipeProjector(kir);
+  const stateOf = (screen: Screen) => (screen as unknown as { state: Record<string, unknown> }).state;
+
+  it("starts a new form with an amount blank, not zero, unless the model gives it a default", () => {
+    const state = stateOf(projector.form("item-form"));
+    expect(state.price).toBe("");
+    expect(Number(state.fee)).toBe(5);
+  });
+
+  it("keeps a stored amount in an edit form, and starts one the record never held blank", () => {
+    const state = stateOf(projector.form("item-form", { id: "1", data: { name: "A", price: "12.50" } }));
+    expect(state.price).toBe("12.50");
+    const without = stateOf(projector.form("item-form", { id: "1", data: { name: "A" } }));
+    expect(without.price).toBe("");
+  });
+
+  it("shows a whole number without decimal places in a list", () => {
+    const table = find(root(projector.list("item-list")), (n) => n.type === "DataTable");
+    const columns = table?.props?.columns as Array<{ key: string; format: string }>;
+    expect(Object.fromEntries(columns.map((c) => [c.key, c.format]))).toMatchObject({ quantity: "integer", ratio: "number" });
   });
 });
