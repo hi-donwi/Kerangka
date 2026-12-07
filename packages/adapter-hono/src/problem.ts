@@ -39,6 +39,10 @@ export function getDefaultTitle(status: number, code: string): string {
       return "Invalid State Transition";
     case "VERSION_CONFLICT":
       return "Version Conflict";
+    case "REFERENCE_NOT_FOUND":
+      return "Reference Not Found";
+    case "REFERENCE_IN_USE":
+      return "Reference In Use";
     case "INVARIANT_VIOLATED":
       return "Domain Invariant Violated";
     case "IDEMPOTENCY_CONFLICT":
