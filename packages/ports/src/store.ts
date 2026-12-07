@@ -119,6 +119,29 @@ export class ReferenceConstraintError extends Error {
   }
 }
 
+/**
+ * A create or an update a store refused because a value is already taken: the key of the
+ * record, or a field the model declares `unique`.
+ *
+ * A store that enforces uniqueness, with a database constraint or with its own check, throws
+ * this instead of the driver's error, so a caller can answer with a client error ("that email
+ * is already used") rather than an internal one that carries the driver's wording.
+ */
+export class UniqueConstraintError extends Error {
+  readonly code = "UNIQUE_CONSTRAINT";
+  readonly entityName?: string;
+  /** The property that holds the value that is already taken: a `unique` field, or the entity key. */
+  readonly field?: string;
+
+  constructor(entityName?: string, field?: string, message?: string) {
+    const where = entityName && field ? `${entityName}.${field}` : (field ?? entityName ?? "The record");
+    super(message ?? `${where} must be unique: another record already has this value.`);
+    this.name = "UniqueConstraintError";
+    this.entityName = entityName;
+    this.field = field;
+  }
+}
+
 export class VersionConflictError extends Error {
   readonly code = "VERSION_CONFLICT";
   readonly entityName?: string;

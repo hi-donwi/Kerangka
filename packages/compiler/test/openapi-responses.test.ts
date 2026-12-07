@@ -11,8 +11,8 @@ describe("OpenAPI projection: the answers an operation can give", () => {
   const paths = generateOpenAPI(kir).paths as Record<string, Record<string, Operation>>;
   const statuses = (route: string, method: string) => Object.keys(paths[route]![method]!.responses);
 
-  it("declares the validation failure of a create as 422", () => {
-    expect(statuses("/api/invoice", "post")).toEqual(expect.arrayContaining(["201", "400", "403", "422"]));
+  it("declares the validation failure of a create as 422 and a repeated key or unique value as 409", () => {
+    expect(statuses("/api/invoice", "post")).toEqual(expect.arrayContaining(["201", "400", "403", "409", "422"]));
   });
 
   it("declares the refusals of an update: forbidden, version conflict and invalid input", () => {

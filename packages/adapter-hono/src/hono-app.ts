@@ -15,7 +15,7 @@ import {
   KIRDocument,
   McpToolDefinition,
   UIDLDocument,
-  declaredReferences,
+  declaredStoreRules,
 } from "@kerangka/compiler";
 import { ActorContext, Engine } from "@kerangka/engine-ts";
 import {
@@ -24,6 +24,7 @@ import {
   MemoryStore,
   ReferenceConstraintError,
   StorePort,
+  UniqueConstraintError,
   VersionConflictError,
   SchedulerPort,
   StoreScheduler,
@@ -136,6 +137,11 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     // A store that enforces references refuses a write that points at nothing, and a delete of a
     // record others point to. Both are the caller's request, not an internal fault, and the
     // message names only the entity and the record.
+    if (err instanceof UniqueConstraintError) {
+      return sendProblem(c, 409, "NOT_UNIQUE", err.message, [
+        { field: err.field, code: "NOT_UNIQUE", message: err.message },
+      ]);
+    }
     if (err instanceof ReferenceConstraintError) {
       return err.kind === "in-use"
         ? sendProblem(c, 409, "REFERENCE_IN_USE", err.message)
@@ -146,7 +152,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     return sendProblem(c, 500, "INTERNAL_ERROR", detail);
   });
 
-  const store = options.store ?? new MemoryStore(undefined, { references: declaredReferences(kir) });
+  const store = options.store ?? new MemoryStore(undefined, declaredStoreRules(kir));
   const engine = options.engine ?? new Engine(kir);
   const bus = options.bus;
   const connectors = options.connectors;

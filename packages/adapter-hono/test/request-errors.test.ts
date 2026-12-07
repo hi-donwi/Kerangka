@@ -134,3 +134,52 @@ describe("a request body that is not a JSON object", () => {
     expect(res.json.code).toBe("INPUT_INVALID");
   });
 });
+
+describe("keys and unique fields on the in-memory store", () => {
+  const unique = compile({
+    kerangka: "0.1",
+    app: "unique-errors",
+    entities: {
+      Contact: { fields: { code: "string! unique", email: "string unique", name: "string!" } },
+      Note: { fields: { title: "string!" } },
+    },
+  } as never);
+
+  it("answers a second record with the same key with 409 NOT_UNIQUE and keeps the first", async () => {
+    const app = createKerangkaHonoApp(unique, { devActor: { id: "dev", roles: [] } } as never);
+    expect((await send(app, "POST", "/api/Contact", { code: "ada", email: "ada@example.com", name: "Ada" })).status).toBe(201);
+
+    const again = await send(app, "POST", "/api/Contact", { code: "ada", email: "x@example.com", name: "Again" });
+    expect(again.status).toBe(409);
+    expect(again.contentType).toContain("application/problem+json");
+    expect(again.json.code).toBe("NOT_UNIQUE");
+    expect(again.json.title).toBe("Not Unique");
+    expect(again.json.errors).toEqual([expect.objectContaining({ field: "code", code: "NOT_UNIQUE" })]);
+    expect((await send(app, "GET", "/api/Contact/ada")).json.name).toBe("Ada");
+  });
+
+  it("answers a repeated unique field on a create and on an update with 409 NOT_UNIQUE", async () => {
+    const app = createKerangkaHonoApp(unique, { devActor: { id: "dev", roles: [] } } as never);
+    await send(app, "POST", "/api/Contact", { code: "ada", email: "ada@example.com", name: "Ada" });
+    await send(app, "POST", "/api/Contact", { code: "grace", email: "grace@example.com", name: "Grace" });
+
+    const created = await send(app, "POST", "/api/Contact", { code: "alan", email: "ada@example.com", name: "Alan" });
+    expect(created.status).toBe(409);
+    expect(created.json.errors).toEqual([expect.objectContaining({ field: "email" })]);
+
+    const updated = await send(app, "PUT", "/api/Contact/grace", { email: "ada@example.com" });
+    expect(updated.status).toBe(409);
+    expect(updated.json.code).toBe("NOT_UNIQUE");
+  });
+
+  it("keeps every record when ids are generated after a delete", async () => {
+    const app = createKerangkaHonoApp(unique, { devActor: { id: "dev", roles: [] } } as never);
+    const a = await send(app, "POST", "/api/Note", { title: "a" });
+    const b = await send(app, "POST", "/api/Note", { title: "b" });
+    await send(app, "DELETE", `/api/Note/${a.json.id}`);
+    const c = await send(app, "POST", "/api/Note", { title: "c" });
+    expect(c.json.id).not.toBe(b.json.id);
+    expect((await send(app, "GET", "/api/Note")).json.total).toBe(2);
+    expect((await send(app, "GET", `/api/Note/${b.json.id}`)).json.title).toBe("b");
+  });
+});
