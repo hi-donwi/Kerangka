@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- **`spec/semantics/errors.md` lists the field error codes the engine emits.** The table named
+  `REQUIRED` and `OUT_OF_RANGE`, which no engine emitted, while the engine answers
+  `REQUIRED_FIELD`, `MIN_CONSTRAINT` and `MAX_CONSTRAINT`, with `TYPE_MISMATCH`,
+  `INVALID_DECIMAL`, `INVALID_ENUM_VALUE` and `INVALID_FORMAT`, and clients already match on those.
+  The table now describes them, including what `min` and `max` measure on a number, a string and
+  a list. `PATTERN_MISMATCH` and `LIMIT_EXCEEDED` are marked reserved, since no engine emits them.
+  No code changed.
+
 ## [0.1.11] - 2026-12-07
 
 ### Changed

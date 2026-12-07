@@ -85,5 +85,6 @@ measure what the type measures.
 - Shorthand supports `>=` and `<=` only; `>` and `<`, which PLAN section 5.4 documents, still fail
   compilation. That is a separate fix.
 - The error codes are the engine's (`MIN_CONSTRAINT`, `MAX_CONSTRAINT`, `REQUIRED_FIELD`, ...).
-  `spec/semantics/errors.md` lists `REQUIRED` and `OUT_OF_RANGE`. Reconciling the two is out of
-  scope here; `INVALID_FORMAT` is added to that table.
+  `spec/semantics/errors.md` listed `REQUIRED` and `OUT_OF_RANGE`, which no engine emitted;
+  `INVALID_FORMAT` was added to that table here, and the rest of the table was brought to the
+  codes the engine emits afterwards, since a client already matches on those.
