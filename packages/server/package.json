@@ -1,6 +1,6 @@
 {
   "name": "@kerangka/server",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "description": "Zero-config development and API server for Kerangka models",
   "type": "module",
   "main": "./dist/index.js",
@@ -16,12 +16,12 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "@kerangka/adapter-hono": "0.1.10",
-    "@kerangka/adapter-sqlite": "0.1.10",
-    "@kerangka/compiler": "0.1.10",
-    "@kerangka/engine-ts": "0.1.10",
-    "@kerangka/ports": "0.1.10",
-    "@kerangka/uidl-projector": "0.1.10"
+    "@kerangka/adapter-hono": "0.1.11",
+    "@kerangka/adapter-sqlite": "0.1.11",
+    "@kerangka/compiler": "0.1.11",
+    "@kerangka/engine-ts": "0.1.11",
+    "@kerangka/ports": "0.1.11",
+    "@kerangka/uidl-projector": "0.1.11"
   },
   "license": "Apache-2.0",
   "files": [
