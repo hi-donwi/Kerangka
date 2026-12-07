@@ -261,12 +261,34 @@ export class ModelValidator {
       }
       return;
     }
+    // A bound the shorthand could not read stays in the type, and "Unknown type 'float > 0'"
+    // would send the author to the wrong place. When the word before the bound is no type
+    // either, that is the first thing to fix.
     const known = [...PRIMITIVE_TYPES, ...COMPOSITE_TYPES, ...this.model.valueTypes];
+    const boundAt = type.search(/(?:^|\s)(?:>=?|<=?)\s*\S/);
+    let unknown = type;
+    if (boundAt >= 0) {
+      const base = type.slice(0, boundAt).trim();
+      if (/^[A-Za-z_][\w:@/-]*$/.test(base) && !known.includes(base) && !this.entityNames.includes(base)) {
+        unknown = base;
+      } else {
+        this.report({
+          code: "INVALID_BOUND",
+          message: `Cannot read the bound in '${type}'`,
+          path,
+          hint:
+            "A field takes at most one lower bound (>= or >) and one upper bound (<= or <), each a plain number. " +
+            "> and < are read for int, string, text, list and decimal(p,s), whose values come in whole steps; " +
+            "for a float or a decimal without a scale, use >= and <=, or add a rule such as {\"check\": \"price > 0\"}.",
+        });
+        return;
+      }
+    }
     this.report({
       code: "UNKNOWN_TYPE",
-      message: `Unknown type '${type}'`,
+      message: `Unknown type '${unknown}'`,
       path,
-      hint: suggestion(type, known, "types"),
+      hint: suggestion(unknown, known, "types"),
     });
   }
 
