@@ -7,7 +7,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { compile } from "@kerangka/compiler";
+import { compile, declaredReferences } from "@kerangka/compiler";
 import { KerangkaServer } from "@kerangka/server";
 import { MemoryStore } from "@kerangka/ports";
 import { startStudio, type StudioHost } from "@kerangka/studio-server";
@@ -67,7 +67,7 @@ export async function devCommand(filePath: string, options: DevOptions = {}): Pr
     server = new KerangkaServer(kir, {
       port: options.port || 3000,
       host: options.host || "localhost",
-      store: new MemoryStore(),
+      store: new MemoryStore(undefined, { references: declaredReferences(kir) }),
       // A local playground drives guarded actions without a login: a request that names no
       // actor acts as one holding every role the model declares. `kerangka serve` never does.
       devActor: { id: "dev-user", roles: kir.roles ?? [] },

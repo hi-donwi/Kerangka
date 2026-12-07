@@ -15,6 +15,7 @@ import {
   generateUIDL,
   McpToolDefinition,
   UIDLDocument,
+  declaredReferences,
 } from "@kerangka/compiler";
 import {
   StorePort,
@@ -285,7 +286,7 @@ export class KerangkaServer {
     this.host = options.host || "localhost";
     this.quiet = options.quiet ?? false;
     this.enableSchedulerRunner = options.enableSchedulerRunner ?? false;
-    this.store = options.store || new MemoryStore();
+    this.store = options.store || new MemoryStore(undefined, { references: declaredReferences(kir) });
     this.connectors = options.connectors || new DefaultConnectors();
     this.scheduler = options.scheduler || new StoreScheduler(this.store);
     this.session = options.session ?? null;

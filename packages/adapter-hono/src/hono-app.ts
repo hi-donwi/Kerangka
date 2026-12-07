@@ -15,6 +15,7 @@ import {
   KIRDocument,
   McpToolDefinition,
   UIDLDocument,
+  declaredReferences,
 } from "@kerangka/compiler";
 import { ActorContext, Engine } from "@kerangka/engine-ts";
 import {
@@ -118,7 +119,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     return sendProblem(c, 500, "INTERNAL_ERROR", detail);
   });
 
-  const store = options.store ?? new MemoryStore();
+  const store = options.store ?? new MemoryStore(undefined, { references: declaredReferences(kir) });
   const engine = options.engine ?? new Engine(kir);
   const bus = options.bus;
   const connectors = options.connectors;
