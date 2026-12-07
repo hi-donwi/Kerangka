@@ -47,6 +47,9 @@ bounds are not evaluated for it.
   is reported at its position, such as `tags.1`.
 - An optional field that is absent, `null` or the empty string has no value: no type, format or
   bound is checked for it. `required` treats the empty string the same way.
+- The empty string is read as `null` before anything evaluates or stores it for `int`, `float`,
+  `decimal`, `bool`, `date`, `datetime`, `instant`, `time`, `email`, `url`, `uuid`, `enum` and
+  `ref`. A `string`, `text` or `json` field keeps it.
 
 ## 3. Composite and Complex Types
 

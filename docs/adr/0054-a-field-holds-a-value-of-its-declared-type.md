@@ -43,7 +43,9 @@ measure what the type measures.
    8-4-4-4-12 hexadecimal digits in either case. None of them is a full RFC parser.
 4. **Blank is no value.** An optional field that is absent, `null` or the empty string is not
    checked for type, format or bounds. A form sends an empty text for an empty box, and
-   `required` already treats it as missing.
+   `required` already treats it as missing. Where no value of the type is blank (numbers, `bool`,
+   the temporal types, `email`, `url`, `uuid`, `enum`, `ref`) it is stored as `null`, because a
+   typed database column refuses the empty string and two blanks in a unique field would collide.
 5. **Text that spells a number is read as the number.** A string that spells a whole number in an
    `int` field, or a number in a `float` field, is decoded before validation, so a form's
    `"7"` is stored as 7 and then bounded as a number. A string that is not a whole number is left

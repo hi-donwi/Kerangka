@@ -238,7 +238,8 @@ export class RecipeProjector {
     const sections = Array.isArray(declared.sections) ? (declared.sections as string[][]) : undefined;
     // The audit and tenant fields are the server's. A form shows one only when its sections name it.
     const fields = this.fieldsOf(view.entity, sections, declared.sectionTitles as string[] | undefined, record ? undefined : defaults)
-      .filter((field) => sections !== undefined || !isSystem(entity.fields[field.key]));
+      .filter((field) => sections !== undefined || !isSystem(entity.fields[field.key]))
+      .map(startingBlank);
     const meta: FormPageMeta = {
       name: view.entity,
       label: both(humanize(view.entity)),
@@ -614,6 +615,14 @@ export class ScreenNotFoundError extends Error {
 }
 
 /**
+ * The form recipe starts an amount without a default at `0`, so a required one left untouched was
+ * saved as zero and an optional one could not be left empty. It starts blank, as other inputs do.
+ */
+function startingBlank(field: FieldMeta): FieldMeta {
+  return field.widget === "Currency" && field.default === undefined ? { ...field, default: "" } : field;
+}
+
+/**
  * The std traits (`auditable`, `softDelete`, `tenantScoped`) mark the fields they add `system`:
  * the server keeps them. The flag is the compiler's output, not a key a model may write, so the
  * model's field type does not declare it.
@@ -813,6 +822,7 @@ export function fieldMeta(key: string, field: FieldDefinition, refLabel = "id"):
       return widget("Currency", { format: "number" });
     case "int":
     case "integer":
+      return widget("TextField", { format: "integer" });
     case "float":
       return widget("TextField", { format: "number" });
     case "date":
