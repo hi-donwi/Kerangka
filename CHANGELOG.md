@@ -6,6 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- **The Hono adapter answers a refused reference and a malformed body as the caller's mistake.**
+  `createKerangkaHonoApp` keeps the references of the model on its default in-memory store since
+  0.1.11, but only the Node server turned the refusal into an answer, so here a create or update
+  that pointed at a record that does not exist and a delete of a record that others still point to
+  both answered `500 INTERNAL_ERROR`. They now answer `422 REFERENCE_NOT_FOUND` and
+  `409 REFERENCE_IN_USE`, as `kerangka dev` and `kerangka serve` do, and so does an adapter given
+  a SQLite or PostgreSQL store. A request body that was not JSON used to read as `{}`: a create
+  answered `422` for the fields it seemed to lack, and an action ran as if it had been sent no
+  input. It now answers `400` with the code `INVALID_JSON`, or `INVALID_BODY` when the JSON is not
+  an object. An empty body is still an empty object.
+
 ## [0.1.11] - 2026-12-07
 
 ### Changed

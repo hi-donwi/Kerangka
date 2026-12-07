@@ -22,6 +22,7 @@ import {
   BusPort,
   ConnectorsPort,
   MemoryStore,
+  ReferenceConstraintError,
   StorePort,
   VersionConflictError,
   SchedulerPort,
@@ -53,6 +54,21 @@ function parseWhereParam(value: string | undefined): unknown {
 }
 
 /** Whom a screen is projected for: the actor's roles, which filter its navigation (ADR-0052). */
+/**
+ * A request the caller sent wrongly before any rule of the model applies: a body that is not JSON,
+ * or JSON that is not an object. It is answered 400, not 500 or 422, because nothing failed on
+ * the server and no rule of the model was broken.
+ */
+class BadRequestError extends Error {
+  readonly code: string;
+
+  constructor(message: string, code: string) {
+    super(message);
+    this.name = "BadRequestError";
+    this.code = code;
+  }
+}
+
 export interface ScreenViewer {
   roles: readonly string[];
 }
@@ -114,6 +130,17 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
   // without it, the query handler's own `catch` had to answer 422 for everything, which is how a
   // dangling import ended up described to the client as a malformed request.
   app.onError((err, c) => {
+    if (err instanceof BadRequestError) {
+      return sendProblem(c, 400, err.code, err.message);
+    }
+    // A store that enforces references refuses a write that points at nothing, and a delete of a
+    // record others point to. Both are the caller's request, not an internal fault, and the
+    // message names only the entity and the record.
+    if (err instanceof ReferenceConstraintError) {
+      return err.kind === "in-use"
+        ? sendProblem(c, 409, "REFERENCE_IN_USE", err.message)
+        : sendProblem(c, 422, "REFERENCE_NOT_FOUND", err.message);
+    }
     const detail =
       err instanceof QueryEvaluationError ? err.message : "The request could not be completed.";
     return sendProblem(c, 500, "INTERNAL_ERROR", detail);
@@ -240,8 +267,25 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     );
   }
 
+  /**
+   * The request body as an object. An empty body is an empty object, so a create with no body still
+   * answers 422 with the fields it lacks. A body that is not JSON, or JSON that is not an object,
+   * answers 400 (`INVALID_JSON`, `INVALID_BODY`); it used to read as `{}`, so a broken request
+   * looked like a rule of the model failing, and an action ran as if it had been sent no input.
+   */
   async function readJsonBody(c: Context): Promise<Record<string, unknown>> {
-    return (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const raw = await c.req.text();
+    if (!raw.trim()) return {};
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      throw new BadRequestError("The request body is not valid JSON.", "INVALID_JSON");
+    }
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new BadRequestError("The request body must be a JSON object.", "INVALID_BODY");
+    }
+    return parsed as Record<string, unknown>;
   }
 
   function toQueryOptionsSort(
@@ -349,7 +393,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
   app.get("/api/mcp/tools", (c) => c.json({ tools: mcpTools }));
 
   app.post("/api/mcp/call", async (c) => {
-    const body = await c.req.json().catch(() => ({}));
+    const body = await readJsonBody(c);
     const { name, arguments: toolArgs } = body as { name: string; arguments?: Record<string, unknown> };
 
     if (!name) {
