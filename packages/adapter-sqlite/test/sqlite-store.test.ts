@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { compile } from "@kerangka/compiler";
-import { ReferenceConstraintError } from "@kerangka/ports";
+import { ReferenceConstraintError, UniqueConstraintError } from "@kerangka/ports";
 import { createStoreTestKit } from "@kerangka/ports/test-kits";
 import { SqliteStore } from "../src/index.js";
 
@@ -210,11 +210,107 @@ describe("SQLite Store Adapter: references", () => {
 
   it("leaves every other constraint error as it was", async () => {
     const store = await storeWithCustomer();
-    const err = await store
-      .create("Customer", { id: "cust-1", name: "Again", email: "again@acme.example" })
-      .catch((e: unknown) => e);
+    // A required reference left out is a NOT NULL violation: not a reference to nothing, not a repeat.
+    const err = await store.create("Invoice", { number: "INV-9", dueDate: "2026-02-01" }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(Error);
     expect(err).not.toBeInstanceOf(ReferenceConstraintError);
-    expect((err as Error).message).toMatch(/UNIQUE constraint failed/);
+    expect(err).not.toBeInstanceOf(UniqueConstraintError);
+    expect((err as Error).message).toMatch(/NOT NULL constraint failed/);
+  });
+});
+
+describe("SQLite Store Adapter: keys and unique fields", () => {
+  const model = {
+    kerangka: "0.1",
+    app: "unique-keys",
+    entities: {
+      Contact: { fields: { code: "string! unique", email: "string unique", contactName: "string unique" } },
+      Note: { fields: { id: "string!", title: "string unique" } },
+    },
+  } as never;
+
+  /** The table is built from the first record, as it is when nobody ran `initSchema`. */
+  async function fromData() {
+    const store = new SqliteStore({ kir: compile(model) });
+    await store.create("Contact", { code: "ada", email: "ada@example.com", contactName: "Ada" });
+    await store.create("Note", { id: "n1", title: "first" });
+    return store;
+  }
+
+  /** The table comes from the DDL, which declares the unique columns itself. */
+  async function fromSchema() {
+    const store = new SqliteStore({ kir: compile(model) });
+    store.initSchema();
+    await store.create("Contact", { code: "ada", email: "ada@example.com", contactName: "Ada" });
+    await store.create("Note", { id: "n1", title: "first" });
+    return store;
+  }
+
+  async function refusal(run: () => Promise<unknown>): Promise<UniqueConstraintError> {
+    const err = await run().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(UniqueConstraintError);
+    return err as UniqueConstraintError;
+  }
+
+  for (const [label, build] of [
+    ["a table built from data", fromData],
+    ["a table built from the DDL", fromSchema],
+  ] as const) {
+    describe(label, () => {
+      it("refuses a second record with the same key and names the key", async () => {
+        const store = await build();
+        const err = await refusal(() => store.create("Contact", { code: "ada", email: "other@example.com" }));
+        expect(err.entityName).toBe("Contact");
+        expect(err.field).toBe("code");
+        expect((await store.find("Contact")).total).toBe(1);
+      });
+
+      it("refuses a second record with the same id when the key is id", async () => {
+        const store = await build();
+        const err = await refusal(() => store.create("Note", { id: "n1", title: "second" }));
+        expect(err.field).toBe("id");
+      });
+
+      it("refuses a create that repeats a unique field", async () => {
+        const store = await build();
+        const err = await refusal(() => store.create("Contact", { code: "grace", email: "ada@example.com" }));
+        expect(err.field).toBe("email");
+        expect(await store.get("Contact", "grace")).toBeNull();
+      });
+
+      it("names the property, not the column, of a unique field", async () => {
+        const store = await build();
+        const err = await refusal(() => store.create("Contact", { code: "grace", contactName: "Ada" }));
+        expect(err.field).toBe("contactName");
+      });
+
+      it("refuses an update that takes a value another record holds", async () => {
+        const store = await build();
+        await store.create("Contact", { code: "grace", email: "grace@example.com" });
+        const err = await refusal(() => store.update("Contact", "grace", { email: "ada@example.com" }));
+        expect(err.field).toBe("email");
+        expect((await store.get("Contact", "grace"))?.email).toBe("grace@example.com");
+      });
+
+      it("accepts an update that keeps the value the record already has", async () => {
+        const store = await build();
+        const updated = await store.update("Contact", "ada", { email: "ada@example.com", contactName: "Ada L." });
+        expect(updated.contactName).toBe("Ada L.");
+      });
+
+      it("lets a value go once the record that held it is deleted", async () => {
+        const store = await build();
+        await store.delete("Contact", "ada");
+        await expect(store.create("Contact", { code: "grace", email: "ada@example.com" })).resolves.toBeTruthy();
+      });
+    });
+  }
+
+  it("lets any number of records leave a unique field empty", async () => {
+    const store = await fromData();
+    await store.create("Contact", { code: "c2" });
+    await store.create("Contact", { code: "c3", email: "" });
+    await store.create("Contact", { code: "c4", email: null });
+    expect((await store.find("Contact")).total).toBe(4);
   });
 });

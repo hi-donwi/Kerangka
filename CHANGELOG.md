@@ -6,7 +6,35 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- **A key or a `unique` field cannot be taken twice, on every store, and the answer is
+  `409 NOT_UNIQUE`.** A second record with the key of one that exists, or a value another record
+  already holds in a `unique` field, now answers `409` with the code `NOT_UNIQUE` and the field
+  named in `errors`, on a create and on an update, whichever store is behind the server. A new
+  `UniqueConstraintError` in `@kerangka/ports` is what a store throws; `kerangka dev`,
+  `kerangka serve`, the Node server and the Hono adapter turn it into the answer, and the OpenAPI
+  document declares `409` on a create. The PostgreSQL adapter maps `23505`, SQLite maps its
+  primary key and `UNIQUE` errors, and SQLite also asks before it writes, because a table built
+  from the first record has no `UNIQUE` column to refuse a repeat. The in-memory store takes
+  `uniques` and `keys` options for this, and `declaredStoreRules(kir)` in `@kerangka/compiler`
+  derives them with the references, so `new MemoryStore(undefined, declaredStoreRules(kir))` holds
+  a model to what a database would. A blank is no value, so any number of records may leave a
+  `unique` field empty, and a soft deleted record keeps its values, as its row does.
+- **The in-memory store keeps a record under its declared key.** A model whose key is not `id`,
+  such as the first `unique` field, which the compiler makes the key, stored its records under a
+  counter, so a `ref` to the entity could not point at the key as it does on SQLite and
+  PostgreSQL. A record is now stored, looked up and referenced by the value it has in its key, and
+  `id` is that value. A model whose key is `id` is unchanged.
+
 ### Fixed
+- **Creating a record no longer replaces another.** On the in-memory store a second create with
+  an `id` that existed replaced the record and answered `201`, and an id the store generated came
+  from the number of records, so after a delete it repeated the id of a record that was still
+  there and overwrote it. Generated ids now count up and are never handed out twice. The Node
+  server named a record created without a key from the clock, so two creates in the same
+  millisecond could get the same one; it now uses a random identifier. On SQLite a repeated key
+  was an `INTERNAL_ERROR`, and a `unique` field was not enforced at all when the table had been
+  built from data.
 - **The Hono adapter answers a refused reference and a malformed body as the caller's mistake.**
   `createKerangkaHonoApp` keeps the references of the model on its default in-memory store since
   0.1.11, but only the Node server turned the refusal into an answer, so here a create or update

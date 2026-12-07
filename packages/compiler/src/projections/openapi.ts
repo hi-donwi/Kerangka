@@ -160,6 +160,7 @@ export class OpenAPIGenerator {
               "400": { $ref: "#/components/responses/ProblemResponse" },
               "401": { $ref: "#/components/responses/ProblemResponse" },
               "403": { $ref: "#/components/responses/ProblemResponse" },
+              "409": { $ref: "#/components/responses/ProblemResponse" },
               "422": { $ref: "#/components/responses/ProblemResponse" }
             }
           }

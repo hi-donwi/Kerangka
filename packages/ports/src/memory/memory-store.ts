@@ -13,6 +13,7 @@ import {
   ReferenceConstraintError,
   StorePort,
   TimerEntry,
+  UniqueConstraintError,
   VersionConflictError,
 } from "../store.js";
 
@@ -85,6 +86,12 @@ export interface MemoryStoreReference {
   readonly target: string;
 }
 
+/** A field whose value no other record of the entity may hold. The shape of `DeclaredUnique` in `@kerangka/compiler`. */
+export interface MemoryStoreUnique {
+  readonly entity: string;
+  readonly field: string;
+}
+
 export interface MemoryStoreOptions {
   /**
    * References to enforce, as a database would with foreign keys: a create or an update that
@@ -93,6 +100,18 @@ export interface MemoryStoreOptions {
    * seeds records in any order keeps working.
    */
   references?: readonly MemoryStoreReference[];
+  /**
+   * Fields that are `unique`: a create or an update that gives a field a value another record
+   * of the entity already holds throws `UniqueConstraintError`, as a `UNIQUE` column would. A
+   * soft deleted record keeps its values, as it keeps its row.
+   */
+  uniques?: readonly MemoryStoreUnique[];
+  /**
+   * The property that is the key of each entity, by entity name. A record is stored under the
+   * value it has there, so a reference to the entity points at that value, as it does in a
+   * database whose primary key is that column. Without it the key is `id`.
+   */
+  keys?: Readonly<Record<string, string>>;
 }
 
 /** A blank is how a form, or a record read back, says "no reference". */
@@ -109,6 +128,10 @@ export class MemoryStore implements StorePort {
 
   private readonly outgoing = new Map<string, MemoryStoreReference[]>();
   private readonly incoming = new Map<string, MemoryStoreReference[]>();
+  private readonly uniqueFields = new Map<string, string[]>();
+  private readonly keyFields = new Map<string, string>();
+  /** The last number handed out as a generated id, by entity, so a deleted id is not handed out again. */
+  private readonly generated = new Map<string, number>();
 
   constructor(
     initialData?: Map<string, Map<string | number, Record<string, unknown>>>,
@@ -118,6 +141,10 @@ export class MemoryStore implements StorePort {
       this.outgoing.set(rule.entity, [...(this.outgoing.get(rule.entity) ?? []), rule]);
       this.incoming.set(rule.target, [...(this.incoming.get(rule.target) ?? []), rule]);
     }
+    for (const rule of options?.uniques ?? []) {
+      this.uniqueFields.set(rule.entity, [...(this.uniqueFields.get(rule.entity) ?? []), rule.field]);
+    }
+    for (const [entity, key] of Object.entries(options?.keys ?? {})) this.keyFields.set(entity, key);
     this.data = initialData ?? new Map();
     for (const entityName of this.data.keys()) this.rebuildIndexes(entityName);
   }
@@ -238,8 +265,12 @@ export class MemoryStore implements StorePort {
     const table = this.data.get(entityName)!;
 
     const data: Record<string, unknown> = structuredClone(record);
-    const id = String(data.id ?? data.sku ?? data.number ?? table.size + 1);
+    const keyField = this.keyFields.get(entityName);
+    const given = keyField !== undefined ? (data[keyField] ?? data.id) : (data.id ?? data.sku ?? data.number);
+    const id = isBlank(given) ? this.generateId(entityName, table) : String(given);
+    if (table.has(id)) throw new UniqueConstraintError(entityName, keyField ?? "id");
     data.id = id;
+    this.assertUnique(entityName, id, data);
     this.assertTargetsExist(entityName, id, data);
 
     if (options?.tenantId) {
@@ -290,6 +321,7 @@ export class MemoryStore implements StorePort {
     if (existing.version !== undefined) {
       updated.version = patch.version !== undefined ? Number(patch.version) : Number(existing.version) + 1;
     }
+    this.assertUnique(entityName, String(id), updated, existing);
     this.assertTargetsExist(entityName, String(id), updated, existing);
 
     this.data.get(entityName)!.set(String(id), updated);
@@ -339,6 +371,40 @@ export class MemoryStore implements StorePort {
       this.outbox = outboxClone;
       this.timers = timersClone;
       throw err;
+    }
+  }
+
+  /**
+   * The next id for a record that came without a key: the lowest number above every one handed
+   * out before that no record holds. Counting the records would hand out the id of a record
+   * that is still there once an earlier one has been deleted.
+   */
+  private generateId(entityName: string, table: Map<string | number, Record<string, unknown>>): string {
+    let next = Math.max(this.generated.get(entityName) ?? 0, table.size) + 1;
+    while (table.has(String(next))) next += 1;
+    this.generated.set(entityName, next);
+    return String(next);
+  }
+
+  /**
+   * Refuses a record that gives a `unique` field a value another record holds. On an update only
+   * a field that changed is checked, as a database checks a constraint only when its column is
+   * written. A blank is no value, so any number of records may leave the field empty.
+   */
+  private assertUnique(
+    entityName: string,
+    recordId: string,
+    record: Record<string, unknown>,
+    before?: Record<string, unknown>
+  ): void {
+    for (const field of this.uniqueFields.get(entityName) ?? []) {
+      const value = record[field];
+      if (isBlank(value) || typeof value === "object") continue;
+      if (before && before[field] === value) continue;
+      const holders = this.indexes.get(entityName)?.get(field)?.get(indexKey(value));
+      if (holders && [...holders].some((holder) => String(holder) !== recordId)) {
+        throw new UniqueConstraintError(entityName, field);
+      }
     }
   }
 

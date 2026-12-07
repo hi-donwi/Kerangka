@@ -15,6 +15,7 @@ import {
   type ReferenceConstraintKind,
   StorePort,
   TimerEntry,
+  UniqueConstraintError,
   VersionConflictError,
 } from "@kerangka/ports";
 import { PostgresQueryBuilder } from "./query-builder.js";
@@ -26,6 +27,8 @@ export interface PostgresExecutor {
 
 /** The SQLSTATE PostgreSQL reports for a foreign key violation (`foreign_key_violation`). */
 const PG_FOREIGN_KEY_VIOLATION = "23503";
+/** The SQLSTATE PostgreSQL reports for a primary key or `UNIQUE` violation (`unique_violation`). */
+const PG_UNIQUE_VIOLATION = "23505";
 
 export interface PostgresStoreOptions {
   executor: PostgresExecutor;
@@ -121,7 +124,7 @@ export class PostgresStore implements StorePort {
    * on an insert or an update is a reference to a record that is not there; one on a delete is a
    * record that is still referenced. Every other error goes through unchanged.
    */
-  private async guardReference<R>(
+  private async guardWrite<R>(
     kind: ReferenceConstraintKind,
     entityName: string,
     recordId: string | number | undefined,
@@ -130,11 +133,28 @@ export class PostgresStore implements StorePort {
     try {
       return await run();
     } catch (err) {
-      if ((err as { code?: string } | null)?.code === PG_FOREIGN_KEY_VIOLATION) {
+      const code = (err as { code?: string } | null)?.code;
+      if (code === PG_FOREIGN_KEY_VIOLATION) {
         throw new ReferenceConstraintError(kind, entityName, recordId === undefined ? undefined : String(recordId));
+      }
+      if (code === PG_UNIQUE_VIOLATION) {
+        throw new UniqueConstraintError(entityName, this.violatedProperty(entityName, err));
       }
       throw err;
     }
+  }
+
+  /**
+   * The property a unique violation is about. PostgreSQL names the column in the error's detail,
+   * `Key (email)=(a@b.c) already exists.`; when that cannot be read the key is the best answer.
+   */
+  private violatedProperty(entityName: string, err: unknown): string {
+    const key = this.kir?.entities[entityName]?.key ?? "id";
+    const detail = (err as { detail?: unknown } | null)?.detail;
+    const column = typeof detail === "string" ? /^Key \(([^)=]+?)\)=/.exec(detail)?.[1]?.replace(/"/g, "") : undefined;
+    if (!column || column === toSnakeCase(key)) return key;
+    const fields = Object.keys(this.kir?.entities[entityName]?.fields ?? {});
+    return fields.find((field) => toSnakeCase(field) === column) ?? column;
   }
 
   async create<T = Record<string, unknown>>(
@@ -143,7 +163,7 @@ export class PostgresStore implements StorePort {
     options?: { tenantId?: string; actor?: { id?: string } }
   ): Promise<T> {
     const q = this.builder.buildInsert(entityName, record, options);
-    const res = await this.guardReference("missing-target", entityName, record.id as string | number | undefined, () =>
+    const res = await this.guardWrite("missing-target", entityName, record.id as string | number | undefined, () =>
       this.executor.query<Record<string, unknown>>(q.sql, q.values)
     );
     const row = res.rows[0];
@@ -157,7 +177,7 @@ export class PostgresStore implements StorePort {
     options?: { tenantId?: string; actor?: { id?: string }; expectedVersion?: number }
   ): Promise<T> {
     const q = this.builder.buildUpdate(entityName, id, patch, options);
-    const res = await this.guardReference("missing-target", entityName, id, () =>
+    const res = await this.guardWrite("missing-target", entityName, id, () =>
       this.executor.query<Record<string, unknown>>(q.sql, q.values)
     );
     const row = res.rows[0];
@@ -185,7 +205,7 @@ export class PostgresStore implements StorePort {
     options?: { tenantId?: string; soft?: boolean; actor?: { id?: string } }
   ): Promise<boolean> {
     const q = this.builder.buildDelete(entityName, id, options);
-    await this.guardReference("in-use", entityName, id, () => this.executor.query(q.sql, q.values));
+    await this.guardWrite("in-use", entityName, id, () => this.executor.query(q.sql, q.values));
     return true;
   }
 
