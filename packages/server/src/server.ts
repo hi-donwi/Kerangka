@@ -236,6 +236,20 @@ function withOperationalRoutes(
   };
 }
 
+/**
+ * A request the caller sent wrongly before any rule of the model applies: a body that is not JSON,
+ * or JSON that is not an object. It is answered 400, not 500, because nothing failed on the server.
+ */
+class BadRequestError extends Error {
+  readonly code: string;
+
+  constructor(message: string, code: string) {
+    super(message);
+    this.name = "BadRequestError";
+    this.code = code;
+  }
+}
+
 export class KerangkaServer {
   readonly kir: KIRDocument;
   readonly port: number;
@@ -333,6 +347,10 @@ export class KerangkaServer {
             } else {
               this.sendProblem(res, 422, "Reference Not Found", err.message, "REFERENCE_NOT_FOUND");
             }
+            return;
+          }
+          if (err instanceof BadRequestError) {
+            this.sendProblem(res, 400, "Bad Request", err.message, err.code);
             return;
           }
           const message = err instanceof Error ? err.message : String(err);
@@ -517,7 +535,7 @@ export class KerangkaServer {
       }
 
       if (method === "POST") {
-        const body = await this.readJsonBody(req);
+        const body = await this.readJsonObject(req);
         if (!this.authorize(res, entityName, "create", actor, body)) return;
 
         // Validation
@@ -591,7 +609,7 @@ export class KerangkaServer {
       }
 
       if (method === "PUT") {
-        const body = await this.readJsonBody(req);
+        const body = await this.readJsonObject(req);
         const existing = await this.store.get<Record<string, unknown>>(entityName, id, { tenantId });
         if (!existing) {
           this.sendProblem(res, 404, "Not Found", `${entityName} with id '${id}' not found.`, "NOT_FOUND");
@@ -669,7 +687,7 @@ export class KerangkaServer {
       const actionName = parts[3] || "";
 
       if (method === "POST") {
-        const body = (await this.readJsonBody(req).catch(() => ({}))) || {};
+        const body = await this.readJsonObject(req);
         const existing = await this.store.get<Record<string, unknown>>(entityName, id, { tenantId });
         if (!existing) {
           this.sendProblem(res, 404, "Not Found", `${entityName} with id '${id}' not found.`, "NOT_FOUND");
@@ -1256,7 +1274,7 @@ export class KerangkaServer {
   }
 
   private async handleMcpCallRoute({ req, res }: OperationalContext): Promise<void> {
-    const body = await this.readJsonBody(req);
+    const body = await this.readJsonObject(req);
     this.sendJson(res, 200, await this.handleMcpCall(body));
   }
 
@@ -1278,7 +1296,7 @@ export class KerangkaServer {
     const action = route.path.endsWith("/nack") ? "nack" : "ack";
     const id = decodeURIComponent(params[0] ?? "");
     // Read for the `nack` reason only; an empty body is `{}`, so `ack` needs no read.
-    const body = action === "nack" ? await this.readJsonBody(req) : {};
+    const body = action === "nack" ? await this.readJsonObject(req) : {};
     const entry =
       action === "ack"
         ? session!.ack(id)
@@ -1295,7 +1313,7 @@ export class KerangkaServer {
   ): Promise<void> {
     const action = route.path.endsWith("/nack") ? "nack" : "ack";
     const id = decodeURIComponent(params[0] ?? "");
-    const body = action === "nack" ? await this.readJsonBody(req) : {};
+    const body = action === "nack" ? await this.readJsonObject(req) : {};
     const entry =
       action === "ack"
         ? session!.ackEffect(id)
@@ -1493,11 +1511,20 @@ export class KerangkaServer {
         try {
           resolve(JSON.parse(data));
         } catch {
-          reject(new Error("Invalid JSON body"));
+          reject(new BadRequestError("The request body is not valid JSON.", "INVALID_JSON"));
         }
       });
       req.on("error", reject);
     });
+  }
+
+  /** The body as an object: what every route that reads fields from it needs. */
+  private async readJsonObject(req: http.IncomingMessage): Promise<Record<string, any>> {
+    const body = await this.readJsonBody(req);
+    if (body === null || typeof body !== "object" || Array.isArray(body)) {
+      throw new BadRequestError("The request body must be a JSON object.", "INVALID_BODY");
+    }
+    return body;
   }
 
   private renderPlaygroundHtml(): string {

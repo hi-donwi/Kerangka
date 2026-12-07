@@ -159,7 +159,8 @@ export class OpenAPIGenerator {
               },
               "400": { $ref: "#/components/responses/ProblemResponse" },
               "401": { $ref: "#/components/responses/ProblemResponse" },
-              "403": { $ref: "#/components/responses/ProblemResponse" }
+              "403": { $ref: "#/components/responses/ProblemResponse" },
+              "422": { $ref: "#/components/responses/ProblemResponse" }
             }
           }
         };
@@ -246,7 +247,10 @@ export class OpenAPIGenerator {
                 }
               },
               "400": { $ref: "#/components/responses/ProblemResponse" },
-              "404": { $ref: "#/components/responses/ProblemResponse" }
+              "403": { $ref: "#/components/responses/ProblemResponse" },
+              "404": { $ref: "#/components/responses/ProblemResponse" },
+              "409": { $ref: "#/components/responses/ProblemResponse" },
+              "422": { $ref: "#/components/responses/ProblemResponse" }
             }
           },
           delete: {
@@ -255,7 +259,9 @@ export class OpenAPIGenerator {
             tags: [entityName],
             responses: {
               "204": { description: `${entityName} deleted successfully` },
-              "404": { $ref: "#/components/responses/ProblemResponse" }
+              "403": { $ref: "#/components/responses/ProblemResponse" },
+              "404": { $ref: "#/components/responses/ProblemResponse" },
+              "409": { $ref: "#/components/responses/ProblemResponse" }
             }
           }
         };
@@ -290,7 +296,8 @@ export class OpenAPIGenerator {
                   },
                   "400": { $ref: "#/components/responses/ProblemResponse" },
                   "403": { $ref: "#/components/responses/ProblemResponse" },
-                  "404": { $ref: "#/components/responses/ProblemResponse" }
+                  "404": { $ref: "#/components/responses/ProblemResponse" },
+                  "422": { $ref: "#/components/responses/ProblemResponse" }
                 }
               }
             };
@@ -343,7 +350,9 @@ export class OpenAPIGenerator {
                     }
                   },
                   "400": { $ref: "#/components/responses/ProblemResponse" },
-                  "403": { $ref: "#/components/responses/ProblemResponse" }
+                  "403": { $ref: "#/components/responses/ProblemResponse" },
+                  "404": { $ref: "#/components/responses/ProblemResponse" },
+                  "422": { $ref: "#/components/responses/ProblemResponse" }
                 }
               }
             };

@@ -20,6 +20,20 @@ All notable changes to this project are documented here. The format follows
   `{ references: declaredReferences(kir) }` as its second argument to enforce a model's
   references. `@kerangka/compiler` exports `declaredReferences`.
 
+### Fixed
+- **A request body that is not a JSON object is answered `400`, not `500`.** Invalid JSON reached
+  the catch around every request as a plain error and answered `500 INTERNAL_ERROR` ("Invalid
+  JSON body"), and a JSON string, number, array or `null` as the body answered `500` with a raw
+  JavaScript message. Both are now `400 Bad Request` as `application/problem+json`, with the code
+  `INVALID_JSON` or `INVALID_BODY`. An empty body is still an empty object, so a create with no
+  body still answers `422` with the missing fields. An action whose body was not valid JSON used
+  to run as if it had been sent no input at all; it now answers `400` and does not run.
+- **The OpenAPI document declares the answers the server gives.** A create declared `400`, `401`
+  and `403` and an update `400` and `404`, while the server answers `422` for input that fails the
+  model's rules and `409` for a version conflict or a record still in use. A create now declares
+  `422`, an update `403`, `409` and `422`, a delete `403` and `409`, and every action `404` and
+  `422`. The additions only describe answers that were already given.
+
 ## [0.1.10] - 2026-12-06
 
 ### Fixed
