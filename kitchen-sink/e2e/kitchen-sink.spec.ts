@@ -1,4 +1,10 @@
 import { expect, test } from "@playwright/test";
+import manifest from "../../samples/manifest.json" with { type: "json" };
+import docsRelease from "../../docs-site/release.json" with { type: "json" };
+
+const approvalSample = manifest.find((sample) => sample.id === "approval");
+if (!approvalSample) throw new Error("Approval sample is missing from samples/manifest.json");
+const approvalDocsHref = new URL(approvalSample.docsPath, docsRelease.site).href;
 
 const SAMPLES = 3;
 const JS_BUDGET_BYTES = 400 * 1024;
@@ -34,9 +40,9 @@ test.describe("kitchen sink execution", () => {
     await expect(nav.getByRole("button")).toHaveCount(SAMPLES);
 
     await expect(page.locator("section.sample h2")).toHaveText("Expense Approval");
-    await expect(page.getByRole("link", { name: "/Kerangka/docs/v0.1.1/reference/samples/" })).toHaveAttribute(
+    await expect(page.getByRole("link", { name: approvalSample.docsPath, exact: true })).toHaveAttribute(
       "href",
-      "https://hi-donwi.github.io/Kerangka/docs/v0.1.1/reference/samples/",
+      approvalDocsHref,
     );
     await expect(page.getByRole("link", { name: "samples/approval/expense-approval.kerangka.json" })).toHaveAttribute(
       "href",
