@@ -28,7 +28,10 @@ function compareValues(left: unknown, right: unknown): number {
   if (left === right) return 0;
   if (left === undefined || left === null) return -1;
   if (right === undefined || right === null) return 1;
-  return left > right ? 1 : -1;
+  if (typeof left === "number" && typeof right === "number") return left - right;
+  const leftText = String(left ?? "");
+  const rightText = String(right ?? "");
+  return leftText < rightText ? -1 : leftText > rightText ? 1 : 0;
 }
 
 function predicateValue(node: unknown, record: Record<string, unknown>): unknown {
@@ -39,41 +42,55 @@ function predicateValue(node: unknown, record: Record<string, unknown>): unknown
   return node;
 }
 
+function samePrimitiveType(left: unknown, right: unknown): boolean {
+  if (left === null || left === undefined || right === null || right === undefined) {
+    return left === right;
+  }
+  return typeof left === typeof right && typeof left !== "object";
+}
+
 function matchesPredicate(node: unknown, record: Record<string, unknown>): boolean {
   if (!Array.isArray(node) || node.length === 0) return true;
   const [operator, ...args] = node;
   if (operator === "and") return args.every((branch) => matchesPredicate(branch, record));
-  if (operator === "or") return args.some((branch) => matchesPredicate(branch, record));
-  if (operator === "not") return !matchesPredicate(args[0], record);
+  // A disjunction or negation is left to the adapter's full evaluator. Returning true is a
+  // superset; pushing either by accident could remove rows that a branch or negated predicate
+  // needs. See ADR-0039.
+  if (operator === "or" || operator === "not") return true;
 
   const left = predicateValue(args[0], record);
   const right = predicateValue(args[1], record);
   switch (operator) {
-    case "==": return left === right || (left !== undefined && right !== undefined && String(left) === String(right));
-    case "!=": return left !== right && String(left) !== String(right);
-    case "<": return compareValues(left, right) < 0;
-    case "<=": return compareValues(left, right) <= 0;
-    case ">": return compareValues(left, right) > 0;
-    case ">=": return compareValues(left, right) >= 0;
-    case "in": return Array.isArray(right) && right.some((value) => String(value) === String(left));
-    case "between": return Array.isArray(right) && right.length === 2 && compareValues(left, right[0]) >= 0 && compareValues(left, right[1]) <= 0;
-    case "like": return String(left ?? "").toLowerCase().includes(String(right ?? "").toLowerCase());
+    case "==":
+      if (right === false && (left === false || left === undefined || left === null)) return true;
+      if (left === false && (right === false || right === undefined || right === null)) return true;
+      return samePrimitiveType(left, right) ? left === right : true;
+    case "!=":
+    case "<>":
+      return samePrimitiveType(left, right) ? left !== right : true;
+    case "<":
+    case "<=":
+    case ">":
+    case ">=": {
+      if (!samePrimitiveType(left, right) || left === null || left === undefined) return true;
+      const comparison = compareValues(left, right);
+      if (operator === "<") return comparison < 0;
+      if (operator === "<=") return comparison <= 0;
+      if (operator === ">") return comparison > 0;
+      return comparison >= 0;
+    }
+    case "in": {
+      if (!Array.isArray(right)) return true;
+      if (right.some((value) => !samePrimitiveType(left, value))) return true;
+      return right.includes(left);
+    }
+    // A predicate the in-memory store does not know is advisory: leave it in the candidate set.
     default: return true;
   }
 }
 
 function indexKey(value: unknown): string {
   return `${typeof value}:${JSON.stringify(value)}`;
-}
-
-function equalityPredicates(node: unknown): Array<[string, unknown]> {
-  if (!Array.isArray(node) || node.length === 0) return [];
-  const [operator, ...args] = node;
-  if (operator === "and") return args.flatMap(equalityPredicates);
-  if (operator !== "==" || !Array.isArray(args[0]) || args[0][0] !== "get" || typeof args[0][1] !== "string") return [];
-  const value = args[1];
-  if (Array.isArray(value) || value === undefined) return [];
-  return [[args[0][1], value]];
 }
 
 /**
@@ -179,7 +196,6 @@ export class MemoryStore implements StorePort {
     const constraints: Array<[string, unknown]> = [];
     if (options?.tenantId) constraints.push(["tenantId", options.tenantId]);
     if (filter) constraints.push(...Object.entries(filter));
-    constraints.push(...equalityPredicates(options?.where));
 
     let candidateIds: Set<string | number> | undefined;
     for (const [field, value] of constraints) {

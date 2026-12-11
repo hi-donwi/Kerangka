@@ -100,4 +100,5 @@ to remove.
 - [x] The record-write window stays documented under Consequences: the aggregate StorePort
       and the session outbox have independent transaction lifecycles; closing it requires making
       the session store the record store or introducing a shared transaction boundary.
-- [ ] Hand-written routes in the emitted OpenAPI document
+- [x] Hand-written routes in the emitted OpenAPI document are available through the explicit
+      `--include-operational-routes` option; model-only output remains the default (ADR-0036).

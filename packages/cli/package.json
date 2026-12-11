@@ -26,7 +26,8 @@
     "@kerangka/server": "0.1.11",
     "@kerangka/studio-server": "0.1.11",
     "@kerangka/uidl-projector": "0.1.11",
-    "yaml": "^2.7.0"
+    "yaml": "^2.7.0",
+    "@kerangka/session-postgres": "0.1.11"
   },
   "license": "Apache-2.0",
   "files": [

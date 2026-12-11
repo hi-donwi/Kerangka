@@ -39,11 +39,11 @@ writer waits and then reads the first one's number — the property the SQLite s
 touching different aggregates proceed; touching the same aggregate serialise on the counter
 row and then on their own rows. Two draining hosts do not fight over one event:
 `pending()` claims with `FOR UPDATE SKIP LOCKED`, which hands concurrent readers disjoint
-pending sets for as long as their transaction stays open. With an autocommit executor the
-lock is momentary and the protocol is still correct — at-least-once delivery with idempotent
-`ack`, the same guarantee the SQLite store makes. The stale-PID takeover machinery has no
-counterpart to replace: a connection that dies rolls its transaction back, and the rows
-unlock themselves.
+pending rows with `FOR UPDATE SKIP LOCKED`, then writes a worker id and expiry in the
+same statement. The lease survives autocommit; another host can retry after expiry if a
+worker exits before acknowledging. Delivery remains at-least-once, and consumers should use
+`claim` for idempotency. The stale-PID takeover machinery has no counterpart to replace:
+a connection that dies rolls its transaction back, and the lease supplies bounded recovery.
 
 **A write that cannot be atomic refuses rather than shrugs.** `applyEffects`,
 `enqueueDelivery`, `enqueueEffect`, `put` and `clear` run inside `transaction`. An executor
@@ -78,9 +78,9 @@ survives. The id namespaces are unchanged from the SQLite store: a commit mints
 - Schema creation is lazy DDL (`CREATE TABLE IF NOT EXISTS`) by default. A deployment that
   wants migrations to own its schema should create the tables itself; the store's DDL is
   idempotent and will agree with whatever it finds or fail loudly on a shape it cannot use.
-- The suite tests the store against a scripted executor, so the SQL's *semantics* on a real
-  server (isolation levels, lock waits) are argued from the ADR, not exercised. A live
-  integration test is welcome and needs infrastructure CI does not have.
+- The store suite uses a scripted executor for decision coverage. A separate live
+  PostgreSQL integration suite runs in CI against the workflow's PostgreSQL service and
+  exercises the actual transaction, JSONB, and cross-host lease behavior.
 
 ### Neutral
 
@@ -100,12 +100,12 @@ survives. The id namespaces are unchanged from the SQLite store: a commit mints
 
 ## Follow-up
 
-- [ ] A live-Postgres integration suite (docker-compose or a service container) exercising
-      two executors draining one outbox concurrently; the scripted suite cannot.
-- [ ] A `pg`-based executor shipped as a tiny optional package, so hosts do not each write
-      their own `pool.transaction`.
-- [ ] The JSON-RPC sidecar accepts `--session postgres:...` once a shipped executor exists;
-      today a host wires the store in code.
+- [x] A live-Postgres integration suite exercises two independent pools draining one outbox
+      and lease recovery against the CI PostgreSQL service.
+- [x] `@kerangka/session-postgres` ships a `pg`-based executor with connection-pinned writes.
+- [x] The JSON-RPC sidecar accepts `--session postgres://...` or
+      `--session postgresql://...`; credentials are omitted from startup logs and redacted
+      from diagnostics.
 
 ## Amendment: the interface is synchronous, so this store cannot implement it (2026-10-07)
 
@@ -138,7 +138,28 @@ three backends" is therefore true of the protocol and its methods, not yet of th
 
 Follow-up:
 
-- [ ] `SessionStoreLike` becomes promise-aware and the two forms collapse into one, so the
+- [x] `SessionStoreLike` becomes promise-aware and the two forms collapse into one, so the
       sidecar and the server accept a Postgres session (`--session postgres:...`). The
       work is the dispatcher's async contract, a serialized `serveStdio` flush, and the
       call sites that read a result inline.
+
+## Amendment: promise-aware sessions and durable outbox leases (2026-12-11)
+
+The 2026-10-07 amendment described the shipped synchronous interface correctly for that
+release. This follow-up changes the contract: each `SessionStoreLike` method now returns
+`T | Promise<T>`. The in-memory and SQLite stores remain synchronous implementations;
+server and JSON-RPC hosts await every result. `AsyncSessionStoreLike` remains as a
+compatibility alias, so existing type imports keep compiling. JSON-RPC dispatch is now
+async, and `serveStdio` serializes input lines and flushes outstanding requests before it
+closes.
+
+`PostgresSessionStore.pending()` now records `lease_owner` and `lease_expires_at` in the
+same atomic `FOR UPDATE SKIP LOCKED` statement. This makes claims durable with a normal
+pool autocommit executor and lets another process recover abandoned work after expiry.
+Schema setup adds the lease columns to existing outbox tables and inserts the singleton
+revision row idempotently. JSONB values are decoded whether the driver returns strings or
+objects. The optional `@kerangka/session-postgres` package pins transactions to one checked
+out `pg` client; the CLI uses it only when a Postgres URL is supplied.
+
+The accepted follow-up is complete: the live CI suite verifies JSONB reads, revisions,
+transaction rollback/commit behavior, and one-host-at-a-time leasing with expiry recovery.

@@ -16,12 +16,12 @@ const commerceSource = fs.readFileSync(commercePath, "utf-8");
  * so the sidecar contract is what is proven, not an in-process shortcut.
  */
 describe("Phase 2 exit gate: commerce across the sidecar", () => {
-  it("places an order and runs both contexts' policies over JSON-RPC", () => {
+  it("places an order and runs both contexts' policies over JSON-RPC", async () => {
     const engine = loadEngine(compile(commerceSource, { sourcePath: commercePath }));
     const dispatch = createJsonRpcDispatcher(engine);
 
-    const call = (method: string, params: Record<string, unknown>): any => {
-      const line = dispatch(JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }));
+    const call = async (method: string, params: Record<string, unknown>): Promise<any> => {
+      const line = await dispatch(JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }));
       expect(line).not.toBeNull();
       const res = JSON.parse(line as string);
       expect(res.error, `${method} failed: ${line}`).toBeUndefined();
@@ -36,7 +36,7 @@ describe("Phase 2 exit gate: commerce across the sidecar", () => {
       lines: [{ qty: 2, price: 100 }],
     };
 
-    const placed = call("run", {
+    const placed = await call("run", {
       action: "Order.place",
       record: order,
       actor: { id: "c-1", roles: ["customer"] },
@@ -51,7 +51,7 @@ describe("Phase 2 exit gate: commerce across the sidecar", () => {
       amount: 200,
     });
 
-    const reaction = call("react", { event: placed.events[0] });
+    const reaction = await call("react", { event: placed.events[0] });
     expect(reaction.invocations).toHaveLength(2);
     expect(reaction.invocations.map((i: any) => i.action).sort()).toEqual([
       "Invoice.create",
@@ -60,9 +60,9 @@ describe("Phase 2 exit gate: commerce across the sidecar", () => {
 
     // A create action has no aggregate yet: the policy bindings are its record.
     const system = { id: "policy-runner", roles: ["system"] };
-    const results = reaction.invocations.map((invocation: any) =>
+    const results = await Promise.all(reaction.invocations.map((invocation: any) =>
       call("run", { action: invocation.action, record: invocation.input, actor: system }),
-    );
+    ));
 
     const invoice = results.find(
       (_: unknown, i: number) => reaction.invocations[i].action === "Invoice.create",
@@ -90,7 +90,7 @@ describe("Phase 2 exit gate: commerce across the sidecar", () => {
     const written: string[] = [];
 
     output.on("data", (chunk: Buffer) => written.push(chunk.toString()));
-    input.on("data", () => {});
+    input.on("data", async () => {});
 
     const serving = serveStdio(engine, {
       input,

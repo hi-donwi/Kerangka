@@ -27,6 +27,7 @@ export interface EmitCommandOptions extends ComposeCommandOptions {
   entity?: string;
   event?: string;
   strict?: boolean;
+  includeOperationalRoutes?: boolean;
   id?: string;
 }
 
@@ -40,7 +41,7 @@ export function emitCommand(
       return composeCommand(filePath, options);
 
     case "openapi":
-      return openapiCommand(filePath, options.output);
+      return openapiCommand(filePath, options.output, { includeOperationalRoutes: options.includeOperationalRoutes });
 
     case "asyncapi":
       return asyncapiCommand(filePath, {

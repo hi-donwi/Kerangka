@@ -7,10 +7,29 @@
  * License: Apache-2.0
  */
 
+import type { KIRDocument } from "@kerangka/compiler";
 import { QueryPlan, ActorContext } from "@kerangka/engine-ts";
 import { QueryFilter } from "@kerangka/ports";
 
 type ExprNode = unknown;
+export type FieldTypeLookup = (field: string) => string | undefined;
+
+export function fieldTypeLookup(kir: KIRDocument, entityName: string): FieldTypeLookup {
+  return (field) => kir.entities[entityName]?.fields?.[field]?.type;
+}
+
+/** Resolve actor references for an advisory store predicate; unresolved values remain expressions. */
+export function resolveActorReferences(where: ExprNode | undefined, actor?: ActorContext): ExprNode | undefined {
+  if (!Array.isArray(where)) return where;
+  if (where[0] === "actor") {
+    const value = resolvePath(actor, String(where[1]));
+    return value !== undefined && value !== null && ["string", "number", "boolean"].includes(typeof value)
+      ? value
+      : where;
+  }
+  if (where[0] === "get" || where[0] === "literal" || where[0] === "now") return where;
+  return where.map((part) => resolveActorReferences(part, actor));
+}
 
 /**
  * A query predicate the evaluator cannot honour.
@@ -43,41 +62,13 @@ function resolvePath(obj: unknown, path: string | string[]): unknown {
   return current;
 }
 
-/** Extracts `==` equality constraints from a predicate AST (recursively for `and`). */
-export function equalityConstraints(where: ExprNode | undefined, actor?: ActorContext): QueryFilter {
-  const filter: QueryFilter = {};
-  if (!Array.isArray(where)) return filter;
-
-  const [op, left, right] = where as [string, ExprNode, ExprNode];
-
-  if (op === "and") {
-    for (const branch of (where as unknown as ExprNode[]).slice(1)) {
-      Object.assign(filter, equalityConstraints(branch, actor));
-    }
-    return filter;
-  }
-
-  if (op === "==") {
-    if (Array.isArray(left) && left[0] === "get" && typeof left[1] === "string" && left.length === 2) {
-      if (left[1] === "deleted") {
-        return filter;
-      }
-      const val = valueOf({}, right, actor);
-      if (val !== undefined && (!Array.isArray(val) || val[0] !== "get")) {
-        filter[left[1]] = val;
-      }
-    } else if (Array.isArray(right) && right[0] === "get" && typeof right[1] === "string" && right.length === 2) {
-      if (right[1] === "deleted") {
-        return filter;
-      }
-      const val = valueOf({}, left, actor);
-      if (val !== undefined && (!Array.isArray(val) || val[0] !== "get")) {
-        filter[right[1]] = val;
-      }
-    }
-  }
-
-  return filter;
+/**
+ * Kept for compatibility with earlier adapters. A tuple predicate has no field type or nullability
+ * information, so lifting its equality into an untyped QueryFilter cannot prove safe narrowing.
+ * Pass the predicate through `QueryOptions.where`; typed stores can push only proven conjuncts.
+ */
+export function equalityConstraints(_where: ExprNode | undefined, _actor?: ActorContext): QueryFilter {
+  return {};
 }
 
 /**
@@ -144,19 +135,21 @@ export function validatePredicate(where: ExprNode | undefined, seen = new Set<st
 export function evaluateWhereInMemory(
   records: Record<string, unknown>[],
   where: ExprNode | undefined,
-  actor?: ActorContext
+  actor?: ActorContext,
+  fieldType?: FieldTypeLookup
 ): Record<string, unknown>[] {
   if (!where) return records;
   // Checked here, not left to the per-row switch: an empty `records` would skip the callback
   // entirely and an unsupported operator would go unreported. See `validatePredicate`.
   validatePredicate(where);
-  return records.filter((record) => matchesExpr(record, where, actor));
+  return records.filter((record) => matchesExpr(record, where, actor, fieldType));
 }
 
 function matchesExpr(
   record: Record<string, unknown>,
   expr: ExprNode,
-  actor?: ActorContext
+  actor?: ActorContext,
+  fieldType?: FieldTypeLookup
 ): boolean {
   if (!Array.isArray(expr)) return Boolean(expr);
 
@@ -164,37 +157,37 @@ function matchesExpr(
 
   switch (op) {
     case "and":
-      return (expr as unknown as ExprNode[]).slice(1).every((branch) => matchesExpr(record, branch, actor));
+      return (expr as unknown as ExprNode[]).slice(1).every((branch) => matchesExpr(record, branch, actor, fieldType));
     case "or":
-      return (expr as unknown as ExprNode[]).slice(1).some((branch) => matchesExpr(record, branch, actor));
+      return (expr as unknown as ExprNode[]).slice(1).some((branch) => matchesExpr(record, branch, actor, fieldType));
     case "not":
-      return !matchesExpr(record, left, actor);
+      return !matchesExpr(record, left, actor, fieldType);
     case "get":
-      return Boolean(valueOf(record, expr, actor));
+      return Boolean(valueOf(record, expr, actor, fieldType));
     case "==": {
-      const l = valueOf(record, left, actor);
-      const r = valueOf(record, right, actor);
+      const l = valueOf(record, left, actor, fieldType);
+      const r = valueOf(record, right, actor, fieldType);
       if (r === false && (l === false || l === undefined || l === null)) return true;
       if (l === false && (r === false || r === undefined || r === null)) return true;
       return l === r;
     }
     case "!=":
     case "<>":
-      return valueOf(record, left, actor) !== valueOf(record, right, actor);
+      return valueOf(record, left, actor, fieldType) !== valueOf(record, right, actor, fieldType);
     case ">":
-      return compare(valueOf(record, left, actor), valueOf(record, right, actor)) > 0;
+      return compare(valueOf(record, left, actor, fieldType), valueOf(record, right, actor, fieldType)) > 0;
     case ">=":
-      return compare(valueOf(record, left, actor), valueOf(record, right, actor)) >= 0;
+      return compare(valueOf(record, left, actor, fieldType), valueOf(record, right, actor, fieldType)) >= 0;
     case "<":
-      return compare(valueOf(record, left, actor), valueOf(record, right, actor)) < 0;
+      return compare(valueOf(record, left, actor, fieldType), valueOf(record, right, actor, fieldType)) < 0;
     case "<=":
-      return compare(valueOf(record, left, actor), valueOf(record, right, actor)) <= 0;
+      return compare(valueOf(record, left, actor, fieldType), valueOf(record, right, actor, fieldType)) <= 0;
     case "in":
-      return Array.isArray(valueOf(record, right, actor))
-        ? (valueOf(record, right, actor) as unknown[]).includes(valueOf(record, left, actor))
+      return Array.isArray(valueOf(record, right, actor, fieldType))
+        ? (valueOf(record, right, actor, fieldType) as unknown[]).includes(valueOf(record, left, actor, fieldType))
         : false;
     case "is_null":
-      return valueOf(record, left, actor) === null || valueOf(record, left, actor) === undefined;
+      return valueOf(record, left, actor, fieldType) === null || valueOf(record, left, actor, fieldType) === undefined;
     default:
       // Unknown operators must not widen the result set (readFilter safety).
       throw new QueryEvaluationError(
@@ -206,14 +199,18 @@ function matchesExpr(
 function valueOf(
   record: Record<string, unknown>,
   node: ExprNode,
-  actor?: ActorContext
+  actor?: ActorContext,
+  fieldType?: FieldTypeLookup
 ): unknown {
   if (!Array.isArray(node)) return node;
 
   const tag = node[0];
   if (tag === "get") {
     const segments = node.slice(1);
-    if (segments.length === 1) return record[String(segments[0])];
+    if (segments.length === 1) {
+      const field = String(segments[0]);
+      return normalizeFieldValue(record[field], fieldType?.(field));
+    }
     return resolvePath(record, segments as string[]);
   }
   if (tag === "literal") {
@@ -228,7 +225,24 @@ function valueOf(
   }
 
   // Nested expressions evaluate against the record too.
-  return matchesExpr(record, node, actor) ? record : undefined;
+  return matchesExpr(record, node, actor, fieldType) ? record : undefined;
+}
+
+function normalizeFieldValue(value: unknown, type?: string): unknown {
+  if (typeof value !== "string") return value;
+  const normalizedType = type?.toLowerCase();
+  if (["decimal", "float", "number", "double"].includes(normalizedType ?? "") && /^-?\d+(?:\.\d+)?$/.test(value.trim())) {
+    const numeric = Number(value.trim());
+    return Number.isFinite(numeric) ? numeric : value;
+  }
+  if (["int", "integer"].includes(normalizedType ?? "") && /^-?\d+$/.test(value.trim())) {
+    const numeric = Number(value.trim());
+    return Number.isSafeInteger(numeric) ? numeric : value;
+  }
+  if (["bool", "boolean"].includes(normalizedType ?? "") && /^(true|false)$/i.test(value.trim())) {
+    return value.trim().toLowerCase() === "true";
+  }
+  return value;
 }
 
 function compare(a: unknown, b: unknown): number {
@@ -241,13 +255,14 @@ function compare(a: unknown, b: unknown): number {
 /** Applies plan.orderBy (multi-key) to in-memory records. */
 export function applyOrderBy(
   records: Record<string, unknown>[],
-  orderBy: QueryPlan["orderBy"] | undefined
+  orderBy: QueryPlan["orderBy"] | undefined,
+  fieldType?: FieldTypeLookup
 ): Record<string, unknown>[] {
   if (!orderBy || orderBy.length === 0) return records;
   return records.slice().sort((a, b) => {
     for (const { field, direction } of orderBy) {
-      const av = a[field];
-      const bv = b[field];
+      const av = normalizeFieldValue(a[field], fieldType?.(field));
+      const bv = normalizeFieldValue(b[field], fieldType?.(field));
       if (av === bv) continue;
       const cmp = compare(av, bv);
       return direction === "desc" ? -cmp : cmp;

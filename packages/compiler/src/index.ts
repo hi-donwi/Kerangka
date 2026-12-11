@@ -14,6 +14,7 @@ export * from "./ddl/diff.js";
 export * from "./references.js";
 export * from "./store-rules.js";
 export * from "./projections/openapi.js";
+export * from "./projections/operational-openapi.js";
 export * from "./projections/action-result.js";
 export * from "./projections/asyncapi.js";
 export * from "./projections/graphql.js";

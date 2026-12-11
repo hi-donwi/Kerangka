@@ -74,6 +74,39 @@ describe("In-Memory Test Adapters", () => {
     expect(result.items.every((item) => item.status === "sent" && Number(item.priority) > 0)).toBe(true);
   }, 20_000);
 
+  it("keeps advisory predicate candidates when runtime field types differ", async () => {
+    const store = new MemoryStore();
+    await store.create("Invoice", { id: "decimal-string", amount: "100.00" });
+    await store.create("Invoice", { id: "number-high", amount: 100 });
+    await store.create("Invoice", { id: "number-low", amount: 10 });
+
+    const result = await store.find("Invoice", undefined, {
+      where: [">", ["get", "amount"], 20] as never,
+    });
+
+    // A database numeric may reach JavaScript as a string. The store has no model type context,
+    // so it must keep that row for the typed evaluator instead of treating it as <= 20.
+    expect(result.items.map((item) => item.id)).toEqual(["decimal-string", "number-high"]);
+  });
+
+  it("matches predicate ordering for boolean values and false equality with missing fields", async () => {
+    const store = new MemoryStore();
+    await store.create("Flag", { id: "missing" });
+    await store.create("Flag", { id: "off", enabled: false });
+    await store.create("Flag", { id: "on", enabled: true });
+
+    const greaterThanFalse = await store.find("Flag", undefined, {
+      where: [">", ["get", "enabled"], false] as never,
+    });
+    const equalToFalse = await store.find("Flag", undefined, {
+      where: ["==", ["get", "enabled"], false] as never,
+    });
+
+    // Missing values may remain in the advisory candidate set; the full evaluator removes them.
+    expect(greaterThanFalse.items.map((item) => item.id)).toEqual(["missing", "on"]);
+    expect(equalToFalse.items.map((item) => item.id)).toEqual(["missing", "off"]);
+  });
+
   it("MemoryCache sets, gets, deletes, and invalidates patterns", async () => {
     const cache = new MemoryCache();
 

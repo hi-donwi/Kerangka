@@ -107,12 +107,24 @@ reasons are untouched by this ADR, and the numeric-as-string question remains th
 
 ## Follow-up
 
-- [ ] Answer the `numeric`-as-string coercion question, then reconsider `decimal` pushdown.
-      This also gates `!=` and `in` on `decimal` columns, where they would otherwise be sound.
-- [ ] `readFilter` itself is not yet pushed as row-level security in the database;
-      ADR-0039's follow-up stands unchanged.
+- [x] Answer the `numeric`-as-string coercion question and gate `!=` and `in` on decimal
+      columns using the typed numeric domain described in the 2026-12-11 amendment.
+- [x] Pass `readFilter` to stores as an advisory predicate while keeping its full in-process
+      authorization check. This is not database row-level security; see ADR-0055.
 - [x] The named-query handler returns `422 QUERY_INVALID` only for `QueryEvaluationError`.
       Internal store failures remain server errors without exposing their messages;
       `adapter-hono/test/query-fault-boundary.test.ts` pins this boundary.
-- [ ] Non-integer types for `!=` and `in` (text equality needs no collation decision, but the
-      allowlist is shared with the orderings, which do): decide per-type, not in bulk.
+- [x] Decide non-integer types for `!=` and `in` per type: finite numbers, booleans, and exact
+      string/text values are supported on required fields; enum, reference, temporal, and other
+      types stay in process. Text membership uses `COLLATE "C"`.
+
+
+## Amendment: per-type gates completed (2026-12-11)
+
+The remaining non-integer gates are now implemented and tested. Required decimal fields use a
+`double precision` cast so PostgreSQL compares the same IEEE-754 values as the typed evaluator;
+float/number/double fields accept finite numeric literals; booleans accept boolean literals; and
+string/text fields accept exact string literals for `!=` and `in` using `COLLATE "C"`. Equality
+predicates remain in the AST until the store can inspect KIR type and nullability. Integer values
+must be safe integers. Null values, mismatched values, nullable fields, unsupported types, and
+membership lists larger than 1000 stay in process. Empty literal membership narrows to `FALSE`.

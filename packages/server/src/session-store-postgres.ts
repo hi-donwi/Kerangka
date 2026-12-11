@@ -3,25 +3,26 @@
  *
  * The SQLite store proved the protocol survives a restart; this one proves it can share
  * a database with everything else a deployment already runs. It implements the whole
- * protocol in its promise-aware form (`AsyncSessionStoreLike`) over a caller-supplied
- * executor and imports no driver — like `adapter-postgres`, the SQL is the contract and
- * the connection is the caller's. The sync `SessionStoreLike` stays sync: a socket cannot
- * answer before it is asked, and every call site of that form reads its result inline.
+ * promise-aware `SessionStoreLike` over a caller-supplied executor and imports no driver.
+ * Like `adapter-postgres`, the SQL is the contract and the connection is the caller's; the
+ * optional `@kerangka/session-postgres` package supplies a node-postgres pool executor.
  *
  * Where SQLite took a write lock on the whole file, this store locks one row: the
  * revision counter is read `SELECT ... FOR UPDATE` as the first statement inside the
  * commit transaction, so a second writer waits and then reads the first one's number.
- * `pending()` claims with `FOR UPDATE SKIP LOCKED`, so two hosts draining the outbox get
- * disjoint pending sets for as long as their transaction stays open. See ADR-0042.
+ * `pending()` uses `FOR UPDATE SKIP LOCKED` and records a time-limited lease in the same
+ * statement, so the claim survives autocommit and another host can recover it after expiry.
+ * See ADR-0042.
  *
  * A write that cannot be atomic refuses rather than shrugs: an executor without a
  * `transaction` is an executor whose pool can split a commit across connections, and a
  * split commit is the half-run every other store refuses to hold.
  */
 
+import { randomUUID } from "node:crypto";
 import type { CloudEvent, Effect } from "@kerangka/engine-ts";
 import {
-  AsyncSessionStoreLike,
+  SessionStoreLike,
   CommitReport,
   EffectApplicationError,
   HostEffectEntry,
@@ -47,6 +48,10 @@ export interface PostgresSessionExecutor {
 export interface PostgresSessionStoreOptions {
   /** The executor to run on. The store never closes or owns the underlying client. */
   executor: PostgresSessionExecutor;
+  /** Identifies this process while it owns leased outbox entries. Generated when omitted. */
+  workerId?: string;
+  /** How long an undelivered event remains claimed before another host may retry it. */
+  leaseMs?: number;
 }
 
 interface Row {
@@ -59,6 +64,8 @@ interface Row {
   attempts: number;
   state: string;
   last_error: string | null;
+  lease_owner: string | null;
+  lease_expires_at: Date | string | null;
   value: string;
   n: number;
   key: string;
@@ -70,6 +77,7 @@ const SCHEMA = [
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
   )`,
+  `INSERT INTO _session_meta (key, value) VALUES ('revision', '0') ON CONFLICT (key) DO NOTHING`,
   `CREATE TABLE IF NOT EXISTS _session_records (
     entity TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -84,8 +92,12 @@ const SCHEMA = [
     attempts INTEGER NOT NULL DEFAULT 0,
     state TEXT NOT NULL,
     last_error TEXT,
+    lease_owner TEXT,
+    lease_expires_at TIMESTAMPTZ,
     revision INTEGER NOT NULL
   )`,
+  `ALTER TABLE _session_outbox ADD COLUMN IF NOT EXISTS lease_owner TEXT`,
+  `ALTER TABLE _session_outbox ADD COLUMN IF NOT EXISTS lease_expires_at TIMESTAMPTZ`,
   `CREATE TABLE IF NOT EXISTS _session_effects (
     id TEXT PRIMARY KEY,
     effect JSONB NOT NULL,
@@ -99,12 +111,19 @@ const SCHEMA = [
   )`
 ];
 
-export class PostgresSessionStore implements AsyncSessionStoreLike {
+export class PostgresSessionStore implements SessionStoreLike {
   private readonly executor: PostgresSessionExecutor;
+  private readonly workerId: string;
+  private readonly leaseMs: number;
   private schema?: Promise<void>;
 
   constructor(options: PostgresSessionStoreOptions) {
     this.executor = options.executor;
+    this.workerId = options.workerId ?? randomUUID();
+    this.leaseMs = options.leaseMs ?? 60_000;
+    if (!Number.isFinite(this.leaseMs) || this.leaseMs <= 0) {
+      throw new Error("PostgresSessionStore leaseMs must be a positive finite number.");
+    }
   }
 
   /**
@@ -253,7 +272,7 @@ export class PostgresSessionStore implements AsyncSessionStoreLike {
       [entity, id]
     );
     const row = res.rows[0];
-    return row ? (JSON.parse(row.data) as Record<string, unknown>) : null;
+    return row ? (parseJson<Record<string, unknown>>(row.data)) : null;
   }
 
   async has(entity: string, id: string): Promise<boolean> {
@@ -271,7 +290,7 @@ export class PostgresSessionStore implements AsyncSessionStoreLike {
       "SELECT data FROM _session_records WHERE entity = $1 ORDER BY id",
       [entity]
     );
-    return res.rows.map((row) => JSON.parse(row.data) as Record<string, unknown>);
+    return res.rows.map((row) => parseJson<Record<string, unknown>>(row.data));
   }
 
   async revisionOf(entity: string, id: string): Promise<number | null> {
@@ -314,50 +333,64 @@ export class PostgresSessionStore implements AsyncSessionStoreLike {
   // -- Outbox ----------------------------------------------------------------------
 
   /**
-   * Events still waiting for a host to deliver them, oldest first. `FOR UPDATE SKIP
-   * LOCKED` hands two draining hosts disjoint sets while both transactions stay open;
-   * under autocommit the lock is momentary and the protocol stays at-least-once with
-   * an idempotent `ack`, exactly as on SQLite.
+   * Claim pending events in one atomic statement. The row lock prevents concurrent
+   * claimers from selecting the same row; the lease survives autocommit and expires if
+   * the host dies before acking or nacking. Delivery is at-least-once.
    */
   async pending(): Promise<OutboxEntry[]> {
     await this.ensureSchema();
     const res = await this.executor.query<Row>(
-      `SELECT id, event, entity, attempts, state, last_error, revision
-       FROM _session_outbox WHERE state = 'pending'
-       ORDER BY revision ASC
-       FOR UPDATE SKIP LOCKED`
+      `WITH candidates AS (
+         SELECT id FROM _session_outbox
+         WHERE state = 'pending'
+           AND (lease_expires_at IS NULL OR lease_expires_at <= NOW())
+         ORDER BY revision ASC
+         FOR UPDATE SKIP LOCKED
+       )
+       UPDATE _session_outbox AS outbox
+       SET lease_owner = $1,
+           lease_expires_at = NOW() + ($2::double precision * INTERVAL '1 millisecond')
+       FROM candidates
+       WHERE outbox.id = candidates.id
+       RETURNING outbox.id, outbox.event, outbox.entity, outbox.attempts,
+                 outbox.state, outbox.last_error, outbox.revision`,
+      [this.workerId, this.leaseMs]
     );
     return res.rows.map(toOutboxEntry);
   }
-
   /**
    * A host delivered an event. Kept as history rather than deleted, so a duplicate
    * acknowledgement or a late `nack` is visible instead of silent.
    */
   async ack(id: string): Promise<OutboxEntry | null> {
-    if (!(await this.outboxEntry(id))) return null;
     await this.ensureSchema();
-    await this.executor.query(
-      "UPDATE _session_outbox SET state = 'delivered', last_error = NULL WHERE id = $1",
-      [id]
+    const updated = await this.executor.query<Pick<Row, "id">>(
+      `UPDATE _session_outbox
+       SET state = 'delivered', last_error = NULL, lease_owner = NULL, lease_expires_at = NULL
+       WHERE id = $1
+         AND (lease_owner IS NULL OR lease_owner = $2 OR lease_expires_at <= NOW())
+       RETURNING id`,
+      [id, this.workerId]
     );
-    return this.outboxEntry(id);
+    return updated.rows.length > 0 ? this.outboxEntry(id) : null;
   }
-
   /**
    * Delivery failed. The entry stays pending to be retried, and the attempt is counted
    * so a host can give up or alert. Nothing is lost: the event is still in the outbox.
    */
   async nack(id: string, error?: string): Promise<OutboxEntry | null> {
-    if (!(await this.outboxEntry(id))) return null;
     await this.ensureSchema();
-    await this.executor.query(
-      "UPDATE _session_outbox SET state = 'pending', attempts = attempts + 1, last_error = $2 WHERE id = $1",
-      [id, error ?? null]
+    const updated = await this.executor.query<Pick<Row, "id">>(
+      `UPDATE _session_outbox
+       SET state = 'pending', attempts = attempts + 1, last_error = $3,
+           lease_owner = NULL, lease_expires_at = NULL
+       WHERE id = $1
+         AND (lease_owner IS NULL OR lease_owner = $2 OR lease_expires_at <= NOW())
+       RETURNING id`,
+      [id, this.workerId, error ?? null]
     );
-    return this.outboxEntry(id);
+    return updated.rows.length > 0 ? this.outboxEntry(id) : null;
   }
-
   async outboxEntry(id: string): Promise<OutboxEntry | null> {
     await this.ensureSchema();
     const res = await this.executor.query<Row>(
@@ -527,7 +560,7 @@ export class PostgresSessionStore implements AsyncSessionStoreLike {
 function toOutboxEntry(row: Row): OutboxEntry {
   return {
     id: row.id,
-    event: JSON.parse(row.event) as CloudEvent,
+    event: parseJson<CloudEvent>(row.event),
     entity: row.entity ?? undefined,
     attempts: row.attempts,
     state: row.state as OutboxEntry["state"],
@@ -539,10 +572,14 @@ function toOutboxEntry(row: Row): OutboxEntry {
 function toHostEffectEntry(row: Row): HostEffectEntry {
   return {
     id: row.id,
-    effect: JSON.parse(row.effect) as Effect,
+    effect: parseJson<Effect>(row.effect),
     attempts: row.attempts,
     state: row.state as HostEffectEntry["state"],
     lastError: row.last_error ?? undefined,
     enqueuedAtRevision: row.revision
   };
+}
+
+function parseJson<T>(value: string | T): T {
+  return (typeof value === "string" ? JSON.parse(value) : value) as T;
 }

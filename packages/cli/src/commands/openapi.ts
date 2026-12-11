@@ -10,7 +10,15 @@ import * as path from "node:path";
 import { compile, generateOpenAPI } from "@kerangka/compiler";
 import { resolveTargetFile } from "../target.js";
 
-export function openapiCommand(filePath: string, output?: string): boolean {
+export interface OpenAPICommandOptions {
+  includeOperationalRoutes?: boolean;
+}
+
+export function openapiCommand(
+  filePath: string,
+  output?: string,
+  options: OpenAPICommandOptions = {}
+): boolean {
   try {
     // A workspace directory resolves to its manifest, the same as every other command.
     const fullPath = resolveTargetFile(filePath);
@@ -21,7 +29,7 @@ export function openapiCommand(filePath: string, output?: string): boolean {
 
     const source = fs.readFileSync(fullPath, "utf-8");
     const kir = compile(source, { sourcePath: fullPath });
-    const openapi = generateOpenAPI(kir);
+    const openapi = generateOpenAPI(kir, { includeOperationalRoutes: options.includeOperationalRoutes });
     const formatted = JSON.stringify(openapi, null, 2);
 
     if (output && output !== "-") {

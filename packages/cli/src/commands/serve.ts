@@ -21,8 +21,8 @@ export interface ServeOptions {
   /** Serve JSON-RPC 2.0 over stdin/stdout instead of listening on a port. */
   stdio?: boolean;
   /**
-   * Keep the sidecar session in this file instead of in memory, so unacknowledged
-   * events and unperformed effects survive a restart.
+   * Keep the sidecar session durable. A file path selects SQLite; a Postgres URL
+   * selects the optional node-postgres connector. Available with --stdio.
    */
   session?: string;
 }
@@ -33,6 +33,10 @@ export async function serveCommand(filePath: string, options: ServeOptions = {})
     if (!fs.existsSync(fullPath)) {
       console.error(`Error: File not found: ${filePath}`);
       return false;
+    }
+
+    if (options.session && !options.stdio) {
+      throw new Error("--session is supported with --stdio; use `kerangka serve <file> --stdio --session <path|postgresql-url>`. ");
     }
 
     const source = fs.readFileSync(fullPath, "utf-8");
@@ -49,14 +53,27 @@ export async function serveCommand(filePath: string, options: ServeOptions = {})
     }
 
     if (options.stdio) {
-      const store = options.session ? new SqliteSessionStore({ path: options.session }) : undefined;
-      console.error(
-        store
-          ? `kerangka serve: stdio JSON-RPC for '${kir.app}' (${fullPath}), session in ${options.session}`
-          : `kerangka serve: stdio JSON-RPC for '${kir.app}' (${fullPath})`
-      );
-      await serveStdio(loadEngine(kir), { store });
-      return true;
+      const postgresUrl = options.session ? postgresSessionUrl(options.session) : undefined;
+      let store;
+      let closeStore = async () => {};
+      let sessionLabel = "";
+      if (options.session && postgresUrl) {
+        const { openPostgresSessionStore } = await import("@kerangka/session-postgres");
+        const opened = await openPostgresSessionStore({ connectionString: postgresUrl });
+        store = opened.store;
+        closeStore = opened.close;
+        sessionLabel = " (PostgreSQL session)";
+      } else if (options.session) {
+        store = new SqliteSessionStore({ path: options.session });
+        sessionLabel = ` (session in ${options.session})`;
+      }
+      console.error(`kerangka serve: stdio JSON-RPC for '${kir.app}' (${fullPath})${sessionLabel}`);
+      try {
+        await serveStdio(loadEngine(kir), { store });
+        return true;
+      } finally {
+        await closeStore();
+      }
     }
 
     const server = new KerangkaServer(kir, {
@@ -73,7 +90,24 @@ export async function serveCommand(filePath: string, options: ServeOptions = {})
     return true;
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
-    console.error(`Error starting server: ${message}`);
+    console.error(`Error starting server: ${redactSessionUrl(message, options.session)}`);
     return false;
   }
+}
+
+function postgresSessionUrl(session: string): string | undefined {
+  if (/^postgres(?:ql)?:\/\//i.test(session)) return session;
+  if (/^postgres:/i.test(session)) {
+    const nested = session.slice("postgres:".length);
+    if (/^postgres(?:ql)?:\/\//i.test(nested)) return nested;
+    throw new Error("Postgres --session must contain a postgres:// or postgresql:// connection URL.");
+  }
+  return undefined;
+}
+
+function redactSessionUrl(message: string, session?: string): string {
+  if (!session || !/^postgres(?:ql)?:/i.test(session)) return message;
+  return message
+    .replaceAll(session, "[PostgreSQL session URL redacted]")
+    .replace(/(postgres(?:ql)?:\/\/)[^/@\s]+@/gi, "$1[REDACTED]@");
 }

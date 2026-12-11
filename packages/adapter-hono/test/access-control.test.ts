@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { compile } from "@kerangka/compiler";
 import { createKerangkaHonoApp } from "../src/index.js";
 import { MemoryStore } from "@kerangka/ports";
@@ -123,6 +123,25 @@ describe("a caller that establishes a tenant sees only its own rows", () => {
 
     expect(res.status).toBe(200);
     expect(body.items?.map((i) => i.tenantId)).toEqual(["acme"]);
+  });
+
+  it("offers the actor-resolved read filter as an advisory store predicate", async () => {
+    const store = new MemoryStore();
+    await store.create("Doc", { id: "d-acme", tenantId: "acme", amount: 10 });
+    const observed: unknown[] = [];
+    const find = store.find.bind(store);
+    vi.spyOn(store, "find").mockImplementation((entityName, filter, options) => {
+      observed.push(options?.where);
+      return find(entityName, filter, options);
+    });
+    const app = createKerangkaHonoApp(kir, { store, trustContextHeaders: true });
+
+    const res = await app.request("/api/doc", as("acme", "billing"));
+    expect(res.status).toBe(200);
+    expect(observed).toHaveLength(1);
+    expect(JSON.stringify(observed[0])).toContain('"acme"');
+    expect(JSON.stringify(observed[0])).not.toContain('"actor"');
+    expect((await res.json()).items).toHaveLength(1);
   });
 
   it("refuses a record belonging to another tenant", async () => {
