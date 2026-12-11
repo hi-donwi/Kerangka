@@ -389,7 +389,7 @@ export class MemoryStore implements StorePort {
   /**
    * Refuses a record that gives a `unique` field a value another record holds. On an update only
    * a field that changed is checked, as a database checks a constraint only when its column is
-   * written. A blank is no value, so any number of records may leave the field empty.
+   * written. Missing and null values are absent; an empty string is a value like any other.
    */
   private assertUnique(
     entityName: string,
@@ -399,7 +399,7 @@ export class MemoryStore implements StorePort {
   ): void {
     for (const field of this.uniqueFields.get(entityName) ?? []) {
       const value = record[field];
-      if (isBlank(value) || typeof value === "object") continue;
+      if (value === undefined || value === null || typeof value === "object") continue;
       if (before && before[field] === value) continue;
       const holders = this.indexes.get(entityName)?.get(field)?.get(indexKey(value));
       if (holders && [...holders].some((holder) => String(holder) !== recordId)) {

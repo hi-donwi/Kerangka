@@ -69,11 +69,11 @@ Known limits of this phase:
 
 ## First Target
 
-One local application, React, English UI labels, synthetic data, and a configurable
-`/studio` mount. The first app is a request approval demonstration, not payroll, ERP,
-an authentication provider, or a general multi-tenant platform. The future business API
-uses Hono's host-resolved context; Node may host local compiler/file jobs but the Node
-sidecar is not presumed to have Hono's KX-01 boundary.
+The first fixture is a synthetic request workflow used to exercise the local authoring
+and preview boundaries. It is one example model; it does not define Kerangka's application
+scope. Studio features depend on the model and the capabilities currently supported by each
+canvas. The future application host uses Hono's host-resolved context; Node may host local
+compiler and file jobs but the Node sidecar is not presumed to have Hono's KX-01 boundary.
 
 The reference integration target is a disposable PostgreSQL database and a verified
 host session, subject to the actual deployment target's version selection. P0 opens

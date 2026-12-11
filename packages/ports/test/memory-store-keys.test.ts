@@ -129,11 +129,13 @@ describe("MemoryStore with unique fields", () => {
     await expect(store.create("Contact", { id: "c3", email: "new@example.com" })).resolves.toBeTruthy();
   });
 
-  it("treats a blank as no value, so any number of records may leave the field empty", async () => {
+  it("allows missing and null values while treating an empty string as a value", async () => {
     const store = await seeded();
     await store.create("Contact", { id: "c3", email: "" });
     await store.create("Contact", { id: "c4" });
     await store.create("Contact", { id: "c5", email: null });
+    const err = await refusal(() => store.create("Contact", { id: "c6", email: "" }));
+    expect(err.field).toBe("email");
     expect((await store.find("Contact")).total).toBe(5);
   });
 

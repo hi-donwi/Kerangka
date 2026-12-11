@@ -12,6 +12,34 @@ createStoreTestKit("SqliteStore", () => new SqliteStore());
 describe("SQLite Store Adapter (KIR-based)", () => {
   const examplesDir = resolve(__dirname, "../../../examples");
 
+  it("upgrades an existing table with runtime system columns", async () => {
+    const kir = compile({
+      kerangka: "0.1",
+      app: "sqlite-system-columns",
+      entities: { Task: { fields: { id: "string!", title: "string!" } } },
+    } as never);
+    const store = new SqliteStore({ kir });
+    store.db.exec('CREATE TABLE task (id TEXT PRIMARY KEY, title TEXT, created_at TEXT, updated_at TEXT, created_by TEXT, updated_by TEXT)');
+
+    store.initSchema();
+
+    const columns = store.db.prepare('PRAGMA table_info("task")').all() as Array<{ name: string }>;
+    expect(columns.map((column) => column.name)).toEqual([
+      "id",
+      "title",
+      "created_at",
+      "updated_at",
+      "created_by",
+      "updated_by",
+      "version",
+      "deleted",
+      "deleted_at",
+    ]);
+    expect((await store.create("Task", { id: "task-1", title: "Existing table" })).version).toBe(1);
+    await store.delete("Task", "task-1", { soft: true });
+    expect(await store.get("Task", "task-1")).toBeNull();
+  });
+
   it("initializes schema and performs CRUD on Todo entity", async () => {
     const raw = readFileSync(resolve(examplesDir, "todo.kerangka.json"), "utf8");
     const kir = compile(raw);
@@ -306,11 +334,18 @@ describe("SQLite Store Adapter: keys and unique fields", () => {
     });
   }
 
-  it("lets any number of records leave a unique field empty", async () => {
+  it("allows missing and null unique values while treating an empty string as a value", async () => {
     const store = await fromData();
     await store.create("Contact", { code: "c2" });
     await store.create("Contact", { code: "c3", email: "" });
     await store.create("Contact", { code: "c4", email: null });
+    await refusal(() => store.create("Contact", { code: "c5", email: "" }));
     expect((await store.find("Contact")).total).toBe(4);
+  });
+
+  it("enforces the same empty-string uniqueness on DDL-created tables", async () => {
+    const store = await fromSchema();
+    await store.create("Contact", { code: "c2", email: "" });
+    await refusal(() => store.create("Contact", { code: "c3", email: "" }));
   });
 });

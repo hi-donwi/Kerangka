@@ -80,6 +80,24 @@ export class SqliteStore implements StorePort {
     }
     const ddl = generateDDL(this.kir, { dialect: "sqlite" });
     this.db.exec(ddl);
+
+    // Upgrade tables created before these runtime-owned columns were part of generated DDL.
+    for (const entityName of Object.keys(this.kir.entities)) {
+      const tableName = toSnakeCase(entityName);
+      const systemColumns: Array<[string, string]> = [
+        ["version", "INTEGER NOT NULL DEFAULT 1"],
+        ["deleted", "INTEGER NOT NULL DEFAULT 0"],
+        ["deleted_at", "TEXT"],
+      ];
+      for (const [columnName, definition] of systemColumns) {
+        if (!this.hasColumn(tableName, columnName)) {
+          this.db.exec(
+            "ALTER TABLE \"" + tableName + "\" ADD COLUMN \"" +
+              columnName + "\" " + definition + ";"
+          );
+        }
+      }
+    }
   }
 
   async get<T = Record<string, unknown>>(
@@ -304,7 +322,8 @@ export class SqliteStore implements StorePort {
    * Refuses a record that gives a field the model declares `unique` a value another record
    * holds. A table that was built from data has no `UNIQUE` column to refuse it, so the store
    * asks; with nothing awaited between the question and the write, no other write in this
-   * process can slip in. A blank is no value. A soft deleted record still counts, as its row does.
+   * process can slip in. Missing and null values are absent; an empty string is a value. A soft deleted
+   * record still counts, as its row does.
    */
   private assertUnique(entityName: string, values: Record<string, unknown>, selfId?: string | number): void {
     const entity = this.kir?.entities[entityName];
@@ -314,7 +333,7 @@ export class SqliteStore implements StorePort {
     for (const [field, def] of Object.entries(entity.fields ?? {})) {
       if (!def.unique || field === entity.key) continue;
       const value = values[field];
-      if (value === undefined || value === null || value === "" || typeof value === "object") continue;
+      if (value === undefined || value === null || typeof value === "object") continue;
       const col = toSnakeCase(field);
       if (!this.hasColumn(tableName, col)) continue;
       const bound = this.serializeValue(value) as SQLInputValue;

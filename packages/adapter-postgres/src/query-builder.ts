@@ -84,7 +84,6 @@ export class PostgresQueryBuilder {
     const tableName = toSnakeCase(entityName);
     const pkCol = this.getPkColumn(entityName);
     const tenantCol = this.getTenantColumn();
-    const entity = this.kir?.entities[entityName];
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const values: any[] = [id];
@@ -96,7 +95,7 @@ export class PostgresQueryBuilder {
       sql += ` AND ${tenantCol} = $${paramIndex++}`;
     }
 
-    if (!options?.includeSoftDeleted && entity?.fields && "deleted" in entity.fields) {
+    if (!options?.includeSoftDeleted) {
       sql += ` AND (deleted = FALSE OR deleted IS NULL)`;
     }
 
@@ -122,7 +121,7 @@ export class PostgresQueryBuilder {
       values.push(options.tenantId);
     }
 
-    if (!options?.includeSoftDeleted && entity?.fields && "deleted" in entity.fields) {
+    if (!options?.includeSoftDeleted) {
       whereClauses.push(`(deleted = FALSE OR deleted IS NULL)`);
     }
 

@@ -18,8 +18,9 @@ All notable changes to this project are documented here. The format follows
   from the first record has no `UNIQUE` column to refuse a repeat. The in-memory store takes
   `uniques` and `keys` options for this, and `declaredStoreRules(kir)` in `@kerangka/compiler`
   derives them with the references, so `new MemoryStore(undefined, declaredStoreRules(kir))` holds
-  a model to what a database would. A blank is no value, so any number of records may leave a
-  `unique` field empty, and a soft deleted record keeps its values, as its row does.
+  a model to what a database would. Missing or null values may repeat; a blank form value is
+  stored as null when the field type defines blank as absent. A soft deleted record keeps its
+  values, as its row does.
 - **The in-memory store keeps a record under its declared key.** A model whose key is not `id`,
   such as the first `unique` field, which the compiler makes the key, stored its records under a
   counter, so a `ref` to the entity could not point at the key as it does on SQLite and
@@ -45,7 +46,6 @@ All notable changes to this project are documented here. The format follows
   answered `422` for the fields it seemed to lack, and an action ran as if it had been sent no
   input. It now answers `400` with the code `INVALID_JSON`, or `INVALID_BODY` when the JSON is not
   an object. An empty body is still an empty object.
-### Fixed
 - **`>` and `<` work in field shorthand, as PLAN section 5.4 documents.** `"int! > 0"` and
   `"decimal(5,2)! > 0 <= 50"` failed compilation with "Unknown type 'int > 0'". The model has
   inclusive bounds only, so an exclusive bound is read as the inclusive one next to it on the
@@ -62,7 +62,6 @@ All notable changes to this project are documented here. The format follows
   The table now describes them, including what `min` and `max` measure on a number, a string and
   a list. `PATTERN_MISMATCH` and `LIMIT_EXCEEDED` are marked reserved, since no engine emits them.
   No code changed.
-### Fixed
 - **An update works on PostgreSQL.** The server sends the whole record back after merging a
   change into the stored one, so the statement assigned `updated_at` twice, which PostgreSQL
   refuses: every `PUT` and every action that wrote a record answered `500`.
@@ -79,7 +78,11 @@ All notable changes to this project are documented here. The format follows
   `ALTER TABLE task ALTER COLUMN ratio TYPE DOUBLE PRECISION USING ratio::double precision;` and
   `ALTER TABLE task ALTER COLUMN meta TYPE JSONB USING meta::jsonb;`. Until then a `float` held as
   text is still read as a number, and a `json` field reads back as its JSON text.
-### Fixed
+- **Generated schemas include the runtime columns every store uses.** Each table now has
+  `version` for optimistic concurrency and `deleted`/`deleted_at` for soft deletion.
+  PostgreSQL DDL adds them idempotently to existing tables; SQLite `initSchema` adds any
+  missing columns to an existing local database. Existing records start at version 1 and are
+  not marked deleted.
 - **A field left blank in a form is stored as no value.** Only a date was. An optional `decimal`
   left empty was refused with `INVALID_DECIMAL`, an optional `enum` with `INVALID_ENUM_VALUE`,
   and an `int`, `float`, `bool`, `email`, `url`, `uuid`, `time` or `ref` kept an empty string,
@@ -89,7 +92,6 @@ All notable changes to this project are documented here. The format follows
 - **A new form no longer starts an amount at `0`.** A required `decimal` that nobody typed into
   was saved as zero. It now starts empty and is reported as required.
 - **A list in `/app` shows a whole number as one**, `5` where it showed `5.00`.
-### Fixed
 - **An optional unique field is no longer taken as the entity's key.** An entity with no `id` and
   no `key` used its first `unique` field as the key, required or not. With
   `"mail": "email unique"`, a record saved without an address was given a generated id in `mail`,

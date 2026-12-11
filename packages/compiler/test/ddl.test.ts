@@ -25,8 +25,12 @@ describe("SQL DDL Generator", () => {
     // Foreign key constraint
     expect(ddl).toContain('CONSTRAINT "fk_invoice_customer" FOREIGN KEY ("customer") REFERENCES "customer" ("id")');
 
-    // Audit columns
+    // Audit and runtime system columns
     expect(ddl).toContain('"created_at" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP');
+    expect(ddl).toContain('"version" INTEGER NOT NULL DEFAULT 1');
+    expect(ddl).toContain('"deleted" BOOLEAN NOT NULL DEFAULT FALSE');
+    expect(ddl).toContain('"deleted_at" TIMESTAMPTZ');
+    expect(ddl).toContain('ALTER TABLE "invoice" ADD COLUMN IF NOT EXISTS "version" INTEGER NOT NULL DEFAULT 1;');
   });
 
   it("generates SQLite DDL for multitenant inventory model", () => {
@@ -44,7 +48,10 @@ describe("SQL DDL Generator", () => {
     // Check constraint on min
     expect(ddl).toContain('"quantity" INTEGER NOT NULL CHECK ("quantity" >= 0)');
 
-    // SQLite audit timestamp
+    // SQLite audit and runtime system columns
+    expect(ddl).toContain('"version" INTEGER NOT NULL DEFAULT 1');
+    expect(ddl).toContain('"deleted" INTEGER NOT NULL DEFAULT 0');
+    expect(ddl).toContain('"deleted_at" TEXT');
     expect(ddl).toContain('"created_at" TEXT NOT NULL DEFAULT (datetime(\'now\'))');
   });
 
@@ -211,6 +218,9 @@ describe("SQL DDL Generator", () => {
         "updated_at",
         "created_by",
         "updated_by",
+        "version",
+        "deleted",
+        "deleted_at",
       ]);
     } finally {
       db.close();

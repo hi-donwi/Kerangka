@@ -14,7 +14,7 @@ describe("PostgreSQL Query Builder & Store Adapter", () => {
     const builder = new PostgresQueryBuilder(kir);
 
     const getQuery = builder.buildGet("Invoice", "INV-2026-001");
-    expect(getQuery.sql).toBe("SELECT * FROM invoice WHERE number = $1");
+    expect(getQuery.sql).toBe("SELECT * FROM invoice WHERE number = $1 AND (deleted = FALSE OR deleted IS NULL)");
     expect(getQuery.values).toEqual(["INV-2026-001"]);
 
     const findQuery = builder.buildFind(
@@ -22,9 +22,9 @@ describe("PostgreSQL Query Builder & Store Adapter", () => {
       { status: "sent" },
       { limit: 20, offset: 0, sort: { dueDate: "asc" } }
     );
-    expect(findQuery.dataQuery.sql).toContain("SELECT * FROM invoice WHERE status = $1 ORDER BY due_date ASC LIMIT $2 OFFSET $3");
+    expect(findQuery.dataQuery.sql).toContain("SELECT * FROM invoice WHERE (deleted = FALSE OR deleted IS NULL) AND status = $1 ORDER BY due_date ASC LIMIT $2 OFFSET $3");
     expect(findQuery.dataQuery.values).toEqual(["sent", 20, 0]);
-    expect(findQuery.countQuery.sql).toBe("SELECT COUNT(*) as count FROM invoice WHERE status = $1");
+    expect(findQuery.countQuery.sql).toBe("SELECT COUNT(*) as count FROM invoice WHERE (deleted = FALSE OR deleted IS NULL) AND status = $1");
     expect(findQuery.countQuery.values).toEqual(["sent"]);
   });
 
@@ -34,8 +34,14 @@ describe("PostgreSQL Query Builder & Store Adapter", () => {
     const builder = new PostgresQueryBuilder(kir);
 
     const getQuery = builder.buildGet("StockItem", "SKU-99", { tenantId: "tenant-x" });
-    expect(getQuery.sql).toBe("SELECT * FROM stock_item WHERE sku = $1 AND tenant_id = $2");
+    expect(getQuery.sql).toBe("SELECT * FROM stock_item WHERE sku = $1 AND tenant_id = $2 AND (deleted = FALSE OR deleted IS NULL)");
     expect(getQuery.values).toEqual(["SKU-99", "tenant-x"]);
+
+    const includingDeleted = builder.buildGet("StockItem", "SKU-99", {
+      tenantId: "tenant-x",
+      includeSoftDeleted: true,
+    });
+    expect(includingDeleted.sql).not.toContain("deleted = FALSE");
   });
 
   it("builds parameterized INSERT and UPDATE with RETURNING *", () => {

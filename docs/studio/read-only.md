@@ -1,4 +1,4 @@
-# Read-Only Studio (P1)
+# Kerangka Studio: Local Inspection and Preview
 
 The host serves the canvas console (Map, Data, API flow, Frontend, and Automations; see the
 [Studio overview](README.md#the-canvas-console)) over one operator-selected project, with
@@ -10,7 +10,8 @@ scenario runner with a synthetic record and actor; it touches no store.
 
 ## Launch a Local Build
 
-Use Node 22.13 or newer. From the repository root on the Studio branch:
+Use a Node.js version supported by the root package.json engines field. From the root of a
+Kerangka checkout:
 
 ```sh
 npm ci --ignore-scripts
