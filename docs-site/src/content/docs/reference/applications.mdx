@@ -1,36 +1,39 @@
 ---
 title: Reference Applications
-description: Reference models that exercise the framework across application domains
+description: Reference models for common software patterns
 ---
 
-These reference applications exercise the model across varied problem spaces. They are
-test and learning examples, not product modules or a boundary on what Kerangka can build.
-Each reference case focuses on capabilities that can be expressed in the model, with host
-code available where a project needs behavior outside its declared scope.
+Kerangka is a general-purpose development framework. Its reference models demonstrate
+reusable patterns for services, APIs, internal tools, and customer-facing applications.
+They are learning and verification examples, not built-in product modules or limits on what
+a project can build. Application structure and domain rules are defined by each project.
 
-| Domain | Core capabilities | Profile |
-|---|---|---|
-| Invoicing and billing | Exact decimal arithmetic, embedded lines, workflow transitions, payment receipts | Starter |
-| HR leave requests | Decision-table approver routing, human tasks, generated inbox, SLA escalation | Starter |
-| Warehouse inventory | Aggregate invariants, stock movements, discriminator multi-tenancy | Starter |
-| Appointment booking | Time-slot reservation, recurring schedules, capacity limits, conflict detection | Standard |
-| B2B SaaS subscriptions | Tenant isolation, usage metering, recurring invoices, tenant overlays | Standard |
-| Helpdesk and ticket SLA | Multi-tier queues, customer portal permissions, SLA breach escalation | Standard |
-| Purchase order approval | Multi-level approval, department budget verification | Standard |
-| Retail point of sale | Offline action replay, optimistic stock deduction, cash drawer audit | Standard |
-| Course enrollment | Prerequisite rules, enrollment capacity, grading workflows | Distributed |
-| Clinic and prescriptions | Personal-data masking, appointment queues, prescription workflows | Distributed |
+## Coverage goals
+
+The reference catalogue grows to cover common software needs across different application
+shapes. These are test and learning areas, not a prescribed product catalogue.
+
+| Software pattern | Capabilities exercised |
+|---|---|
+| Data-centric applications | Entities, relationships, validation, computed values, and migrations |
+| Workflow-driven applications | Actions, state transitions, permissions, decisions, and human tasks |
+| Transaction processing | Exact decimal values, lifecycle rules, events, and audit trails |
+| Scheduling and reservations | Time rules, capacity, recurring schedules, and conflict detection |
+| Multi-tenant services | Tenant isolation, scoped permissions, quotas, and configuration |
+| Integration-driven systems | API contracts, connectors, asynchronous events, and external effects |
+| Operational tools | Search, role-aware views, task queues, and reporting projections |
 
 ## Inclusion criteria
 
 Every reference application must:
 
 1. Include at least two interconnected entities, or an aggregate with embedded records.
-2. Define at least one non-trivial business rule, workflow, or decision table.
+2. Define at least one non-trivial rule, workflow, or decision table.
 3. Run locally with `kerangka dev <file>` and no extra configuration.
 4. Pass conformance tests and `kerangka verify`.
 
-The shipped browser samples cover expense approval, invoicing validation, and leave
-requests. See the <a href={import.meta.env.BASE_URL + '/reference/samples/'}>samples reference</a> for
-those fixtures. The remaining domains are the catalogue used to judge coverage; they
-are not all shipped as kitchen-sink samples.
+## Shipped examples
+
+The current browser samples cover approval, validation, and workflow patterns. Their source
+models are available in the <a href={import.meta.env.BASE_URL + '/reference/samples/'}>samples reference</a>.
+They demonstrate framework behavior and do not ship as standalone business applications.
