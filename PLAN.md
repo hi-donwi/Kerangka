@@ -146,6 +146,11 @@ across runtimes and generated contracts. The reference applications measure how 
 model works; a learner should be able to build and run a small sample application after the
 tutorial (§20).
 
+Kerangka is a general development framework. Named applications in this plan are learning
+and verification examples chosen to exercise common software patterns; they do not define a
+set of built-in product modules. The same compiler, engines, contracts, and adapters can
+support projects in other domains and application shapes.
+
 ### Vision: an open standard for building software
 
 The long-term ambition is for Kerangka to become an **open standard for describing
@@ -1921,12 +1926,8 @@ Kerangka/
 │   └── std/                     @kerangka/std: Money, Address, Period, auditable,
 │                                softDelete, tenantScoped, approval, masterDetail,
 │                                the kerangka:recommended lint preset
-│   ├── accounting/              domain pack from the UIDL double-entry reference
-│   └── inventory/               domain pack
-├── examples/                    todo, invoicing, leave-request, inventory (single file);
-│                                commerce (catalog, ordering, billing: multi-context,
-│                                modular monolith and microservice topologies);
-│                                the reference-application catalogue (§19)
+├── examples/                    illustrative models for common data, validation, workflow,
+│                                integration, and deployment patterns (§19)
 ├── docs/
 │   ├── adr/
 │   └── guides/
@@ -2079,14 +2080,13 @@ Two rules keep the Horizon 1 estimate honest:
   protection ruleset; add the licences (Apache-2.0 for code, CC BY 4.0 for spec text),
   `SECURITY.md`, `CONTRIBUTING.md`, and `GOVERNANCE.md`; open the public `rfcs/` process.
 - Draft ADR-0001 to ADR-0032 (§22).
-- **Write the example applications by hand before any code:** `todo` (smallest),
-  `invoicing` (computed totals, workflow), `leave-request` (approval chain, a decision table
-  for approver routing, a three-day escalation timer), `inventory` (stock movements,
-  row-level permissions), and `commerce` (three contexts, cross-context events and
-  policies, traits from a shared package, and deployment topologies).
-- Choose the reference-application catalogue — 8 to 10 domains such as invoicing, HR leave,
-  inventory, booking with capacity, CRM, helpdesk, subscriptions, and purchase approval —
-  and write the protocol for the learner usability test.
+- **Write representative applications by hand before any code:** `todo` (smallest),
+  `invoicing` (computed values and workflow), `leave-request` (approval and timers),
+  `inventory` (quantities and permissions), and `commerce` (contexts, events, reuse, and
+  deployment topologies). These are test fixtures for distinct capabilities.
+- Choose a reference-application catalogue that exercises varied software patterns, then
+  write the learner usability-test protocol. Select examples for coverage and clarity rather
+  than to prescribe a product-domain catalogue.
 - Create the `spec/` skeleton with status lines.
 
 **Exit gate:** examples reviewed; each single-file example under 150 lines and each
@@ -2226,8 +2226,8 @@ when its SLA expires.
   append-only audit trail of every committed action.
 - Infrastructure projection: `kerangka emit compose | k8s` (Docker Compose; Kubernetes
   manifests with autoscaling).
-- The first two domain packs: `accounting` (from the UIDL double-entry reference) and
-  `inventory`.
+- Optional starter packs based on demonstrated developer needs, built from reusable core
+  capabilities and maintained separately from the framework's core scope.
 - The funding decision (§18) and the "Kerangka Compatible" badge, granted from published
   conformance runs.
 - Tier 2 contributor guides: "Write an engine in your language" and "Write an adapter",
@@ -2245,10 +2245,10 @@ Items enter through accepted RFCs; many are well suited to community contributor
 
 - Importers beyond spreadsheets: OpenAPI, JSON Schema, Prisma, JHipster JDL, BPMN (to
   workflows and human tasks), and DMN (to decision tables).
-- **Kerangka Hub:** a registry for packages, connectors, templates, and domain packs, with
-  search, ratings, and certification badges.
-- **Domain packs** beyond `accounting` and `inventory`: HR, point of sale, clinic, school,
-  CRM, helpdesk, subscriptions, purchasing.
+- **Kerangka Hub:** a registry for packages, connectors, templates, and reusable starter
+  models, with search, ratings, and certification badges.
+- **Optional starter models** contributed in response to adoption needs. They can cover
+  varied software patterns while the core framework remains usable without any starter.
 - **Incremental adoption kits:** run one Kerangka module inside an existing Spring, Laravel,
   Rails, or Express application (the strangler pattern), with guides.
 - **Integration projections:** n8n, Zapier, and Make nodes generated from exported actions,
@@ -2289,8 +2289,8 @@ event-sourcing adapter; business-day calendars; GraphQL federation; more communi
 adapters certified by the test kits; editing Kerangka views inside UIDL-Builder.
 
 **Horizon 2 targets:** at least two engines and five adapters built outside the core team
-and certified; ten domain packs on the Hub; a steering group with members from three
-organisations.
+and certified; ten community starter models covering varied software patterns on the Hub; a
+steering group with members from three organisations.
 
 ### Horizon 3 — v2.0: platform and standard
 

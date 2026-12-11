@@ -33,6 +33,6 @@ We build a single canonical compiler in TypeScript that compiles authoring docum
 
 ## Follow-up
 
-- [x] Recorded in PLAN.md §22
-- [ ] Conformance test cases written
-- [ ] Tier 1 engine implementations verified
+The decision is recorded in [PLAN.md §22](../../PLAN.md). Conformance coverage and native
+engine support are cross-ADR release criteria tracked centrally in [PLAN.md §§11, 14, and
+19](../../PLAN.md), not separate tasks repeated on each decision record.
