@@ -1,4 +1,5 @@
 import { defineConfig } from "@playwright/test";
+import release from "./release.json" with { type: "json" };
 
 export default defineConfig({
   testDir: "./e2e",
@@ -13,7 +14,7 @@ export default defineConfig({
   },
   webServer: {
     command: "npm run build && npm run preview -- --host 127.0.0.1 --port 4174",
-    url: "http://127.0.0.1:4174/Kerangka/docs/v0.1.1/",
+    url: "http://127.0.0.1:4174" + release.basePath + "/",
     reuseExistingServer: false,
     timeout: 120000,
   },
