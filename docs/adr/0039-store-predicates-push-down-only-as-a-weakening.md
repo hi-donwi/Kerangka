@@ -130,9 +130,8 @@ than silently returning different rows than the model promises.
 
 ## Follow-up
 
-- [ ] The broad `catch` in `adapter-hono/src/hono-app.ts:477` returns `422 QUERY_INVALID` for any
-      throw in the named-query handler, so a dangling import inside it reports as a client error.
-      It cost real time here. A test pinning that boundary is small and does not depend on this ADR.
+- [x] The named-query handler returns `422 QUERY_INVALID` only for `QueryEvaluationError`.
+      Tests in `adapter-hono/test/query-fault-boundary.test.ts` pin client-error and internal-error boundaries.
 - [ ] Answer the `numeric`-as-string coercion question, then reconsider `decimal` pushdown.
 - [x] Decide NULL semantics for `!=` before it becomes pushable. Decided by ADR-0041: it
       pushes under the same two conditions as the orderings, plus a value gate.
