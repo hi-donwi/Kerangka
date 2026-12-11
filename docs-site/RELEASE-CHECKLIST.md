@@ -91,9 +91,10 @@ requirements and the remaining moderate advisory.
 | Item | Value |
 |---|---|
 | Release version | 0.1.11 |
-| Release commit | pending merge and release review |
-| CI run id | pending candidate CI |
+| Release commit | 9339484 (merged to main; C3 review pending) |
+| CI run id | 48764245447 (both required workflows passed) |
 | Security audit | pass; four moderate findings remain after the parser update |
+| Candidate build | clean install and verify passed; 12 pages and all internal/sample links resolved |
 | Artifact path | docs-site/dist/Kerangka/docs/v0.1.11/ |
 | Published site | pending C3 review and owner approval |
 | Pages branch | current published site remains on gh-pages at 788e353 |
