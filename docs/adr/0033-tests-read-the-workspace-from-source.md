@@ -85,5 +85,5 @@ without a build. Their value is that they leave the process.
 
 - [x] Recorded in `CONTRIBUTING.md`
 - [x] Guard test in `test/workspace-resolution.test.ts`
-- [ ] A `--source` mode for `scripts/verify-examples.mjs`, so a local examples run cannot
-      verify against a stale compiler
+- [x] A `--source` mode for `scripts/verify-examples.mjs`; `npm run examples:verify -- --source`
+      loads the CLI and workspace packages from TypeScript source through the Vitest aliases.

@@ -83,6 +83,9 @@ jobs:
       - name: Examples (kerangka check + kerangka verify + kerangka test)
         run: npm run examples:verify
 
+      - name: Examples from TypeScript source
+        run: npm run examples:verify -- --source
+
       - name: Sample projections (KIR, OpenAPI, JSON Schema, UIDL)
         run: node scripts/generate-samples.mjs
 

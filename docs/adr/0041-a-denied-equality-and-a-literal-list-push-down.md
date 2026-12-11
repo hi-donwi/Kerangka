@@ -111,7 +111,8 @@ reasons are untouched by this ADR, and the numeric-as-string question remains th
       This also gates `!=` and `in` on `decimal` columns, where they would otherwise be sound.
 - [ ] `readFilter` itself is not yet pushed as row-level security in the database;
       ADR-0039's follow-up stands unchanged.
-- [ ] The broad `catch` in `adapter-hono/src/hono-app.ts` returning `422 QUERY_INVALID` for
-      any throw remains open and independent.
+- [x] The named-query handler returns `422 QUERY_INVALID` only for `QueryEvaluationError`.
+      Internal store failures remain server errors without exposing their messages;
+      `adapter-hono/test/query-fault-boundary.test.ts` pins this boundary.
 - [ ] Non-integer types for `!=` and `in` (text equality needs no collation decision, but the
       allowlist is shared with the orderings, which do): decide per-type, not in bulk.

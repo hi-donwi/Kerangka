@@ -97,6 +97,7 @@ to remove.
 - [x] Events queued from the action path and the scheduled-job path
 - [x] `GET /api/events`, `POST /api/events/{id}/ack`, `POST /api/events/{id}/nack`
 - [x] A cross-store parity test for the new method
-- [ ] The record-write window: one transaction across the record store and the queue, or a
-      documented reason it stays
+- [x] The record-write window stays documented under Consequences: the aggregate StorePort
+      and the session outbox have independent transaction lifecycles; closing it requires making
+      the session store the record store or introducing a shared transaction boundary.
 - [ ] Hand-written routes in the emitted OpenAPI document

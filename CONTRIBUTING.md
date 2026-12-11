@@ -37,6 +37,7 @@ We are committed to providing a friendly, safe, and welcoming environment for ev
    npm run typecheck
    npm test
    npm run build
+   npm run examples:verify -- --source
    npm run examples:verify
    ```
    `typecheck` and `npm test` read the workspace from **source** — `paths` in
@@ -44,7 +45,9 @@ We are committed to providing a friendly, safe, and welcoming environment for ev
    running them, and they cannot pass against a build from before your change. Two tests
    do spawn a real process and need the build: the Python sidecar smoke, and the
    cross-process session tests. `test/workspace-resolution.test.ts` fails if that mapping
-   stops covering the workspace, so keep it in step when you add a package.
+   stops covering the workspace, so keep it in step when you add a package. The source
+   examples mode uses those aliases to verify the current TypeScript without depending on a
+   potentially stale CLI build; the default mode checks the built CLI.
 3. Commit your changes adhering to Conventional Commits:
    ```bash
    git commit -m "feat(spec): add support for range constraints on decimals"
