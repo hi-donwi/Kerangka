@@ -5,14 +5,14 @@ is a plain static site under `dist/`, suitable for any static host.
 
 ## Run locally
 
-The portal requires **Node.js 22.22.0 or newer**, as required by Astro 7. This is separate
+The portal requires **Node.js 22.23.4 or newer**, as required by Astro 7. This is separate
 from the core CLI's runtime requirements. CI selects the latest Node 22 patch.
 
 ```bash
 npm ci
 npm run audit:security
-npm run dev        # http://localhost:4321/Kerangka/docs/v0.1.1/
-npm run build      # static output under dist/Kerangka/docs/v0.1.1
+npm run dev        # http://localhost:4321/Kerangka/docs/v0.1.11/
+npm run build      # static output under dist/Kerangka/docs/v0.1.11
 npm run verify     # build, then check every internal link resolves
 npx playwright install chromium --only-shell
 npm run test:e2e    # built-site content, desktop/mobile navigation, and Pagefind search
@@ -42,17 +42,18 @@ development dependencies and fails on high/critical findings or scanner errors.
 
 ```json
 {
-  "version": "0.1.1",
+  "version": "0.1.11",
   "channel": "release",
-  "basePath": "/Kerangka/docs/v0.1.1",
-  "outDir": "./dist/Kerangka/docs/v0.1.1"
+  "basePath": "/Kerangka/docs/v0.1.11",
+  "outDir": "./dist/Kerangka/docs/v0.1.11"
 }
 ```
 
-The current channel is **release** `v0.1.1`. GitHub project Pages serves the
-repository at `/Kerangka/`, so the public path is `/Kerangka/docs/v0.1.1/`.
-A `/Kerangka/docs/latest/` alias is created at publish time and must point at that version.
-Preview builds use `/docs/preview/` and must not shadow a released version. See
+The prepared release candidate is `v0.1.11`, with an artifact path of
+`/Kerangka/docs/v0.1.11/`. The currently published docs remain at
+`/Kerangka/docs/v0.1.1/`, and `/Kerangka/docs/latest/` continues to point there until the
+candidate passes C3 review and receives owner approval. Preview builds use a separate
+configured base path and must not shadow a released version. See
 [RELEASE-CHECKLIST.md](./RELEASE-CHECKLIST.md).
 
 ## Related packages
@@ -86,18 +87,17 @@ Astro 7.4 and Starlight 0.42 replace the vulnerable Astro 5 toolchain. The conte
 configuration now uses the documented `docsLoader()` API rather than legacy collection
 compatibility. The Markdown processor peer is declared explicitly.
 
-On 2026-10-18, the portal's complete npm audit reports **no high/critical findings**,
-down from one of each. Re-checked on 2026-10-20, it still reports ten moderate findings
-along the single Expressive Code 0.44.2 / `postcss-nested` 6.2.0 /
-`postcss-selector-parser` 6.1.4 chain
-([GHSA-rj75-hqrm-r3gf](https://github.com/advisories/GHSA-rj75-hqrm-r3gf)). The fixed
-parser is 7.1.6+. The installed `postcss-nested` range is `^6.1.1`, and the only
-`npm audit` fix path downgrades Starlight to 0.21.5, a semver-major move that would
-undo the Astro 7 upgrade. No cross-major override, downgrade, or security exception
+As of 2026-12-11, npm audit --include=dev reports **four moderate findings** in the
+Astro/SVGO and css-what/css-select dependency chains, with no high or critical findings.
+The lockfile now pins postcss-selector-parser 6.1.6, above the affected range
+<6.1.5 for [GHSA-rj75-hqrm-r3gf](https://github.com/advisories/GHSA-rj75-hqrm-r3gf);
+that in-range update cleared one moderate finding. A full npm audit fix dry run still
+reported the remaining advisories and proposed broad toolchain updates, so those need a
+separate compatibility review. No cross-major override, downgrade, or security exception
 is applied.
 
-`audit:security` is a high/critical gate, not a claim that the complete audit has no
-findings. Use `npm audit --include=dev --json` to inspect all severities, and preserve
+audit:security is a high/critical gate, not a claim that the complete audit has no
+findings. Use npm audit --include=dev --json to inspect all severities, and preserve
 lockfile integrity when refreshing dependencies.
 
 Migration references: [Astro 6](https://docs.astro.build/en/guides/upgrade-to/v6/),

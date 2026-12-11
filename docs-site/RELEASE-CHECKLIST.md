@@ -59,12 +59,12 @@ requirements and the remaining moderate advisory.
    the version being released.
 2. Edit `docs-site/release.json`:
    - `"channel": "release"`
-   - `"basePath": "/docs/v<version>"`
-   - `"outDir": "./dist/docs/v<version>"`
+   - `"basePath": "/Kerangka/docs/v<version>"`
+   - `"outDir": "./dist/Kerangka/docs/v<version>"`
 3. Run every check above and record the CI run id.
 4. Build the artifact: `cd docs-site && npm run verify`. The artifact is
-   `docs-site/dist/docs/v<version>/`.
-5. Create the `/docs/latest/` alias pointing at the released version. This is decided at
+   `docs-site/dist/Kerangka/docs/v<version>/`.
+5. Create the `/Kerangka/docs/latest/` alias pointing at the released version. This is decided at
    release time (copy of the built tree or host-level redirect) because the preview
    build must never shadow a released version.
 6. **Publish only after C3 approval.** Publishing is a separate, explicitly approved
@@ -72,7 +72,7 @@ requirements and the remaining moderate advisory.
 7. Reset `release.json` to `"channel": "preview"` on `main` if the release branch is
    kept, so daily builds stay on the preview path.
 
-## Evidence
+## Previous release evidence (v0.1.1)
 
 | Item | Value |
 |---|---|
@@ -86,6 +86,21 @@ requirements and the remaining moderate advisory.
 | C2 review | not separately recorded |
 | C3 review and publish approval | owner requested publication |
 
+## Candidate release evidence (v0.1.11)
+
+| Item | Value |
+|---|---|
+| Release version | 0.1.11 |
+| Release commit | pending merge and release review |
+| CI run id | pending candidate CI |
+| Security audit | pass; four moderate findings remain after the parser update |
+| Artifact path | docs-site/dist/Kerangka/docs/v0.1.11/ |
+| Published site | pending C3 review and owner approval |
+| Pages branch | current published site remains on gh-pages at 788e353 |
+| C1 review | awaiting owner review |
+| C2 review | awaiting owner review |
+| C3 review and publish approval | pending candidate artifact review |
+
 ## Known follow-ups
 
 - UIDL-Runtime renders generated screens in a read-only preview. That preview is not
@@ -93,13 +108,12 @@ requirements and the remaining moderate advisory.
 - Mid-tier mobile TTI is measured at 412x823, 2x scale, 4x CPU, and Slow 4G. A local
   run on 2026-10-20 was under 1.1 s. CI asserts an 8 s regression ceiling. Sample deep
   links are in place.
-- The docs audit still reports ten moderate findings from the Expressive Code / PostCSS
-  parser chain (GHSA-rj75-hqrm-r3gf). Re-checked on 2026-10-20: installed parser 6.1.4,
-  fixed line 7.1.6, and the only audit fix path is a semver-major Starlight downgrade
-  to 0.21.5. No cross-major override or security exception is granted.
-  The kitchen-sink audit currently has zero findings.
+- The docs security audit on 2026-12-11 passes the high/critical gate and reports four
+  moderate findings across Astro/SVGO and css-what/css-select. The PostCSS selector
+  parser advisory is cleared by version 6.1.6; the remaining findings need a separate
+  compatibility review before broader dependency updates.
 - `/Kerangka/docs/latest/` is a redirect to v0.1.1 on the published `gh-pages` branch.
 - Portal coverage: `docs/reference-applications.md` and `docs/usability-protocol.md`
   are published under Reference.
-- Studio pages: the Studio exists only on an unpushed branch, so no Studio page ships
-  with this release.
+- Studio guide: the public read-only workflow is documented in docs/studio/read-only.md;
+  the portal links to that guide from its Overview and first-model tutorial.

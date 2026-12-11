@@ -3,7 +3,7 @@
     "id": "approval",
     "title": "Expense Approval",
     "modelPath": "samples/approval/expense-approval.kerangka.json",
-    "docsPath": "/Kerangka/docs/v0.1.1/reference/samples/",
+    "docsPath": "/Kerangka/docs/v0.1.11/reference/samples/",
     "sourcePath": "examples/expense-approval.kerangka.json",
     "allowedModes": [
       "preview",
@@ -80,13 +80,13 @@
       ]
     },
     "support": "supported",
-    "version": "v0.1.1"
+    "version": "v0.1.11"
   },
   {
     "id": "validation",
     "title": "Field, Expression, and Validation",
     "modelPath": "samples/validation/invoicing.kerangka.json",
-    "docsPath": "/Kerangka/docs/v0.1.1/concepts/validation/",
+    "docsPath": "/Kerangka/docs/v0.1.11/concepts/validation/",
     "sourcePath": "examples/invoicing.kerangka.json",
     "allowedModes": [
       "preview",
@@ -174,13 +174,13 @@
       ]
     },
     "support": "supported",
-    "version": "v0.1.1"
+    "version": "v0.1.11"
   },
   {
     "id": "workflow",
     "title": "Action, Workflow, and Decision",
     "modelPath": "samples/workflow/leave-request.kerangka.json",
-    "docsPath": "/Kerangka/docs/v0.1.1/concepts/workflow/",
+    "docsPath": "/Kerangka/docs/v0.1.11/concepts/workflow/",
     "sourcePath": "examples/leave-request.kerangka.json",
     "allowedModes": [
       "preview",
@@ -268,6 +268,6 @@
       ]
     },
     "support": "supported",
-    "version": "v0.1.1"
+    "version": "v0.1.11"
   }
 ]

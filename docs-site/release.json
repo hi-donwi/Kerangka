@@ -1,8 +1,8 @@
 {
-  "version": "0.1.1",
+  "version": "0.1.11",
   "channel": "release",
-  "basePath": "/Kerangka/docs/v0.1.1",
-  "outDir": "./dist/Kerangka/docs/v0.1.1",
+  "basePath": "/Kerangka/docs/v0.1.11",
+  "outDir": "./dist/Kerangka/docs/v0.1.11",
   "publishTarget": "github-pages",
   "site": "https://hi-donwi.github.io/Kerangka",
   "latestAliasPath": "/Kerangka/docs/latest",

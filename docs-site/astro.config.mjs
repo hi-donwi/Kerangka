@@ -3,7 +3,7 @@ import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 
 // Versioned path and output directory come from release.json, so moving from the
-// preview channel to a versioned release (for example /docs/v0.1.1) is a single
+// preview channel to a versioned release (for example /Kerangka/docs/vX.Y.Z) is a single
 // config edit instead of a hunt through this file.
 const release = JSON.parse(readFileSync(new URL('./release.json', import.meta.url), 'utf8'));
 
