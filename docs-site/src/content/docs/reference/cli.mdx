@@ -20,12 +20,23 @@ artifacts from `.kerangka.json` models.
 
 | Command | Purpose |
 |---|---|
-| `openapi <file>` | Generate OpenAPI 3.1 specification JSON |
+| `openapi <file>` | Generate OpenAPI 3.1 specification JSON; optionally include operational routes |
 | `json-schema <file>` | JSON Schema 2020-12 document |
 | `graphql <file>` | GraphQL SDL |
 | `mcp <file>` | Model Context Protocol tool declarations |
 | `uidl <file>` | Generate UIDL screen documents |
 | `emit <target> <file>` | Unified projector for all supported targets |
+
+The `openapi` and `emit openapi` commands accept `--include-operational-routes` to add
+the server routes that sit outside the model, including the session-backed event and effect
+queues. The CLI cannot inspect a running server's session configuration, so use this option
+only when the target server is configured with a session store. The default output stays
+model-only.
+
+```sh
+npx kerangka openapi app.kerangka.json -o build/openapi.json --include-operational-routes
+npx kerangka emit openapi app.kerangka.json -o build/openapi.json --include-operational-routes
+```
 
 ## Code generation and database
 
@@ -41,6 +52,16 @@ artifacts from `.kerangka.json` models.
 | Command | Purpose |
 |---|---|
 | `dev <file>` | Zero-config dev server with REST, MCP, and UIDL playground |
-| `serve <file>` | Sidecar with REST and metadata endpoints |
+| `serve <file>` | Sidecar with REST and metadata endpoints; `--stdio` enables JSON-RPC |
+
+For durable JSON-RPC sessions, pass `--session <file>` for SQLite or
+`--session <postgres://...>` / `--session <postgresql://...>` for PostgreSQL. PostgreSQL
+uses the optional `@kerangka/session-postgres` connector. Durable `--session` currently
+requires `--stdio`.
+
+```sh
+npx kerangka serve app.kerangka.json --stdio --session ./session.sqlite
+npx kerangka serve app.kerangka.json --stdio --session postgresql://user:pass@localhost/app
+```
 
 See the <a href={import.meta.env.BASE_URL + '/getting-started/first-model/'}>first model</a> for practical usage.

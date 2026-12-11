@@ -46,9 +46,9 @@ function sidecar(path: string) {
   const store = new SqliteSessionStore({ path });
   let id = 0;
   const dispatch = createJsonRpcDispatcher(invoicing, store);
-  const call = (method: string, params: Record<string, unknown> = {}) => {
+  const call = async (method: string, params: Record<string, unknown> = {}) => {
     id += 1;
-    const line = dispatch(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+    const line = await dispatch(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
     const response = JSON.parse(line as string) as {
       result?: unknown;
       error?: { code: number; message: string };
@@ -59,33 +59,33 @@ function sidecar(path: string) {
   return { store, call, close: () => store.close() };
 }
 
-const send = (call: (method: string, params?: Record<string, unknown>) => never) =>
-  call("run", { action: "Invoice.send", record: draft, actor: billing }) as unknown as {
+const send = async (call: (method: string, params?: Record<string, unknown>) => Promise<never>) =>
+  await call("run", { action: "Invoice.send", record: draft, actor: billing }) as unknown as {
     commit: { persisted: number; enqueued: number; queuedEffects: number };
   };
 
 describe("a durable sidecar session", () => {
-  it("keeps the aggregate, the event, and the host's work across a restart", () => {
+  it("keeps the aggregate, the event, and the host's work across a restart", async () => {
     const { path, cleanup } = workspace();
     try {
       const first = sidecar(path);
-      const commit = send(first.call);
+      const commit = await send(first.call);
       expect(commit.commit).toMatchObject({ persisted: 1, enqueued: 1, queuedEffects: 1 });
       first.close();
 
       // A different store object, as a restarted process would build.
       const second = sidecar(path);
-      const record = (second.call("get", { entity: "Invoice", id: "inv-durable-1" }) as unknown as {
+      const record = (await second.call("get", { entity: "Invoice", id: "inv-durable-1" }) as unknown as {
         record: { status: string };
       }).record;
       expect(record.status).toBe("sent");
 
-      const outbox = (second.call("outbox", {}) as unknown as { entries: Array<{ event: { type: string } }> })
+      const outbox = (await second.call("outbox", {}) as unknown as { entries: Array<{ event: { type: string } }> })
         .entries;
       expect(outbox.map((entry) => entry.event.type)).toEqual(["InvoiceSent"]);
 
       const effects = (
-        second.call("pendingEffects", {}) as unknown as {
+        await second.call("pendingEffects", {}) as unknown as {
           entries: Array<{ effect: { extension?: string; input?: Record<string, unknown> } }>;
         }
       ).entries;
@@ -99,38 +99,38 @@ describe("a durable sidecar session", () => {
     }
   });
 
-  it("remembers a delivery that was acknowledged before the restart", () => {
+  it("remembers a delivery that was acknowledged before the restart", async () => {
     const { path, cleanup } = workspace();
     try {
       const first = sidecar(path);
-      send(first.call);
-      const entry = (first.call("outbox", {}) as unknown as { entries: Array<{ id: string }> }).entries[0]!;
-      first.call("ack", { id: entry.id });
+      await send(first.call);
+      const entry = (await first.call("outbox", {}) as unknown as { entries: Array<{ id: string }> }).entries[0]!;
+      await first.call("ack", { id: entry.id });
       first.close();
 
       const second = sidecar(path);
-      expect((second.call("outbox", {}) as unknown as { entries: unknown[] }).entries).toHaveLength(0);
+      expect((await second.call("outbox", {}) as unknown as { entries: unknown[] }).entries).toHaveLength(0);
       // History survives, so a host can still see what it already delivered.
-      expect((second.call("events", {}) as unknown as { events: unknown[] }).events).toHaveLength(1);
+      expect((await second.call("events", {}) as unknown as { events: unknown[] }).events).toHaveLength(1);
       second.close();
     } finally {
       cleanup();
     }
   });
 
-  it("remembers a failed delivery, so the retry outlives the process", () => {
+  it("remembers a failed delivery, so the retry outlives the process", async () => {
     const { path, cleanup } = workspace();
     try {
       const first = sidecar(path);
-      send(first.call);
-      const entry = (first.call("outbox", {}) as unknown as { entries: Array<{ id: string }> }).entries[0]!;
-      (first.call("nack", { id: entry.id, error: "broker unreachable" }) as unknown as {
+      await send(first.call);
+      const entry = (await first.call("outbox", {}) as unknown as { entries: Array<{ id: string }> }).entries[0]!;
+      (await first.call("nack", { id: entry.id, error: "broker unreachable" }) as unknown as {
         entry: { attempts: number; lastError?: string };
       }).entry.attempts;
       first.close();
 
       const second = sidecar(path);
-      const retried = (second.call("outbox", {}) as unknown as {
+      const retried = (await second.call("outbox", {}) as unknown as {
         entries: Array<{ attempts: number; lastError?: string; state: string }>;
       }).entries[0]!;
       expect(retried.state).toBe("pending");
@@ -142,7 +142,7 @@ describe("a durable sidecar session", () => {
     }
   });
 
-  it("writes neither half when one aggregate cannot be stored", () => {
+  it("writes neither half when one aggregate cannot be stored", async () => {
     const { path, cleanup } = workspace();
     try {
       const store = new SqliteSessionStore({ path });
@@ -176,7 +176,7 @@ describe("a durable sidecar session", () => {
     }
   });
 
-  it("keeps claims across a restart, so a replayed event does not run twice", () => {
+  it("keeps claims across a restart, so a replayed event does not run twice", async () => {
     const { path, cleanup } = workspace();
     try {
       const first = sidecar(path);
@@ -192,18 +192,18 @@ describe("a durable sidecar session", () => {
     }
   });
 
-  it("keeps a lost update detectable, because the revision is persisted", () => {
+  it("keeps a lost update detectable, because the revision is persisted", async () => {
     const { path, cleanup } = workspace();
     try {
       const first = sidecar(path);
-      send(first.call);
+      await send(first.call);
       const revision = first.store.revisionOf("Invoice", "inv-durable-1");
       first.close();
 
       const second = sidecar(path);
       expect(second.store.revisionOf("Invoice", "inv-durable-1")).toBe(revision);
       // A second run advances it, so a host that cached the old one can tell.
-      send(second.call);
+      await send(second.call);
       expect(second.store.revisionOf("Invoice", "inv-durable-1")).toBeGreaterThan(revision!);
       second.close();
     } finally {
@@ -211,20 +211,20 @@ describe("a durable sidecar session", () => {
     }
   });
 
-  it("clears the session without leaving the file unusable", () => {
+  it("clears the session without leaving the file unusable", async () => {
     const { path, cleanup } = workspace();
     try {
       const first = sidecar(path);
-      send(first.call);
-      first.call("clear", {});
+      await send(first.call);
+      await first.call("clear", {});
       first.close();
 
       const second = sidecar(path);
-      expect((second.call("list", { entity: "Invoice" }) as unknown as { records: unknown[] }).records)
+      expect((await second.call("list", { entity: "Invoice" }) as unknown as { records: unknown[] }).records)
         .toHaveLength(0);
       expect(second.store.pending()).toHaveLength(0);
       // And the store still works afterwards.
-      send(second.call);
+      await send(second.call);
       expect(second.store.get("Invoice", "inv-durable-1")?.status).toBe("sent");
       second.close();
     } finally {
@@ -232,27 +232,29 @@ describe("a durable sidecar session", () => {
     }
   });
 
-  it("speaks the same protocol as the in-memory store", () => {
+  it("speaks the same protocol as the in-memory store", async () => {
     const { path, cleanup } = workspace();
     try {
       const durable = sidecar(path);
       const memory = sidecar(":memory:");
       for (const target of [durable, memory]) {
-        send(target.call);
+        await send(target.call);
       }
 
-      const shape = (target: ReturnType<typeof sidecar>) => ({
-        outbox: (target.call("outbox", {}) as unknown as { entries: unknown[] }),
-        record: (target.call("get", { entity: "Invoice", id: "inv-durable-1" }) as unknown as {
+      const shape = async (target: ReturnType<typeof sidecar>) => ({
+        outbox: (await target.call("outbox", {}) as unknown as { entries: unknown[] }),
+        record: (await target.call("get", { entity: "Invoice", id: "inv-durable-1" }) as unknown as {
           record: unknown;
         }),
-        effects: (target.call("pendingEffects", {}) as unknown as { entries: unknown[] }),
+        effects: (await target.call("pendingEffects", {}) as unknown as { entries: unknown[] }),
         entities: target.store.entities(),
       });
 
       // The same call sequence produces the same answers, which is what "the protocol
       // does not change" has to mean.
-      expect(Object.keys(shape(durable)).sort()).toEqual(Object.keys(shape(memory)).sort());
+      const durableShape = await shape(durable);
+      const memoryShape = await shape(memory);
+      expect(Object.keys(durableShape).sort()).toEqual(Object.keys(memoryShape).sort());
       expect(durable.store.get("Invoice", "inv-durable-1")).toEqual(
         memory.store.get("Invoice", "inv-durable-1")
       );
@@ -274,7 +276,7 @@ describe("a durable sidecar session", () => {
  * and a writer that has lost its claim is refused rather than trusted.
  */
 describe("a session file belongs to one sidecar", () => {
-  it("refuses a second sidecar while the first still holds the file", () => {
+  it("refuses a second sidecar while the first still holds the file", async () => {
     const { path, cleanup } = workspace();
     try {
       const first = sidecar(path);
@@ -285,7 +287,7 @@ describe("a session file belongs to one sidecar", () => {
     }
   });
 
-  it("names the process that holds the file, so the operator can find it", () => {
+  it("names the process that holds the file, so the operator can find it", async () => {
     const { path, cleanup } = workspace();
     try {
       const first = new SqliteSessionStore({ path, owner: "sidecar-a" });
@@ -306,7 +308,7 @@ describe("a session file belongs to one sidecar", () => {
     }
   });
 
-  it("takes the file over when the sidecar that held it is gone", () => {
+  it("takes the file over when the sidecar that held it is gone", async () => {
     const { path, cleanup } = workspace();
     try {
       // A pid that has already exited: the claim is a crash, not a second writer.
@@ -327,7 +329,7 @@ describe("a session file belongs to one sidecar", () => {
     }
   });
 
-  it("refuses a displaced sidecar to write, instead of losing an update", () => {
+  it("refuses a displaced sidecar to write, instead of losing an update", async () => {
     const { path, cleanup } = workspace();
     try {
       const original = sidecar(path);
@@ -351,7 +353,7 @@ describe("a session file belongs to one sidecar", () => {
     }
   });
 
-  it("does not let a displaced sidecar release the claim that replaced it", () => {
+  it("does not let a displaced sidecar release the claim that replaced it", async () => {
     const { path, cleanup } = workspace();
     try {
       const original = sidecar(path);
@@ -364,11 +366,11 @@ describe("a session file belongs to one sidecar", () => {
     }
   });
 
-  it("hands the file on when a sidecar closes it", () => {
+  it("hands the file on when a sidecar closes it", async () => {
     const { path, cleanup } = workspace();
     try {
       const first = sidecar(path);
-      send(first.call);
+      await send(first.call);
       first.close();
 
       const second = sidecar(path);
@@ -379,7 +381,7 @@ describe("a session file belongs to one sidecar", () => {
     }
   });
 
-  it("leaves a shared file to a caller that opts out of the claim", () => {
+  it("leaves a shared file to a caller that opts out of the claim", async () => {
     const { path, cleanup } = workspace();
     try {
       const first = new SqliteSessionStore({ path, exclusive: false });
@@ -419,7 +421,7 @@ const holder = (path: string) => {
       // action and kills the process, which is indistinguishable from a crash.
       `const { SqliteSessionStore } = require(${JSON.stringify(serverDist)});
        const store = new SqliteSessionStore({ path: ${JSON.stringify(path)}, owner: "holder process" });
-       process.on("SIGTERM", () => { store.close(); process.exit(0); });
+       process.on("SIGTERM", async () => { store.close(); process.exit(0); });
        setInterval(() => {}, 1 << 30);
        process.stdout.write("claimed\\n");`
     ],
@@ -464,7 +466,7 @@ const stopped = (child: ChildProcess) =>
     child.once("exit", () => resolveExit());
   });
 
-describe.skipIf(!built)("a session file is claimed across processes", () => {
+describe.skipIf(!built)("a session file is claimed across processes", async () => {
   it("refuses a sidecar in another process, naming that process", async () => {
     const { path, cleanup } = workspace();
     const other = holder(path);
@@ -537,7 +539,7 @@ describe.skipIf(!built)("a session file is claimed across processes", () => {
 describe("a queued failure does not collide with a commit's effect ids", () => {
   const failure = { type: "call" as const, extension: "sendInvoiceEmail", input: { invoice: "x" } };
 
-  it("keeps both entries in the in-memory store", () => {
+  it("keeps both entries in the in-memory store", async () => {
     const store = new SessionStore();
     store.applyEffects("Invoice", [failure], []);
     const queued = store.enqueueEffect(failure);
@@ -548,7 +550,7 @@ describe("a queued failure does not collide with a commit's effect ids", () => {
     expect(new Set(entries.map((entry) => entry.id)).size).toBe(entries.length);
   });
 
-  it("keeps both entries in the durable store", () => {
+  it("keeps both entries in the durable store", async () => {
     const { path, cleanup } = workspace();
     try {
       const store = new SqliteSessionStore({ path });
@@ -588,25 +590,25 @@ describe("both session stores record a run's delivery the same way", () => {
     { type: "call" as const, extension: "sendInvoiceEmail", input: { invoice: "inv-parity-1" } }
   ];
 
-  const record = (session: SessionStoreLike) => {
-    const first = session.enqueueDelivery(emitted(), undelivered, "Invoice");
+  const record = async (session: SessionStoreLike) => {
+    const first = await session.enqueueDelivery(emitted(), undelivered, "Invoice");
     // The same events and effects again, as a retried request would re-emit them.
-    const second = session.enqueueDelivery(emitted(), undelivered, "Invoice");
+    const second = await session.enqueueDelivery(emitted(), undelivered, "Invoice");
     return {
       first: { events: first.events.length, effects: first.effects.length },
       second: { events: second.events.length, effects: second.effects.length },
-      pending: session.pending().length,
-      pendingEffects: session.pendingEffects().length
+      pending: (await session.pending()).length,
+      pendingEffects: (await session.pendingEffects()).length
     };
   };
 
-  it("queues an event once and an effect once, in both stores", () => {
+  it("queues an event once and an effect once, in both stores", async () => {
     const { path, cleanup } = workspace();
     try {
       const durable = sidecar(path);
       const memory = sidecar(":memory:");
-      const inMemory = record(memory.store);
-      const onDisk = record(durable.store);
+      const inMemory = await record(memory.store);
+      const onDisk = await record(durable.store);
 
       expect(onDisk).toEqual(inMemory);
       // The event is keyed by its CloudEvent id, so the second call queues nothing.

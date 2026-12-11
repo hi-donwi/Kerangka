@@ -33,8 +33,9 @@ import { createProblemDetails, ProblemDetails } from "./problem.js";
 import {
   applyOrderBy,
   applySelect,
-  equalityConstraints,
   evaluateWhereInMemory,
+  fieldTypeLookup,
+  resolveActorReferences,
   QueryEvaluationError,
 } from "./query-eval.js";
 import {
@@ -442,7 +443,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     if (!scope.allowed) {
       return { allowed: false, code: scope.code ?? "PERMISSION_DENIED", reason: scope.reason ?? "Read denied." };
     }
-    if (scope.where && evaluateWhereInMemory([record], scope.where, actor).length === 0) {
+    if (scope.where && evaluateWhereInMemory([record], scope.where, actor, fieldTypeLookup(kir, entityName)).length === 0) {
       return { allowed: false, code: "PERMISSION_DENIED", reason: `Access to '${entityName}' is denied by its read filter.` };
     }
     return { allowed: true };
@@ -611,29 +612,28 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
       filter[k] = v;
     }
 
-    const pushdown: Record<string, unknown> = {
-      ...equalityConstraints(readScope.where, actor),
-      ...filter,
-    };
+    const pushdown: Record<string, unknown> = { ...filter };
     if (tenantId) pushdown.tenantId = tenantId;
 
     let records: Record<string, unknown>[];
     let total: number;
 
-    if (readScope.where) {
+    if (combinedWhere) {
       const res = await store.find(entityName, Object.keys(pushdown).length > 0 ? pushdown : undefined, {
         sort: effectiveSort,
         tenantId,
-        // The read scope may reference actor context and is evaluated below; only the client
-        // predicate is safe to pass to a storage adapter without that context.
-        where: requestedWhere,
+        // The store may safely narrow on any supported conjunct, including literal parts of the
+        // read filter. Actor-dependent parts are ignored by stores that cannot resolve them;
+        // the full predicate below remains the authorization check.
+        where: resolveActorReferences(combinedWhere, actor),
         search,
       });
 
       records = evaluateWhereInMemory(
         res.items as Record<string, unknown>[],
         combinedWhere,
-        actor
+        actor,
+        fieldTypeLookup(kir, entityName)
       );
       total = records.length;
       records = records.slice(offset, offset + limit);
@@ -797,10 +797,10 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
         : plan.offset ?? 0;
       const effectiveSort = cursor?.sort ?? parseSortParam(c.req.query("sort")) ?? toQueryOptionsSort(plan.orderBy);
 
-      // 1. Pull the candidate set: tenant scope plus plan equality constraints, and let the
-      //    store apply client-requested sort when the plan has none of its own (plan orderBy
-      //    is authoritative when present).
-      const pushdown: Record<string, unknown> = { ...equalityConstraints(plan.where, actor) };
+      // 1. Pull the candidate set with only explicit filters and tenant scope. The predicate
+      //    stays an AST so a typed store can narrow only the clauses it can prove safe.
+      //    Plan orderBy is authoritative when present.
+      const pushdown: Record<string, unknown> = {};
       if (tenantId) pushdown.tenantId = tenantId;
 
       const found = await store.find(entityName, pushdown, {
@@ -810,18 +810,19 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
         // evaluates it again over whatever comes back, so a store that pushes nothing is
         // correct, and a store that pushes too much is caught by nothing — which is why
         // ADR-0039 makes narrowing an obligation rather than an optimisation.
-        ...(plan.where ? { where: plan.where } : {}),
+        ...(plan.where ? { where: resolveActorReferences(plan.where, actor) } : {}),
       });
 
       // 2. Evaluate the remaining predicate in-process (comparisons, or-branches).
       let records = evaluateWhereInMemory(
         found.items as Record<string, unknown>[],
         plan.where,
-        actor
+        actor,
+        fieldTypeLookup(kir, entityName)
       );
 
       // 3. Plan order is authoritative; then projection and paging.
-      records = applyOrderBy(records, plan.orderBy);
+      records = applyOrderBy(records, plan.orderBy, fieldTypeLookup(kir, entityName));
       const total = records.length;
       records = records.slice(offset, offset + limit);
       records = applySelect(records, plan.select);
@@ -899,7 +900,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
 
     // 4. Verify against readScope.where (ADR-0040 §4)
     if (readScope.where) {
-      const allowed = evaluateWhereInMemory([item], readScope.where, actor);
+      const allowed = evaluateWhereInMemory([item], readScope.where, actor, fieldTypeLookup(kir, entityName));
       if (allowed.length === 0) {
         return sendProblem(
           c,

@@ -5,10 +5,10 @@ import type { PostgresSessionExecutor } from "../src/session-store-postgres.js";
 
 /**
  * The Postgres session store is tested against a scripted executor, not a live
- * database: CI has no Postgres, and the suite's job is the store's decisions —
- * what runs inside a transaction, what locks, what dedupes, what refuses —
- * not the driver's. Every statement is recorded so the assertions name the SQL
- * the store chose to send, in the order it chose to send it.
+ * database: the suite's job is the store's decisions — what runs inside a
+ * transaction, what it leases, what dedupes, and what it refuses. CI also runs a
+ * separate live-Postgres integration suite. Every statement is recorded so the
+ * assertions name the SQL the store chose to send, in order.
  *
  * The fake emulates exactly the semantics the store relies on: one connection
  * per transaction, rollback discarding writes, ON CONFLICT ... RETURNING
@@ -28,7 +28,7 @@ const recordKey = (entity: string, id: string) => `${entity}\u0000${id}`;
 
 class FakeExecutor implements PostgresSessionExecutor {
   readonly log: Recorded[] = [];
-  private meta = new Map<string, string>([["revision", "0"]]);
+  private meta = new Map<string, string>();
   private records = new Map<string, Row>();
   private outbox = new Map<string, Row>();
   private effects = new Map<string, Row>();
@@ -58,6 +58,12 @@ class FakeExecutor implements PostgresSessionExecutor {
     return [...this.records.values()];
   }
 
+  expireOutboxLeases(): void {
+    for (const [id, row] of this.outbox) {
+      this.outbox.set(id, { ...row, lease_expires_at: 0 });
+    }
+  }
+
   async query<T = Row>(rawSql: string, values: unknown[] = []): Promise<{ rows: T[] }> {
     const { rows } = await this.answer(rawSql, values);
     return { rows: rows as T[] };
@@ -71,6 +77,11 @@ class FakeExecutor implements PostgresSessionExecutor {
 
     if (sql.includes("CREATE TABLE")) {
       this.ddlRuns += 1;
+      return { rows: [] };
+    }
+    if (sql.includes("ALTER TABLE _session_outbox")) return { rows: [] };
+    if (sql.includes("INSERT INTO _session_meta")) {
+      if (!this.meta.has("revision")) this.meta.set("revision", "0");
       return { rows: [] };
     }
     if (sql.includes("SELECT value FROM _session_meta")) {
@@ -120,14 +131,33 @@ class FakeExecutor implements PostgresSessionExecutor {
     if (sql.includes("INSERT INTO _session_outbox") && sql.includes("ON CONFLICT (id) DO NOTHING RETURNING id")) {
       const [id, event, entity, revision] = values as [string, string, string | null, number];
       if (this.outbox.has(id)) return { rows: [] };
-      this.outbox.set(id, { id, event, entity, attempts: 0, state: "pending", last_error: null, revision });
+      this.outbox.set(id, {
+        id, event, entity, attempts: 0, state: "pending", last_error: null,
+        lease_owner: null, lease_expires_at: null, revision
+      });
       return { rows: [{ id }] };
     }
     if (sql.includes("INSERT INTO _session_outbox")) {
       if (this.failInserts) throw new Error("_session_outbox: insert failed");
       const [id, event, entity, revision] = values as [string, string, string | null, number];
-      this.outbox.set(id, { id, event, entity, attempts: 0, state: "pending", last_error: null, revision });
+      this.outbox.set(id, {
+        id, event, entity, attempts: 0, state: "pending", last_error: null,
+        lease_owner: null, lease_expires_at: null, revision
+      });
       return { rows: [] };
+    }
+    if (sql.includes("WITH candidates AS") && sql.includes("UPDATE _session_outbox AS outbox")) {
+      const [workerId, leaseMs] = values as [string, number];
+      const now = Date.now();
+      const rows = [...this.outbox.values()]
+        .filter((row) => row.state === "pending" &&
+          (row.lease_expires_at === null || Number(row.lease_expires_at) <= now))
+        .sort((a, b) => Number(a.revision) - Number(b.revision));
+      for (const row of rows) {
+        row.lease_owner = workerId;
+        row.lease_expires_at = now + leaseMs;
+      }
+      return { rows };
     }
     if (sql.includes("SELECT id, event, entity, attempts, state, last_error, revision FROM _session_outbox")) {
       let rows = [...this.outbox.values()];
@@ -135,22 +165,28 @@ class FakeExecutor implements PostgresSessionExecutor {
       if (sql.includes("WHERE id = $1")) rows = rows.filter((row) => row.id === values[0]);
       return { rows: rows.sort((a, b) => Number(a.revision) - Number(b.revision)) };
     }
-    if (sql.includes("UPDATE _session_outbox SET state = 'delivered'")) {
-      const row = this.outbox.get(String(values[0]));
-      if (row) this.outbox.set(String(values[0]), { ...row, state: "delivered", last_error: null });
-      return { rows: [] };
+    if (sql.includes("UPDATE _session_outbox") && sql.includes("state = 'delivered'")) {
+      const [id, workerId] = values as [string, string];
+      const row = this.outbox.get(id);
+      if (!row) return { rows: [] };
+      const leaseExpired = row.lease_expires_at !== null && Number(row.lease_expires_at) <= Date.now();
+      if (row.lease_owner !== null && row.lease_owner !== workerId && !leaseExpired) return { rows: [] };
+      this.outbox.set(id, {
+        ...row, state: "delivered", last_error: null, lease_owner: null, lease_expires_at: null
+      });
+      return { rows: [{ id }] };
     }
-    if (sql.includes("UPDATE _session_outbox SET state = 'pending'")) {
-      const row = this.outbox.get(String(values[0]));
-      if (row) {
-        this.outbox.set(String(values[0]), {
-          ...row,
-          state: "pending",
-          attempts: Number(row.attempts) + 1,
-          last_error: (values[1] as string | null) ?? null
-        });
-      }
-      return { rows: [] };
+    if (sql.includes("UPDATE _session_outbox") && sql.includes("state = 'pending'")) {
+      const [id, workerId, error] = values as [string, string, string | null];
+      const row = this.outbox.get(id);
+      if (!row) return { rows: [] };
+      const leaseExpired = row.lease_expires_at !== null && Number(row.lease_expires_at) <= Date.now();
+      if (row.lease_owner !== null && row.lease_owner !== workerId && !leaseExpired) return { rows: [] };
+      this.outbox.set(id, {
+        ...row, state: "pending", attempts: Number(row.attempts) + 1,
+        last_error: error ?? null, lease_owner: null, lease_expires_at: null
+      });
+      return { rows: [{ id }] };
     }
 
     if (sql.includes("INSERT INTO _session_effects")) {
@@ -393,6 +429,22 @@ describe("the outbox", () => {
     const select = executor.sql().find((s) => s.includes("FROM _session_outbox") && s.includes("WHERE state = 'pending'"));
     expect(select).toContain("FOR UPDATE SKIP LOCKED");
     expect(select).toContain("ORDER BY revision ASC");
+  });
+
+  it("leases each event to one host and makes expired work retryable", async () => {
+    const executor = new FakeExecutor();
+    const firstHost = new PostgresSessionStore({ executor, workerId: "worker-a", leaseMs: 60_000 });
+    const secondHost = new PostgresSessionStore({ executor, workerId: "worker-b", leaseMs: 60_000 });
+    await firstHost.applyEffects("Invoice", [], [event("e-1"), event("e-2")]);
+
+    expect((await firstHost.pending()).map((entry) => entry.id)).toEqual(["e-1", "e-2"]);
+    expect(await secondHost.pending()).toEqual([]);
+    expect(await secondHost.ack("e-1")).toBeNull();
+
+    executor.expireOutboxLeases();
+    expect((await secondHost.pending()).map((entry) => entry.id)).toEqual(["e-1", "e-2"]);
+    const acked = await secondHost.ack("e-1");
+    expect(acked?.state).toBe("delivered");
   });
 
   it("keeps a delivered event as history, and a nacked one pending with its attempts", async () => {

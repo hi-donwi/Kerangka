@@ -71,7 +71,7 @@ COMMANDS:
                            (--studio also starts Studio on its own loopback port)
   studio <file|dir>       Inspect one local project in the read-only Studio (default port: 8080)
   serve <file>            Run the sidecar: REST and metadata endpoints, or --stdio JSON-RPC
-                           (--session <file> keeps the session across a restart)
+                           (--session <file|postgresql-url> keeps the session across a restart)
   verify <file>           Static analysis of workflows, permissions, decision tables, and events
   decisions <subcommand>  Import or export decision tables (decisions export | decisions import)
   codegen <file>          Generate typed models (TypeScript, Java 21, Python, Go, Rust, Dart)
@@ -106,6 +106,7 @@ OPTIONS:
   --actor <path>          Actor JSON file for 'run', e.g. {"id":"u1","roles":["billing"]}
   --now <iso>             Fixed clock for 'run' (deterministic traces and timers)
   --trace                 Include the evaluation trace in the 'run' result
+  --include-operational-routes  Add MCP, host-queue, UIDL, and screen routes to OpenAPI output
   -o, --output <path>     Output file or directory path (use '-' for stdout)
   -p, --port <number>     Port for dev server (default: 3000)
   --studio                Start Studio next to the dev server ('dev' only; its launch link prints here)
@@ -140,6 +141,7 @@ EXAMPLES:
   kerangka dev examples/invoicing.kerangka.json --studio
   kerangka run examples/invoicing.kerangka.json Invoice.send --record invoice.json --actor actor.json
   kerangka serve examples/todo.kerangka.json --stdio
+  kerangka serve examples/todo.kerangka.json --stdio --session postgresql://user:pass@localhost/kerangka
 `);
 }
 
@@ -151,6 +153,7 @@ async function main(): Promise<void> {
         help: { type: "boolean", short: "h" },
         version: { type: "boolean", short: "v" },
         output: { type: "string", short: "o" },
+        "include-operational-routes": { type: "boolean" },
         dialect: { type: "string", short: "d" },
         target: { type: "string", short: "t" },
         package: { type: "string" },
@@ -345,7 +348,7 @@ async function main(): Promise<void> {
         break;
       }
       case "openapi":
-        success = openapiCommand(file!, values.output);
+        success = openapiCommand(file!, values.output, { includeOperationalRoutes: values["include-operational-routes"] });
         break;
       case "graphql":
         success = graphqlCommand(file!, values.output);
@@ -371,6 +374,7 @@ async function main(): Promise<void> {
         }
         success = emitCommand(target, targetFile, {
           output: values.output,
+          includeOperationalRoutes: values["include-operational-routes"],
           dialect: values.dialect,
           packageName: values.package,
           entity: values.entity,

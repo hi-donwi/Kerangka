@@ -22,52 +22,64 @@ export interface ParameterizedQuery {
 }
 
 /**
- * The comparisons that may be pushed into SQL, and the field types they are safe on.
- *
- * An allowlist, and a short one on purpose. The rule from ADR-0039 is that a pushed predicate
- * must be *implied by* the engine's evaluation of it, because a store that is stricter than the
- * engine returns fewer rows than the model promises and nothing reports the difference. Every
- * type here was checked against what each side actually hands the comparison:
- *
- * - `int`/`integer` -> `INTEGER`. `pg` returns `int4` as a JS number, and the engine's `compare`
- *   takes its `typeof a === "number"` branch, so both sides subtract. The two agree.
- *
- * Everything else is excluded, each for its own reason, and each of them would fail the rule:
- *
- * - `decimal` -> `NUMERIC`, which `pg` returns as a **string**. `compare` then falls through to
- *   `String(a) < String(b)`, so `"100.00" < "20.00"` is true as strings and false as decimals.
- * - `float` is the same class of hazard as `decimal` in general, and is excluded with it rather
- *   than argued about: the coercion depends on the driver's type parser, not on the model.
- * - `string`/`text`/`enum`/`ref` -> `VARCHAR`. The engine compares lexicographically by code unit;
- *   PostgreSQL compares by the column collation, which is not required to agree.
- * - `date`/`datetime` -> `DATE`/`TIMESTAMPTZ`. `pg` returns a JS `Date`, and `compare` stringifies
- *   it, so the engine would compare `"Thu Jan 01 2026 ..."` against a stored ISO string.
- * - `bool`/`boolean` -> `BOOLEAN`. PostgreSQL orders `false < true`; the engine happens to agree
- *   via `"false" < "true"`, which is a coincidence of spelling and not a reason to rely on it.
- *
- * A type that is neither listed nor excluded defaults to not-pushed, which is the safe direction.
- *
- * ADR-0041 admits two more operators onto this allowlist, each under its own gate implemented in
- * `pushableComparisons`: `!=`/`<>`, whose NULL disagreement disappears on a NOT NULL column and
- * whose value must be a number, and a literal-list `in`, whose membership both sides evaluate
- * the same way once the column cannot be NULL.
+ * Pushdown uses per-type and per-operator gates. The adapter must return a superset of the
+ * engine's answer, so each emitted SQL comparison has to use the same value domain as the
+ * evaluator. Decimal columns are cast to double precision because the engine and wire model
+ * use JavaScript numbers; the cast and in-process evaluator therefore round to the same
+ * IEEE-754 value. Text equality uses C collation so only exact strings compare equal.
  */
-const PUSHABLE_COMPARISON_TYPES: ReadonlySet<string> = new Set(["int", "integer"]);
-
-/** The bound past which a literal `in` list is not expanded. A driver parameter limit, not a
- *  semantic one: past it the clause is not pushed, and unpushed is a superset. */
 const MAX_EXPANDED_MEMBERS = 1000;
 
-/** The comparisons mapped to their SQL spelling. `!=` and `<>` both spell `<>` in SQL. `in` is
- *  a list rather than a value and is handled separately (ADR-0041). */
 const COMPARISON_OPERATORS: Readonly<Record<string, string>> = {
   "<": "<",
   "<=": "<=",
   ">": ">",
   ">=": ">=",
+  "==": "=",
   "!=": "<>",
   "<>": "<>"
 };
+
+const NUMERIC_TYPES = new Set(["int", "integer", "decimal", "float", "number", "double"]);
+const BOOLEAN_TYPES = new Set(["bool", "boolean"]);
+const EXACT_TEXT_TYPES = new Set(["string", "text"]);
+const EQUALITY_OPERATORS = new Set(["!=", "<>", "in"]);
+const EXPRESSION_TAGS = new Set(["get", "actor", "literal", "now", "and", "or", "not", "==", "!=", "<>", "<", "<=", ">", ">=", "in", "is_null"]);
+
+function unwrappedLiteral(value: unknown): { literal: boolean; value: unknown } {
+  if (Array.isArray(value)) {
+    if (value.length === 2 && value[0] === "literal") return { literal: true, value: value[1] };
+    return { literal: false, value: undefined };
+  }
+  return { literal: true, value };
+}
+
+function literalList(value: unknown): unknown[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  if (value.length === 2 && value[0] === "literal" && Array.isArray(value[1])) return value[1] as unknown[];
+  if (value.length > 0 && typeof value[0] === "string" && EXPRESSION_TAGS.has(value[0])) return undefined;
+  return value;
+}
+
+function comparableValueMatches(type: string, operator: string, value: unknown): boolean {
+  if (NUMERIC_TYPES.has(type)) {
+    if (typeof value !== "number" || !Number.isFinite(value)) return false;
+    return (type !== "int" && type !== "integer") || Number.isSafeInteger(value);
+  }
+  if (BOOLEAN_TYPES.has(type)) return typeof value === "boolean";
+  return (EQUALITY_OPERATORS.has(operator) || operator === "==")
+    && EXACT_TEXT_TYPES.has(type)
+    && typeof value === "string";
+}
+
+function sqlColumn(field: string, type: string, operator: string): string {
+  const column = toSnakeCase(field);
+  if (type === "decimal") return `${column}::double precision`;
+  if (EXACT_TEXT_TYPES.has(type) && (EQUALITY_OPERATORS.has(operator) || operator === "==")) {
+    return `${column} COLLATE "C"`;
+  }
+  return column;
+}
 
 export class PostgresQueryBuilder {
   private readonly kir?: KIRDocument;
@@ -391,16 +403,14 @@ export class PostgresQueryBuilder {
    * The conjuncts of `where` that may become SQL comparisons, and nothing else.
    *
    * `or` is a disjunction, so neither of its operands is a necessary condition and neither may
-   * be pushed. `==` is skipped because `QueryFilter` already carries it and pushing it again
-   * would bind the same value twice. Anything whose right side is itself an expression is
-   * skipped, because the value is not known here — and so is a NULL or missing right side,
-   * which is a value that is not a value: the engine answers through `compare`'s string
-   * fall-through and keeps the row, while `col > NULL` and `col <> NULL` answer NULL and drop
-   * every row (ADR-0041).
+   * be pushed. A supported equality stays in the AST until this typed gate checks the KIR field
+   * and its literal; it is never lifted into an untyped QueryFilter. Anything whose right side
+   * is itself an expression is skipped, because the value is not known here — and so is a NULL
+   * or missing right side, which can differ from SQL's three-valued logic (ADR-0041).
    *
    * Returns a superset-only contribution by construction: a conjunct is either provably implied
    * by the predicate or it is not emitted at all. `nextParam` allocates `$n` placeholders so
-   * the numbering stays in order alongside the equality filter.
+   * numbering stays in order alongside ordinary QueryFilter constraints.
    */
   private pushableComparisons(
     entityName: string,
@@ -408,11 +418,9 @@ export class PostgresQueryBuilder {
     nextParam: () => string
   ): Array<{ text: string; values: unknown[] }> {
     const clauses: Array<{ text: string; values: unknown[] }> = [];
-    // A literal, a function call, anything unrecognised: no constraint, so nothing is emitted.
     if (!Array.isArray(where)) return clauses;
 
     const [op, left, right] = where as [string, ...unknown[]];
-
     if (op === "and") {
       for (const branch of where.slice(1)) {
         clauses.push(...this.pushableComparisons(entityName, branch, nextParam));
@@ -422,54 +430,26 @@ export class PostgresQueryBuilder {
 
     const operator = COMPARISON_OPERATORS[op];
     if (operator) {
-      // Left must be a plain field read: `["get", field]`, nothing nested behind it.
-      if (!Array.isArray(left) || left[0] !== "get" || typeof left[1] !== "string") return clauses;
-      // A right side that is an AST is an expression, not a value this builder can bind.
-      if (Array.isArray(right) || right === null || right === undefined) return clauses;
+      if (!Array.isArray(left) || left[0] !== "get" || typeof left[1] !== "string" || left.length !== 2) return clauses;
+      const literal = unwrappedLiteral(right);
+      if (!literal.literal || literal.value === null || literal.value === undefined) return clauses;
 
       const field = left[1];
       const definition = this.kir?.entities[entityName]?.fields?.[field];
+      if (!definition?.required || !comparableValueMatches(definition.type, op, literal.value)) return clauses;
 
-      // `required` is the nullability signal, and it is not an assumption: `ddl/generator.ts`
-      // emits NOT NULL for it. Without it, `compare` treats an absent value as "" and keeps the
-      // row, while `WHERE col > $1` drops it — the store would be the stricter of the two.
-      if (!definition?.required) return clauses;
-      if (!PUSHABLE_COMPARISON_TYPES.has(definition.type)) return clauses;
-
-      // `!=` compares strictly in the engine — `5 !== "5"` keeps every row — while SQL casts
-      // and drops the fives. A non-number value would make the store the stricter of the two,
-      // so only a number may bind (ADR-0041). The orderings keep their looser gate: their
-      // engine answer falls through to the same lexicographic compare, which is the agreement
-      // ADR-0039 recorded.
-      if (op === "!=" && typeof right !== "number") return clauses;
-
-      clauses.push({ text: `${toSnakeCase(field)} ${operator} ${nextParam()}`, values: [right] });
+      clauses.push({
+        text: `${sqlColumn(field, definition.type, op)} ${operator} ${nextParam()}`,
+        values: [literal.value]
+      });
       return clauses;
     }
 
-    if (op === "in") {
-      clauses.push(...this.pushableMembership(entityName, left, right, nextParam));
-    }
-
+    if (op === "in") clauses.push(...this.pushableMembership(entityName, left, right, nextParam));
     return clauses;
   }
 
-  /**
-   * A literal-list `in` becomes `col IN ($n, ...)`; everything else about `in` stays in memory.
-   *
-   * ADR-0041: membership over one NOT NULL column of an allowlisted type is one predicate that
-   * `list.includes` and SQL `IN` evaluate the same way, so the pushed clause is implied, not
-   * stricter — the disjunction ADR-0039 refused was an `or` whose operands need not hold, not a
-   * membership test whose whole predicate must. The gates:
-   *
-   * - a literal array of numbers only: `pg` casts elements to the column type, and a cast the
-   *   engine does not perform turns a row-level false into a query-level error; a NULL element
-   *   is never true in SQL while `includes` would match an undefined field;
-   * - an empty list becomes `FALSE`: `[].includes(v)` is false for every v, and `IN ()` is not
-   *   SQL;
-   * - past MAX_EXPANDED_MEMBERS the clause is not pushed — a driver parameter limit, not a
-   *   semantic one, and unpushed is a superset.
-   */
+  /** Push a literal membership list only when the database and typed evaluator agree per value. */
   private pushableMembership(
     entityName: string,
     left: unknown,
@@ -477,24 +457,21 @@ export class PostgresQueryBuilder {
     nextParam: () => string
   ): Array<{ text: string; values: unknown[] }> {
     const clauses: Array<{ text: string; values: unknown[] }> = [];
-    if (!Array.isArray(left) || left[0] !== "get" || typeof left[1] !== "string") return clauses;
-    if (!Array.isArray(right)) return clauses;
-
-    if (right.length > MAX_EXPANDED_MEMBERS) return clauses;
-    if (!right.every((element) => typeof element === "number")) return clauses;
+    if (!Array.isArray(left) || left[0] !== "get" || typeof left[1] !== "string" || left.length !== 2) return clauses;
+    const values = literalList(right);
+    if (!values || values.length > MAX_EXPANDED_MEMBERS) return clauses;
 
     const field = left[1];
     const definition = this.kir?.entities[entityName]?.fields?.[field];
     if (!definition?.required) return clauses;
-    if (!PUSHABLE_COMPARISON_TYPES.has(definition.type)) return clauses;
-
-    if (right.length === 0) {
+    if (values.length === 0) {
       clauses.push({ text: "FALSE", values: [] });
       return clauses;
     }
+    if (!values.every((value) => comparableValueMatches(definition.type, "in", value))) return clauses;
 
-    const placeholders = right.map(() => nextParam()).join(", ");
-    clauses.push({ text: `${toSnakeCase(field)} IN (${placeholders})`, values: [...right] });
+    const placeholders = values.map(() => nextParam()).join(", ");
+    clauses.push({ text: `${sqlColumn(field, definition.type, "in")} IN (${placeholders})`, values: [...values] });
     return clauses;
   }
 

@@ -21,6 +21,10 @@ describePostgres("PostgreSQL Store integration", () => {
             label: "string!",
           },
         },
+        PriceItem: {
+          key: "id",
+          fields: { id: "string!", price: "decimal(12,2)!", label: "string!" },
+        },
       },
     }),
   );
@@ -30,7 +34,7 @@ describePostgres("PostgreSQL Store integration", () => {
   beforeAll(async () => {
     client = new Client({ connectionString });
     await client.connect();
-    await client.query("DROP TABLE IF EXISTS item CASCADE");
+    await client.query("DROP TABLE IF EXISTS item, price_item CASCADE");
     store = new PostgresStore({
       kir,
       executor: {
@@ -42,7 +46,7 @@ describePostgres("PostgreSQL Store integration", () => {
   });
 
   afterAll(async () => {
-    await client.query("DROP TABLE IF EXISTS item CASCADE");
+    await client.query("DROP TABLE IF EXISTS item, price_item CASCADE");
     await client.end();
   });
 
@@ -63,5 +67,17 @@ describePostgres("PostgreSQL Store integration", () => {
     expect(result.total).toBe(2);
     expect(result.items.map((item) => item.id)).toEqual(["a-2", "a-1"]);
     expect(result.items.every((item) => item.tenantId === "tenant-a")).toBe(true);
+  });
+
+  it("pushes decimal predicates without the numeric-string ordering bug", async () => {
+    await store.create("PriceItem", { id: "p-1", price: 9.5, label: "small" }, { tenantId: "tenant-a" });
+    await store.create("PriceItem", { id: "p-2", price: 20, label: "medium" }, { tenantId: "tenant-a" });
+    await store.create("PriceItem", { id: "p-3", price: 100, label: "large" }, { tenantId: "tenant-a" });
+
+    const result = await store.find("PriceItem", undefined, {
+      tenantId: "tenant-a",
+      where: [">", ["get", "price"], 20] as never,
+    });
+    expect(result.items.map((item) => item.id)).toEqual(["p-3"]);
   });
 });

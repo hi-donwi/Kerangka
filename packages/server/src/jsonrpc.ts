@@ -31,7 +31,7 @@ export interface JsonRpcRequest {
   params?: unknown;
 }
 
-export type JsonRpcDispatcher = (line: string) => string | null;
+export type JsonRpcDispatcher = (line: string) => Promise<string | null>;
 
 interface RpcFailure {
   code: number;
@@ -94,11 +94,11 @@ export function describeApp(engine: Engine): Record<string, unknown> {
  * so a client does not ship the whole aggregate back and forth, and a run always operates
  * on what was last stored. Anything more than an `id` is taken as written.
  */
-function hydrate(
+async function hydrate(
   store: SessionStoreLike,
   action: string,
   record: Record<string, unknown>,
-): Record<string, unknown> {
+): Promise<Record<string, unknown>> {
   const id = record.id;
   if (typeof id !== "string" || id.length === 0 || Object.keys(record).length !== 1) {
     return record;
@@ -106,22 +106,22 @@ function hydrate(
   // An action may be `Entity.operation` or the bare operation on one entity.
   const [maybeEntity, maybeOperation] = action.split(".");
   if (maybeOperation && maybeEntity) {
-    const stored = store.get(maybeEntity, id);
+    const stored = await store.get(maybeEntity, id);
     if (stored) return stored;
   }
-  for (const entity of store.entities()) {
-    const stored = store.get(entity, id);
+  for (const entity of await store.entities()) {
+    const stored = await store.get(entity, id);
     if (stored) return stored;
   }
   return record;
 }
 
-function invoke(
+async function invoke(
   engine: Engine,
   store: SessionStoreLike,
   method: string,
   params: Record<string, unknown>
-): unknown {
+): Promise<unknown> {
   switch (method) {
     case "load":
     case "describe":
@@ -171,13 +171,13 @@ function invoke(
       const input = optionalObject(params, "input") ?? {};
       const actor = optionalObject(params, "actor");
       const options = optionalObject(params, "options");
-      const record = hydrate(store, action, raw);
+      const record = await hydrate(store, action, raw);
       const result = engine.run(action, record, input, actor, options);
       if (!result.ok) {
         return result;
       }
       try {
-        const commit = store.applyEffects(
+        const commit = await store.applyEffects(
           action.split(".")[0] ?? "",
           result.effects,
           result.events
@@ -196,25 +196,25 @@ function invoke(
     case "get": {
       const entity = requireString(params, "entity");
       const id = requireString(params, "id");
-      const record = store.get(entity, id);
+      const record = await store.get(entity, id);
       return record ? { record } : { record: null };
     }
 
     case "list": {
       const entity = requireString(params, "entity");
-      return { records: store.list(entity) };
+      return { records: await store.list(entity) };
     }
 
     case "events": {
       const type = typeof params.type === "string" ? params.type : undefined;
-      return { events: store.events(type) };
+      return { events: await store.events(type) };
     }
 
     case "put": {
       const entity = requireString(params, "entity");
       const record = optionalObject(params, "record") ?? {};
       const computed = engine.compute(entity, record);
-      return { record: store.put(entity, computed).record };
+      return { record: (await store.put(entity, computed)).record };
     }
 
     case "decide": {
@@ -266,24 +266,22 @@ function invoke(
 
       for (const invocation of reaction.invocations) {
         const key = invocation.idempotencyKey;
-        if (key && !store.claim(key)) {
+        if (key && !(await store.claim(key))) {
           skipped.push(invocation.policy);
           continue;
         }
 
         // A create action has no aggregate yet: the policy bindings are its record.
-        const record =
-          invocation.targetId && store.get(invocation.action.split(".")[0] ?? "", invocation.targetId)
-            ? (store.get(invocation.action.split(".")[0] ?? "", invocation.targetId) as Record<
-                string,
-                unknown
-              >)
-            : { ...invocation.input };
+        const targetEntity = invocation.action.split(".")[0] ?? "";
+        const targetRecord = invocation.targetId
+          ? await store.get(targetEntity, invocation.targetId)
+          : null;
+        const record = targetRecord ?? { ...invocation.input };
 
         const result = engine.run(invocation.action, record, invocation.input, actor);
         if (result.ok) {
           try {
-            store.applyEffects(
+            await store.applyEffects(
               invocation.action.split(".")[0] ?? "",
               result.effects,
               result.events
@@ -317,13 +315,13 @@ function invoke(
 
     case "outbox": {
       const type = typeof params.type === "string" ? params.type : undefined;
-      const entries = store.pending().filter((entry) => !type || entry.event.type === type);
+      const entries = (await store.pending()).filter((entry) => !type || entry.event.type === type);
       return { entries };
     }
 
     case "ack": {
       const id = requireString(params, "id");
-      const entry = store.ack(id);
+      const entry = await store.ack(id);
       if (!entry) {
         throw failure(INVALID_PARAMS, `No outbox entry '${id}'`);
       }
@@ -333,7 +331,7 @@ function invoke(
     case "nack": {
       const id = requireString(params, "id");
       const error = typeof params.error === "string" ? params.error : undefined;
-      const entry = store.nack(id, error);
+      const entry = await store.nack(id, error);
       if (!entry) {
         throw failure(INVALID_PARAMS, `No outbox entry '${id}'`);
       }
@@ -344,12 +342,12 @@ function invoke(
       // Calls, notifications, and timers: the host's work, queued in the same commit
       // as the write that caused it. The sidecar performs none of them.
       const type = typeof params.type === "string" ? params.type : undefined;
-      return { entries: store.pendingEffects(type) };
+      return { entries: await store.pendingEffects(type) };
     }
 
     case "ackEffect": {
       const id = requireString(params, "id");
-      const entry = store.ackEffect(id);
+      const entry = await store.ackEffect(id);
       if (!entry) {
         throw failure(INVALID_PARAMS, `No pending effect '${id}'`);
       }
@@ -359,7 +357,7 @@ function invoke(
     case "nackEffect": {
       const id = requireString(params, "id");
       const error = typeof params.error === "string" ? params.error : undefined;
-      const entry = store.nackEffect(id, error);
+      const entry = await store.nackEffect(id, error);
       if (!entry) {
         throw failure(INVALID_PARAMS, `No pending effect '${id}'`);
       }
@@ -367,11 +365,11 @@ function invoke(
     }
 
     case "claims": {
-      return { claims: store.claims() };
+      return { claims: await store.claims() };
     }
 
     case "clear": {
-      store.clear();
+      await store.clear();
       return { cleared: true };
     }
 
@@ -388,7 +386,7 @@ export function createJsonRpcDispatcher(
   engine: Engine,
   store: SessionStoreLike = new SessionStore(),
 ): JsonRpcDispatcher {
-  return (line: string): string | null => {
+  return async (line: string): Promise<string | null> => {
     const trimmed = line.trim();
     if (trimmed.length === 0) return null;
 
@@ -432,7 +430,7 @@ export function createJsonRpcDispatcher(
     }
 
     try {
-      const result = invoke(engine, store, parsed.method, params);
+      const result = await invoke(engine, store, parsed.method, params);
       return JSON.stringify({ jsonrpc: "2.0", id, result });
     } catch (err) {
       if (err && typeof err === "object" && "code" in err && "message" in err) {
@@ -476,8 +474,19 @@ export function serveStdio(engine: Engine, options: StdioOptions = {}): Promise<
   const log = options.log ?? ((message: string) => process.stderr.write(`${message}\n`));
 
   return new Promise<void>((resolve, reject) => {
-    let buffer = "";
     let pending = "";
+    let processing = Promise.resolve();
+    let processingError: unknown;
+
+    const enqueue = (line: string): void => {
+      processing = processing.then(async () => {
+        if (processingError !== undefined) return;
+        const response = await dispatch(line);
+        if (response !== null) output.write(`${response}\n`);
+      }).catch((err: unknown) => {
+        processingError = err;
+      });
+    };
 
     const flush = (chunk: string): void => {
       pending += chunk;
@@ -485,8 +494,7 @@ export function serveStdio(engine: Engine, options: StdioOptions = {}): Promise<
       while (newline !== -1) {
         const line = pending.slice(0, newline);
         pending = pending.slice(newline + 1);
-        const response = dispatch(line);
-        if (response !== null) output.write(`${response}\n`);
+        enqueue(line);
         newline = pending.indexOf("\n");
       }
     };
@@ -494,11 +502,16 @@ export function serveStdio(engine: Engine, options: StdioOptions = {}): Promise<
     input.setEncoding?.("utf8");
     input.on("data", (chunk: string | Buffer) => flush(chunk.toString()));
     input.on("end", () => {
-      flush("\n");
-      const tail = dispatch(buffer);
-      if (tail !== null) output.write(`${tail}\n`);
-      log("kerangka serve: stdio JSON-RPC closed");
-      resolve();
+      if (pending.trim().length > 0) enqueue(pending);
+      pending = "";
+      processing.then(() => {
+        if (processingError !== undefined) {
+          reject(processingError);
+          return;
+        }
+        log("kerangka serve: stdio JSON-RPC closed");
+        resolve();
+      }, reject);
     });
     input.on("error", (err: Error) => {
       log(`kerangka serve: stdio error ${err.message}`);

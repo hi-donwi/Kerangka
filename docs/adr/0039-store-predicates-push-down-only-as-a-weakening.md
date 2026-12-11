@@ -132,9 +132,27 @@ than silently returning different rows than the model promises.
 
 - [x] The named-query handler returns `422 QUERY_INVALID` only for `QueryEvaluationError`.
       Tests in `adapter-hono/test/query-fault-boundary.test.ts` pin client-error and internal-error boundaries.
-- [ ] Answer the `numeric`-as-string coercion question, then reconsider `decimal` pushdown.
+- [x] Answer the `numeric`-as-string coercion question and reconsider `decimal` pushdown.
+      The 2026-12-11 amendment types stored values before evaluation and casts decimal columns
+      to `double precision` for supported SQL comparisons.
 - [x] Decide NULL semantics for `!=` before it becomes pushable. Decided by ADR-0041: it
       pushes under the same two conditions as the orderings, plus a value gate.
-- [ ] `readFilter` itself is not yet pushed anywhere. `PLAN.md` §1156 and §1949 describe it as
-      row-level security, and today it is evaluated in process like any other predicate. That is
-      a security question, not a performance one, and it deserves its own ADR.
+- [x] Pass `readFilter` to stores as an advisory predicate. Only proven conjuncts may narrow
+      the result; the original predicate remains the authorization check in process. ADR-0055
+      records that this does not create database row-level security.
+
+
+## Amendment: typed predicates and advisory read-filter pushdown (2026-12-11)
+
+The earlier integer-only allowlist is superseded for the supported predicate operators. The
+adapter normalizes database strings using the KIR field type before evaluating or sorting: numeric
+fields become finite JavaScript numbers, and boolean strings become booleans. PostgreSQL may push
+predicates only for required fields with compatible literal values: numeric types (integer values
+must be safe integers, decimal columns are cast to `double precision`), booleans, and exact string
+or text equality/membership under `COLLATE "C"`. Unsupported types, operators, values, and
+nullable fields remain in process. All pushed clauses must still be implied by the full evaluator.
+
+The `readFilter` AST is offered to the store after primitive actor references are resolved where
+possible. Stores that cannot understand a branch leave it in the candidate set. The adapter then
+evaluates the original read-filter AST before count and paging. This is an optimization boundary,
+not a database authorization boundary; see ADR-0055.

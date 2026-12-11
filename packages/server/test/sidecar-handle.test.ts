@@ -20,9 +20,9 @@ function commerceSession() {
   const store = new SessionStore();
   const dispatch = createJsonRpcDispatcher(engine, store);
   let id = 0;
-  const call = (method: string, params: Record<string, unknown> = {}) => {
+  const call = async (method: string, params: Record<string, unknown> = {}) => {
     id += 1;
-    const line = dispatch(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+    const line = await dispatch(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
     const res = JSON.parse(line as string) as { result?: unknown; error?: { message: string } };
     expect(res.error, `${method}: ${line}`).toBeUndefined();
     return res.result as never;
@@ -33,8 +33,8 @@ function commerceSession() {
 const customer = { id: "c-1", roles: ["customer"] };
 const system = { id: "policy-runner", roles: ["system"] };
 
-function placeOrder(call: (m: string, p?: Record<string, unknown>) => never) {
-  const placed = call("run", {
+async function placeOrder(call: (m: string, p?: Record<string, unknown>) => Promise<never>) {
+  const placed = await call("run", {
     action: "Order.place",
     record: { id: "o-1", orderNumber: "ORD-1", customerId: "c-1", status: "draft", lines: [{ qty: 2, price: 100 }] },
     actor: customer,
@@ -44,11 +44,11 @@ function placeOrder(call: (m: string, p?: Record<string, unknown>) => never) {
 }
 
 describe("handle: the host loop for policies", () => {
-  it("runs every policy an event triggers and stores what they persist", () => {
+  it("runs every policy an event triggers and stores what they persist", async () => {
     const { call } = commerceSession();
-    const event = placeOrder(call);
+    const event = await placeOrder(call);
 
-    const handled = call("handle", { event, actor: system }) as {
+    const handled = await call("handle", { event, actor: system }) as {
       handled: boolean;
       runs: { action: string; result: { ok: boolean; record: Record<string, unknown> } }[];
     };
@@ -60,39 +60,39 @@ describe("handle: the host loop for policies", () => {
     ]);
     expect(handled.runs.every((r) => r.result.ok)).toBe(true);
 
-    const invoices = call("list", { entity: "Invoice" }) as { records: Record<string, unknown>[] };
+    const invoices = await call("list", { entity: "Invoice" }) as { records: Record<string, unknown>[] };
     expect(invoices.records).toHaveLength(1);
     expect(invoices.records[0]?.invoiceNumber).toBe("INV-o-1");
     expect(invoices.records[0]?.amountDue).toBe(200);
 
-    const reservations = call("list", { entity: "StockReservation" }) as {
+    const reservations = await call("list", { entity: "StockReservation" }) as {
       records: Record<string, unknown>[];
     };
     expect(reservations.records).toHaveLength(1);
     expect(reservations.records[0]?.status).toBe("active");
   });
 
-  it("reads a created aggregate back by id", () => {
+  it("reads a created aggregate back by id", async () => {
     const { call } = commerceSession();
-    const event = placeOrder(call);
-    call("handle", { event, actor: system });
+    const event = await placeOrder(call);
+    await call("handle", { event, actor: system });
 
-    const listed = call("list", { entity: "Invoice" }) as { records: { id?: string }[] };
+    const listed = await call("list", { entity: "Invoice" }) as { records: { id?: string }[] };
     const id = listed.records[0]?.id;
     expect(typeof id).toBe("string");
 
-    const fetched = call("get", { entity: "Invoice", id: id as string }) as {
+    const fetched = await call("get", { entity: "Invoice", id: id as string }) as {
       record: { invoiceNumber: string } | null;
     };
     expect(fetched.record?.invoiceNumber).toBe("INV-o-1");
   });
 
-  it("skips a replayed event instead of running its policies twice", () => {
+  it("skips a replayed event instead of running its policies twice", async () => {
     const { call } = commerceSession();
-    const event = placeOrder(call);
+    const event = await placeOrder(call);
 
-    call("handle", { event, actor: system });
-    const replayed = call("handle", { event, actor: system }) as {
+    await call("handle", { event, actor: system });
+    const replayed = await call("handle", { event, actor: system }) as {
       runs: unknown[];
       skipped: string[];
       invocations: unknown[];
@@ -105,29 +105,29 @@ describe("handle: the host loop for policies", () => {
       "onOrderPlaced",
     ]);
 
-    const invoices = call("list", { entity: "Invoice" }) as { records: unknown[] };
+    const invoices = await call("list", { entity: "Invoice" }) as { records: unknown[] };
     expect(invoices.records).toHaveLength(1);
   });
 
-  it("gives a different event id a fresh claim", () => {
+  it("gives a different event id a fresh claim", async () => {
     const { call } = commerceSession();
-    const first = placeOrder(call);
-    call("handle", { event: first, actor: system });
+    const first = await placeOrder(call);
+    await call("handle", { event: first, actor: system });
 
     const second = { ...first, id: "evt-2", data: { ...first.data, orderId: "o-2" } };
-    const handled = call("handle", { event: second, actor: system }) as { runs: unknown[] };
+    const handled = await call("handle", { event: second, actor: system }) as { runs: unknown[] };
     expect(handled.runs).toHaveLength(2);
 
-    const invoices = call("list", { entity: "Invoice" }) as { records: unknown[] };
+    const invoices = await call("list", { entity: "Invoice" }) as { records: unknown[] };
     expect(invoices.records).toHaveLength(2);
   });
 
-  it("reports a policy that refused without claiming success for the others", () => {
+  it("reports a policy that refused without claiming success for the others", async () => {
     const { call } = commerceSession();
-    const event = placeOrder(call);
+    const event = await placeOrder(call);
 
     // No actor: neither `system` action is authorised, so both must fail loudly.
-    const handled = call("handle", { event }) as {
+    const handled = await call("handle", { event }) as {
       runs: unknown[];
       failed: { action: string; code?: string }[];
     };
@@ -136,16 +136,16 @@ describe("handle: the host loop for policies", () => {
     expect(handled.failed).toHaveLength(2);
     expect(handled.failed.map((f) => f.code).sort()).toEqual(["PERMISSION_DENIED", "PERMISSION_DENIED"]);
 
-    const invoices = call("list", { entity: "Invoice" }) as { records: unknown[] };
+    const invoices = await call("list", { entity: "Invoice" }) as { records: unknown[] };
     expect(invoices.records).toHaveLength(0);
   });
 
-  it("leaves the claims visible for inspection", () => {
+  it("leaves the claims visible for inspection", async () => {
     const { call } = commerceSession();
-    const event = placeOrder(call);
-    call("handle", { event, actor: system });
+    const event = await placeOrder(call);
+    await call("handle", { event, actor: system });
 
-    const claims = call("claims") as { claims: string[] };
+    const claims = await call("claims") as { claims: string[] };
     expect(claims.claims).toHaveLength(2);
     expect(claims.claims.every((c) => c.includes("onOrderPlaced"))).toBe(true);
     expect(new Set(claims.claims).size).toBe(2);

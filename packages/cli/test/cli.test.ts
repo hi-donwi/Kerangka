@@ -21,6 +21,7 @@ import {
   expandCommand,
   pkgCommand,
   VERSION,
+  serveCommand,
 } from "../src/index.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -68,6 +69,20 @@ describe("Kerangka CLI Commands", () => {
     expect(sql).toContain('CREATE TABLE IF NOT EXISTS "invoice"');
   });
 
+  it("requires stdio for durable sessions and redacts Postgres URLs", async () => {
+    const errors: string[] = [];
+    const spy = vi.spyOn(console, "error").mockImplementation((message?: unknown) => errors.push(String(message)));
+    try {
+      expect(await serveCommand(examplePath, {
+        session: "postgresql://alice:very-secret@db.example.test/kerangka",
+      })).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(errors.join("\n")).toContain("--stdio");
+    expect(errors.join("\n")).not.toContain("very-secret");
+  });
+
   it("openapiCommand generates OpenAPI spec file", () => {
     const outOpenApi = path.join(tmpDir, "openapi.json");
     const success = openapiCommand(examplePath, outOpenApi);
@@ -76,6 +91,19 @@ describe("Kerangka CLI Commands", () => {
     const spec = JSON.parse(fs.readFileSync(outOpenApi, "utf-8"));
     expect(spec.openapi).toBe("3.1.0");
     expect(spec.info.title).toBe("Invoicing");
+  });
+
+  it("openapiCommand includes the runtime operational routes when requested", () => {
+    const outOpenApi = path.join(tmpDir, "openapi-operational.json");
+    const success = openapiCommand(examplePath, outOpenApi, { includeOperationalRoutes: true });
+    expect(success).toBe(true);
+    const spec = JSON.parse(fs.readFileSync(outOpenApi, "utf-8"));
+    expect(spec.paths["/api/events"].get).toBeDefined();
+    expect(spec.paths["/api/effects/{id}/nack"].post).toBeDefined();
+    expect(spec.paths["/api/mcp/tools"].get).toBeDefined();
+    expect(spec.paths["/api/mcp/call"].post).toBeDefined();
+    expect(spec.paths["/api/mcp"]).toBeUndefined();
+    expect(spec.paths["/screens/{viewId}"].get).toBeDefined();
   });
 
   it("graphqlCommand generates GraphQL SDL file", () => {

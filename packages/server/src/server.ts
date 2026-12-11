@@ -31,7 +31,7 @@ import {
   ScheduledJob,
 } from "@kerangka/ports";
 import { CloudEvent, Effect, Engine, type ActorContext } from "@kerangka/engine-ts";
-import { equalityConstraints, evaluateWhereInMemory } from "@kerangka/adapter-hono";
+import { evaluateWhereInMemory, fieldTypeLookup, resolveActorReferences } from "@kerangka/adapter-hono";
 import { RecipeProjector, type KpiResult, type Viewer } from "@kerangka/uidl-projector";
 import { APP_CONTENT_SECURITY_POLICY, DEFAULT_APP_DIR, readAppAsset, readAppPage } from "./app-page.js";
 import { describePlayground, renderPlayground } from "./playground.js";
@@ -41,8 +41,8 @@ import type { HostEffectEntry, OutboxEntry } from "./session-store.js";
 import {
   matchRoute,
   unavailableFor,
-  operationalOpenAPI,
   OPERATIONAL_ROUTES,
+  withOperationalRoutes,
   type OperationalRoute,
   type OperationalContext
 } from "./operational-openapi.js";
@@ -210,32 +210,6 @@ function parseWhereParam(value: string | null): unknown {
   } catch {
     return undefined;
   }
-}
-
-/**
- * Add the routes the server serves that the model does not describe.
- *
- * The emitter's document is about the model; this server is about a running deployment, and
- * a document a client fetches from a running server has to describe the running server. The
- * queue routes appear only when a session is configured, because a path this deployment
- * cannot serve should not be advertised.
- */
-function withOperationalRoutes(
-  spec: Record<string, unknown>,
-  withQueues: boolean
-): Record<string, unknown> {
-  const extra = operationalOpenAPI(withQueues);
-  const paths = (spec.paths ?? {}) as Record<string, unknown>;
-  const components = (spec.components ?? {}) as Record<string, unknown>;
-  const schemas = (components.schemas ?? {}) as Record<string, unknown>;
-  return {
-    ...spec,
-    paths: { ...paths, ...extra.paths },
-    components: {
-      ...components,
-      schemas: { ...schemas, ...extra.schemas }
-    }
-  };
 }
 
 /**
@@ -522,18 +496,47 @@ export class KerangkaServer {
         }
 
         if (readScope.where) {
-          // The read filter references the actor, which a storage adapter has no context for:
-          // push down only its equalities, then evaluate it here before paging (ADR-0040).
-          const pushdown = { ...equalityConstraints(readScope.where, actor), ...filter };
+          // Resolve actor equalities into the ordinary filter, and offer the combined predicate
+          // as advisory pushdown. Stores that cannot resolve actor references ignore those
+          // branches; the full scope is evaluated here before count and paging (ADR-0040).
+          const pushdown = { ...filter };
+          const combinedWhere = where ? ["and", readScope.where, where] : readScope.where;
           const found = await this.store.find(entityName, Object.keys(pushdown).length > 0 ? pushdown : undefined, {
             tenantId,
             sort,
-            where,
+            where: resolveActorReferences(combinedWhere, actor),
             search,
           });
-          const visible = evaluateWhereInMemory(found.items as Record<string, unknown>[], readScope.where, actor);
+          const visible = evaluateWhereInMemory(
+            found.items as Record<string, unknown>[],
+            combinedWhere,
+            actor,
+            fieldTypeLookup(this.kir, entityName)
+          );
           res.setHeader("X-Total-Count", String(visible.length));
           this.sendJson(res, 200, visible.slice(offset, offset + limit).map((row) => this.engine.encodeRecord(entityName, row)));
+          return;
+        }
+
+        if (where) {
+          const found = await this.store.find(entityName, Object.keys(filter).length > 0 ? filter : undefined, {
+            tenantId,
+            sort,
+            where: resolveActorReferences(where, actor),
+            search,
+          });
+          const visible = evaluateWhereInMemory(
+            found.items as Record<string, unknown>[],
+            where,
+            actor,
+            fieldTypeLookup(this.kir, entityName)
+          );
+          res.setHeader("X-Total-Count", String(visible.length));
+          this.sendJson(
+            res,
+            200,
+            visible.slice(offset, offset + limit).map((row) => this.engine.encodeRecord(entityName, row))
+          );
           return;
         }
 
@@ -542,7 +545,6 @@ export class KerangkaServer {
           offset,
           tenantId,
           sort,
-          where,
           search,
         });
         res.setHeader("X-Total-Count", String(queryResult.total));
@@ -854,7 +856,7 @@ export class KerangkaServer {
     if (!scope.allowed) {
       return { allowed: false, code: scope.code ?? "PERMISSION_DENIED", reason: scope.reason ?? "Read denied." };
     }
-    if (scope.where && evaluateWhereInMemory([record], scope.where, actor).length === 0) {
+    if (scope.where && evaluateWhereInMemory([record], scope.where, actor, fieldTypeLookup(this.kir, entityName)).length === 0) {
       return { allowed: false, code: "PERMISSION_DENIED", reason: `Access to '${entityName}' is denied by its read filter.` };
     }
     return { allowed: true };
@@ -908,11 +910,17 @@ export class KerangkaServer {
         const offset = args.offset || 0;
         let items: unknown[];
         if (scope.where) {
-          const pushdown = { ...equalityConstraints(scope.where, actor), ...(args.filter ?? {}) };
+          const pushdown = { ...(args.filter ?? {}) };
           const found = await this.store.find(entityName, Object.keys(pushdown).length > 0 ? pushdown : undefined, {
             tenantId: actor?.tenantId,
+            where: resolveActorReferences(scope.where, actor),
           });
-          items = evaluateWhereInMemory(found.items as Record<string, unknown>[], scope.where, actor).slice(offset, offset + limit);
+          items = evaluateWhereInMemory(
+            found.items as Record<string, unknown>[],
+            scope.where,
+            actor,
+            fieldTypeLookup(this.kir, entityName)
+          ).slice(offset, offset + limit);
         } else {
           items = (await this.store.find(entityName, args.filter, { limit, offset, tenantId: actor?.tenantId })).items;
         }
@@ -1294,13 +1302,13 @@ export class KerangkaServer {
     this.sendJson(res, 200, await this.handleMcpCall(body));
   }
 
-  private handleListEvents({ res, session }: OperationalContext): void {
-    this.sendJson(res, 200, { events: session!.pending() });
+  private async handleListEvents({ res, session }: OperationalContext): Promise<void> {
+    this.sendJson(res, 200, { events: await session!.pending() });
   }
 
-  private handleListEffects({ res, session, url }: OperationalContext): void {
+  private async handleListEffects({ res, session, url }: OperationalContext): Promise<void> {
     this.sendJson(res, 200, {
-      effects: session!.pendingEffects(url.searchParams.get("type") ?? undefined)
+      effects: await session!.pendingEffects(url.searchParams.get("type") ?? undefined)
     });
   }
 
@@ -1315,8 +1323,8 @@ export class KerangkaServer {
     const body = action === "nack" ? await this.readJsonObject(req) : {};
     const entry =
       action === "ack"
-        ? session!.ack(id)
-        : session!.nack(id, typeof body?.error === "string" ? body.error : undefined);
+        ? await session!.ack(id)
+        : await session!.nack(id, typeof body?.error === "string" ? body.error : undefined);
     if (!entry) {
       this.sendProblem(res, 404, "Not Found", `No queued event '${id}'.`, "EVENT_NOT_FOUND");
       return;
@@ -1332,8 +1340,8 @@ export class KerangkaServer {
     const body = action === "nack" ? await this.readJsonObject(req) : {};
     const entry =
       action === "ack"
-        ? session!.ackEffect(id)
-        : session!.nackEffect(id, typeof body?.error === "string" ? body.error : undefined);
+        ? await session!.ackEffect(id)
+        : await session!.nackEffect(id, typeof body?.error === "string" ? body.error : undefined);
     if (!entry) {
       this.sendProblem(res, 404, "Not Found", `No queued effect '${id}'.`, "EFFECT_NOT_FOUND");
       return;
@@ -1686,16 +1694,16 @@ export class KerangkaServer {
    * the queue is a session store with its own lifecycle. That limit is unchanged. What
    * changed is its size, and what survives a crash inside it.
    */
-  private openDelivery(
+  private async openDelivery(
     events: CloudEvent[] | undefined,
     effects: Effect[] | undefined,
     entityName: string
-  ): DeliveryReceipt | null {
+  ): Promise<DeliveryReceipt | null> {
     if (!this.session) return null;
     try {
       // Events and effects in one transaction: they are one fact about what the run
       // promised, and a half-recorded promise is the thing an outbox exists to prevent.
-      const queued = this.session.enqueueDelivery(events, effects, entityName);
+      const queued = await this.session.enqueueDelivery(events, effects, entityName);
       return { events: queued.events, effects: queued.effects };
     } catch (err) {
       // The queue is a second store and can fail on its own. Losing it must not lose the
@@ -1715,14 +1723,14 @@ export class KerangkaServer {
    * `UndeliveredEffect` carries the index of the effect it is about, so the two are matched
    * by position rather than by a second id scheme that could disagree.
    */
-  private settleDelivery(receipt: DeliveryReceipt | null, undelivered: UndeliveredEffect[]): void {
+  private async settleDelivery(receipt: DeliveryReceipt | null, undelivered: UndeliveredEffect[]): Promise<void> {
     if (!receipt || !this.session) return;
     const failedAt = new Map(undelivered.map((failure) => [failure.index, failure.code]));
 
     for (const [index, entry] of receipt.effects.entries()) {
       const code = failedAt.get(index);
-      if (code) this.session.nackEffect(entry.id, code);
-      else this.session.ackEffect(entry.id);
+      if (code) await this.session.nackEffect(entry.id, code);
+      else await this.session.ackEffect(entry.id);
     }
   }
 
@@ -1740,9 +1748,9 @@ export class KerangkaServer {
     effects: Effect[] | undefined,
     tenantId?: string
   ): Promise<UndeliveredEffect[]> {
-    const receipt = this.openDelivery(events, effects, entityName);
+    const receipt = await this.openDelivery(events, effects, entityName);
     const undelivered = await this.dispatchEffects(effects, entityName, recordId, tenantId);
-    this.settleDelivery(receipt, undelivered);
+    await this.settleDelivery(receipt, undelivered);
     return undelivered;
   }
 

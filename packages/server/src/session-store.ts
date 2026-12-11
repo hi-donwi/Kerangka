@@ -91,18 +91,20 @@ export interface SessionStoreOptions {
  * `SqliteSessionStore` is the durable one. The protocol does not change between them,
  * which is the whole point of writing it down.
  */
+export type MaybePromise<T> = T | Promise<T>;
+
 export interface SessionStoreLike {
-  applyEffects(entity: string, effects: Effect[] | undefined, events: CloudEvent[] | undefined): CommitReport;
-  get(entity: string, id: string): Record<string, unknown> | null;
-  has(entity: string, id: string): boolean;
-  list(entity: string): Record<string, unknown>[];
-  revisionOf(entity: string, id: string): number | null;
-  pending(): OutboxEntry[];
-  ack(id: string): OutboxEntry | null;
-  nack(id: string, error?: string): OutboxEntry | null;
-  outboxEntry(id: string): OutboxEntry | null;
-  events(type?: string): CloudEvent[];
-  pendingEffects(type?: string): HostEffectEntry[];
+  applyEffects(entity: string, effects: Effect[] | undefined, events: CloudEvent[] | undefined): MaybePromise<CommitReport>;
+  get(entity: string, id: string): MaybePromise<Record<string, unknown> | null>;
+  has(entity: string, id: string): MaybePromise<boolean>;
+  list(entity: string): MaybePromise<Record<string, unknown>[]>;
+  revisionOf(entity: string, id: string): MaybePromise<number | null>;
+  pending(): MaybePromise<OutboxEntry[]>;
+  ack(id: string): MaybePromise<OutboxEntry | null>;
+  nack(id: string, error?: string): MaybePromise<OutboxEntry | null>;
+  outboxEntry(id: string): MaybePromise<OutboxEntry | null>;
+  events(type?: string): MaybePromise<CloudEvent[]>;
+  pendingEffects(type?: string): MaybePromise<HostEffectEntry[]>;
   /**
    * Queue an effect the host has to perform, outside a commit.
    *
@@ -112,7 +114,7 @@ export interface SessionStoreLike {
    * dispatch are separate calls against separate stores — so it records the failure here
    * instead, and a host drains it like any other queued effect.
    */
-  enqueueEffect(effect: Effect): HostEffectEntry;
+  enqueueEffect(effect: Effect): MaybePromise<HostEffectEntry>;
   /**
    * Record everything a run owed the outside world, in one transaction.
    *
@@ -128,34 +130,22 @@ export interface SessionStoreLike {
     events: CloudEvent[] | undefined,
     effects: Effect[] | undefined,
     entity?: string
-  ): { events: OutboxEntry[]; effects: HostEffectEntry[] };
-  ackEffect(id: string): HostEffectEntry | null;
-  nackEffect(id: string, error?: string): HostEffectEntry | null;
-  hostEffect(id: string): HostEffectEntry | null;
-  claim(idempotencyKey: string): boolean;
-  claims(): string[];
-  entities(): string[];
-  clear(): void;
-  put(entity: string, record: Record<string, unknown>): { entity: string; id: string; record: Record<string, unknown> };
+  ): MaybePromise<{ events: OutboxEntry[]; effects: HostEffectEntry[] }>;
+  ackEffect(id: string): MaybePromise<HostEffectEntry | null>;
+  nackEffect(id: string, error?: string): MaybePromise<HostEffectEntry | null>;
+  hostEffect(id: string): MaybePromise<HostEffectEntry | null>;
+  claim(idempotencyKey: string): MaybePromise<boolean>;
+  claims(): MaybePromise<string[]>;
+  entities(): MaybePromise<string[]>;
+  clear(): MaybePromise<void>;
+  put(entity: string, record: Record<string, unknown>): MaybePromise<{ entity: string; id: string; record: Record<string, unknown> }>;
 }
 
 /**
- * The same protocol, promise-aware, for a store that cannot answer synchronously — a
- * Postgres session over a socket, whose query has not come back yet. `PostgresSessionStore`
- * implements this one; memory and the SQLite file keep implementing the sync form.
- *
- * The two are deliberately separate types rather than one union. Widening every method to
- * `T | Promise<T>` would make every existing call site — `store.pending().filter(...)`,
- * `for (const entity of store.entities())` — a type error at once, and the JSON-RPC
- * dispatcher's contract is a synchronous `(line: string) => string | null`. A host that
- * awaits can take either form today; unifying them so the sidecar can is its own decision.
- * Derived from `SessionStoreLike`, so the two cannot drift apart method by method.
+ * Compatibility name for the former promise-only interface. SessionStoreLike now
+ * accepts either synchronous or asynchronous implementations, and hosts await every result.
  */
-export type AsyncSessionStoreLike = {
-  [Method in keyof SessionStoreLike]: (
-    ...args: Parameters<SessionStoreLike[Method]>
-  ) => Promise<Awaited<ReturnType<SessionStoreLike[Method]>>>;
-};
+export type AsyncSessionStoreLike = SessionStoreLike;
 
 export class SessionStore implements SessionStoreLike {
   private readonly rows = new Map<string, Map<string, StoredRecord>>();

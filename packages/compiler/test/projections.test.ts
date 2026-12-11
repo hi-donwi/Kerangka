@@ -9,6 +9,7 @@ import {
   generateMcpTools,
   generateUIDL,
   UIDLGenerator,
+  OPERATIONAL_ROUTES,
 } from "../src/index.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -38,6 +39,7 @@ describe("Kerangka Projections", () => {
 
       // Entity paths
       expect(openapi.paths["/api/invoice"]).toBeDefined();
+      expect(openapi.paths["/api/events"]).toBeUndefined();
       expect(openapi.paths["/api/invoice"].get).toBeDefined();
       expect(openapi.paths["/api/invoice"].post).toBeDefined();
       expect(openapi.paths["/api/invoice/events"].get).toBeDefined();
@@ -56,25 +58,60 @@ describe("Kerangka Projections", () => {
       expect(openapi.paths["/api/invoice/{id}/actions/void"]).toBeDefined();
     });
 
+
+    it("does not overwrite a model operation when operational paths collide", () => {
+      const routeConflict = compile(JSON.stringify({
+        kerangka: "0.1",
+        app: "route-conflict",
+        entities: { Events: { key: "id", fields: { id: "string!" } } }
+      }));
+
+      expect(() => generateOpenAPI(routeConflict, { includeOperationalRoutes: true }))
+        .toThrow(/GET \/api\/events conflicts/);
+    });
+
+    it("renames only a colliding operational schema and rewrites its references", () => {
+      const schemaConflict = compile(JSON.stringify({
+        kerangka: "0.1",
+        app: "schema-conflict",
+        entities: { CloudEvent: { key: "id", fields: { id: "string!" } } }
+      }));
+      const openapi = generateOpenAPI(schemaConflict, { includeOperationalRoutes: true }) as any;
+
+      expect(openapi.components.schemas.CloudEvent.properties.id).toBeDefined();
+      expect(openapi.components.schemas.KerangkaCloudEvent.properties.source).toBeDefined();
+      expect(
+        openapi.paths["/api/events"].get.responses["200"].content["application/json"]
+          .schema.properties.events.items.$ref
+      ).toBe("#/components/schemas/OutboxEntry");
+      expect(openapi.components.schemas.OutboxEntry.properties.event.$ref)
+        .toBe("#/components/schemas/KerangkaCloudEvent");
+    });
+
     it("emits operational routes when includeOperationalRoutes is true", () => {
       const openapi = generateOpenAPI(kir, { includeOperationalRoutes: true }) as any;
 
       expect(openapi.paths["/api/events"]).toBeDefined();
-      expect(openapi.paths["/api/events"].get.operationId).toBe("listOutboxEvents");
+      expect(openapi.paths["/api/events"].get.operationId).toBe("list_pending_events");
       expect(openapi.paths["/api/events/{id}/ack"]).toBeDefined();
       expect(openapi.paths["/api/events/{id}/nack"]).toBeDefined();
 
       expect(openapi.paths["/api/effects"]).toBeDefined();
-      expect(openapi.paths["/api/effects"].get.operationId).toBe("listUndeliveredEffects");
+      expect(openapi.paths["/api/effects"].get.operationId).toBe("list_pending_effects");
       expect(openapi.paths["/api/effects/{id}/ack"]).toBeDefined();
       expect(openapi.paths["/api/effects/{id}/nack"]).toBeDefined();
 
-      expect(openapi.paths["/api/mcp"]).toBeDefined();
-      expect(openapi.paths["/api/mcp"].get.operationId).toBe("listMcpTools");
-      expect(openapi.paths["/api/mcp"].post.operationId).toBe("callMcpTool");
+      expect(openapi.paths["/api/mcp/tools"].get.operationId).toBe("list_mcp_tools");
+      expect(openapi.paths["/api/mcp/call"].post.operationId).toBe("call_mcp_tool");
+      expect(openapi.paths["/api/mcp"]).toBeUndefined();
 
       expect(openapi.components.schemas.CloudEvent).toBeDefined();
-      expect(openapi.components.schemas.ConnectorEffect).toBeDefined();
+      expect(openapi.components.schemas.OutboxEntry).toBeDefined();
+      expect(openapi.components.schemas.HostEffectEntry).toBeDefined();
+
+      for (const route of OPERATIONAL_ROUTES.filter((entry) => entry.document.included)) {
+        expect(openapi.paths[route.path]?.[route.method.toLowerCase()]).toBeDefined();
+      }
     });
   });
 

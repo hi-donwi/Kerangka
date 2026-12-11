@@ -4,7 +4,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { compile } from "@kerangka/compiler";
 import { Engine, loadEngine } from "@kerangka/engine-ts";
-import { createJsonRpcDispatcher } from "../src/index.js";
+import { createJsonRpcDispatcher, type JsonRpcDispatcher } from "../src/index.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const examplesDir = path.resolve(__dirname, "../../../examples");
@@ -14,8 +14,8 @@ function engineFor(name: string): Engine {
   return loadEngine(compile(raw));
 }
 
-function rpc(dispatch: (line: string) => string | null, payload: unknown): any {
-  const line = dispatch(JSON.stringify(payload));
+async function rpc(dispatch: JsonRpcDispatcher, payload: unknown): Promise<any> {
+  const line = await dispatch(JSON.stringify(payload));
   expect(line, "a request with an id must produce a response line").not.toBeNull();
   return JSON.parse(line as string);
 }
@@ -24,15 +24,15 @@ describe("stdio JSON-RPC (Runtime API, PLAN.md §10)", () => {
   const invoicing = engineFor("invoicing.kerangka.json");
   const dispatch = createJsonRpcDispatcher(invoicing);
 
-  it("answers describe with the model metadata", () => {
-    const res = rpc(dispatch, { jsonrpc: "2.0", id: 1, method: "describe", params: {} });
+  it("answers describe with the model metadata", async () => {
+    const res = await rpc(dispatch, { jsonrpc: "2.0", id: 1, method: "describe", params: {} });
     expect(res.jsonrpc).toBe("2.0");
     expect(res.id).toBe(1);
     expect(res.result.app).toBe("invoicing");
     expect(res.result.entities).toContain("Invoice");
   });
 
-  it("exposes validate, compute, can, available, and plan", () => {
+  it("exposes validate, compute, can, available, and plan", async () => {
     const draft = {
       id: "inv-rpc-1",
       number: "INV-1",
@@ -43,7 +43,7 @@ describe("stdio JSON-RPC (Runtime API, PLAN.md §10)", () => {
       status: "draft",
     };
 
-    const validate = rpc(dispatch, {
+    const validate = await rpc(dispatch, {
       jsonrpc: "2.0",
       id: 2,
       method: "validate",
@@ -51,7 +51,7 @@ describe("stdio JSON-RPC (Runtime API, PLAN.md §10)", () => {
     });
     expect(validate.result.valid).toBe(true);
 
-    const compute = rpc(dispatch, {
+    const compute = await rpc(dispatch, {
       jsonrpc: "2.0",
       id: 3,
       method: "compute",
@@ -59,7 +59,7 @@ describe("stdio JSON-RPC (Runtime API, PLAN.md §10)", () => {
     });
     expect(compute.result.record.total).toBe(200);
 
-    const can = rpc(dispatch, {
+    const can = await rpc(dispatch, {
       jsonrpc: "2.0",
       id: 4,
       method: "can",
@@ -71,7 +71,7 @@ describe("stdio JSON-RPC (Runtime API, PLAN.md §10)", () => {
     });
     expect(can.result.allowed).toBe(true);
 
-    const available = rpc(dispatch, {
+    const available = await rpc(dispatch, {
       jsonrpc: "2.0",
       id: 5,
       method: "available",
@@ -79,7 +79,7 @@ describe("stdio JSON-RPC (Runtime API, PLAN.md §10)", () => {
     });
     expect(Array.isArray(available.result.operations)).toBe(true);
 
-    const plan = rpc(dispatch, {
+    const plan = await rpc(dispatch, {
       jsonrpc: "2.0",
       id: 6,
       method: "plan",
@@ -88,8 +88,8 @@ describe("stdio JSON-RPC (Runtime API, PLAN.md §10)", () => {
     expect(plan.result.ok).toBe(true);
   });
 
-  it("runs an action and returns record, events, and effects", () => {
-    const res = rpc(dispatch, {
+  it("runs an action and returns record, events, and effects", async () => {
+    const res = await rpc(dispatch, {
       jsonrpc: "2.0",
       id: 7,
       method: "run",
@@ -115,8 +115,8 @@ describe("stdio JSON-RPC (Runtime API, PLAN.md §10)", () => {
     expect(Array.isArray(res.result.trace.steps)).toBe(true);
   });
 
-  it("returns a domain refusal as a result, not a protocol error", () => {
-    const res = rpc(dispatch, {
+  it("returns a domain refusal as a result, not a protocol error", async () => {
+    const res = await rpc(dispatch, {
       jsonrpc: "2.0",
       id: 8,
       method: "run",
@@ -132,10 +132,10 @@ describe("stdio JSON-RPC (Runtime API, PLAN.md §10)", () => {
     expect(res.result.code).toBeDefined();
   });
 
-  it("decides a table, reads filters, and plans queries", () => {
+  it("decides a table, reads filters, and plans queries", async () => {
     const leaveRequest = createJsonRpcDispatcher(engineFor("leave-request.kerangka.json"));
 
-    const decide = rpc(leaveRequest, {
+    const decide = await rpc(leaveRequest, {
       jsonrpc: "2.0",
       id: 9,
       method: "decide",
@@ -144,7 +144,7 @@ describe("stdio JSON-RPC (Runtime API, PLAN.md §10)", () => {
     expect(decide.result.matched).toBe(true);
     expect(decide.result.outputs).toEqual({ approverRole: "hr-director" });
 
-    const filter = rpc(dispatch, {
+    const filter = await rpc(dispatch, {
       jsonrpc: "2.0",
       id: 10,
       method: "readFilter",
@@ -153,7 +153,7 @@ describe("stdio JSON-RPC (Runtime API, PLAN.md §10)", () => {
     expect(filter.jsonrpc).toBe("2.0");
     expect(filter.jsonrpc).toBe("2.0");
 
-    const queryPlan = rpc(dispatch, {
+    const queryPlan = await rpc(dispatch, {
       jsonrpc: "2.0",
       id: 11,
       method: "queryPlan",
@@ -162,10 +162,10 @@ describe("stdio JSON-RPC (Runtime API, PLAN.md §10)", () => {
     expect(queryPlan.jsonrpc).toBe("2.0");
   });
 
-  it("exposes schedules and react", () => {
+  it("exposes schedules and react", async () => {
     const lr = createJsonRpcDispatcher(engineFor("leave-request.kerangka.json"));
 
-    const schedules = rpc(lr, {
+    const schedules = await rpc(lr, {
       jsonrpc: "2.0",
       id: 12,
       method: "schedules",
@@ -173,7 +173,7 @@ describe("stdio JSON-RPC (Runtime API, PLAN.md §10)", () => {
     });
     expect(Array.isArray(schedules.result.schedules)).toBe(true);
 
-    const react = rpc(lr, {
+    const react = await rpc(lr, {
       jsonrpc: "2.0",
       id: 13,
       method: "react",
@@ -182,21 +182,21 @@ describe("stdio JSON-RPC (Runtime API, PLAN.md §10)", () => {
     expect(react.jsonrpc).toBe("2.0");
   });
 
-  it("uses the JSON-RPC error codes", () => {
-    const parse = JSON.parse(dispatch("{ not json") as string);
+  it("uses the JSON-RPC error codes", async () => {
+    const parse = JSON.parse((await dispatch("{ not json")) as string);
     expect(parse.error.code).toBe(-32700);
 
-    const unknown = rpc(dispatch, { jsonrpc: "2.0", id: 14, method: "teleport" });
+    const unknown = await rpc(dispatch, { jsonrpc: "2.0", id: 14, method: "teleport" });
     expect(unknown.error.code).toBe(-32601);
 
-    const invalid = rpc(dispatch, { jsonrpc: "2.0", id: 15, method: "validate", params: {} });
+    const invalid = await rpc(dispatch, { jsonrpc: "2.0", id: 15, method: "validate", params: {} });
     expect(invalid.error.code).toBe(-32602);
 
-    const badShape = rpc(dispatch, { id: 16, method: "describe" });
+    const badShape = await rpc(dispatch, { id: 16, method: "describe" });
     expect(badShape.error.code).toBe(-32600);
   });
 
-  it("stays silent for notifications", () => {
-    expect(dispatch(JSON.stringify({ jsonrpc: "2.0", method: "describe" }))).toBeNull();
+  it("stays silent for notifications", async () => {
+    expect(await dispatch(JSON.stringify({ jsonrpc: "2.0", method: "describe" }))).toBeNull();
   });
 });

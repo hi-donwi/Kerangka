@@ -12,8 +12,7 @@ import { PostgresQueryBuilder } from "../src/index.js";
  * precisely as the accepted ones, and each exclusion is checked for the reason it exists rather
  * than for its operator.
  *
- * See ADR-0039 for the invariant and for why the type allowlist is as short as it is, and
- * ADR-0041 for the decisions that unlocked `!=` and a literal-list `in`.
+ * See ADR-0039 and ADR-0041 for the per-type rules, and why unsupported values stay in memory.
  */
 const kir = compile(
   JSON.stringify({
@@ -23,10 +22,10 @@ const kir = compile(
       Item: {
         fields: {
           id: "string!",
-          // present and int: the one combination that is provably safe to order on
           qty: "int!",
-          // present, but not an int
           price: "decimal(12,2)!",
+          ratio: "float!",
+          active: "boolean!",
           // int, but not required, so the column is nullable
           weight: "int",
           // required, but ordered lexicographically by the engine and by collation here
@@ -68,13 +67,31 @@ describe("pushing a comparison into SQL", () => {
     }
   });
 
-  it("binds the value as a parameter, never as SQL text", () => {
-    // The one thing that must never regress: a predicate is data, and data is not concatenated.
+  it("pushes equality only through the declared field type", () => {
+    expect(clauses(["==", get("price"), 9007199254740992])).toEqual(["price::double precision = $1"]);
+    expect(clauses(["==", get("label"), "exact"])).toEqual(['label COLLATE "C" = $1']);
+    expect(clauses(["==", get("active"), false])).toEqual(["active = $1"]);
+    expect(clauses(["==", get("price"), "20.00"])).toEqual([]);
+    expect(clauses(["==", get("qty"), 1.5])).toEqual([]);
+  });
+
+  it("pushes decimal, float, and boolean comparisons in their typed value domains", () => {
+    expect(clauses([">", get("price"), 20])).toEqual(["price::double precision > $1"]);
+    expect(clauses(["<=", get("ratio"), 0.5])).toEqual(["ratio <= $1"]);
+    expect(clauses([">=", get("active"), false])).toEqual(["active >= $1"]);
+    expect(clauses(["!=", get("active"), true])).toEqual(["active <> $1"]);
+  });
+
+  it("keeps fractional values off an integer column", () => {
+    expect(clauses([">", get("qty"), 1.5])).toEqual([]);
+  });
+
+  it("does not bind a wrongly typed value for an integer column", () => {
     const query = builder().buildFind("Item", undefined, { where: [">", get("qty"), "1; DROP TABLE item"] as never });
 
-    expect(query.dataQuery.values).toEqual(["1; DROP TABLE item"]);
+    expect(query.dataQuery.values).toEqual([]);
     expect(query.dataQuery.sql).not.toContain("DROP TABLE");
-    expect(query.dataQuery.sql).toContain("qty > $1");
+    expect(query.dataQuery.sql).not.toContain("qty >");
   });
 
   it("pushes each conjunct of an `and` chain", () => {
@@ -102,9 +119,8 @@ describe("a comparison it cannot prove is not pushed", () => {
     expect(clauses([">", get("weight"), 100])).toEqual([]);
   });
 
-  it("leaves a decimal column alone, because `pg` returns NUMERIC as a string", () => {
-    // The engine would then compare "100.00" < "20.00" as text and get the wrong answer.
-    expect(clauses([">", get("price"), 10])).toEqual([]);
+  it("does not push a decimal comparison with a string value", () => {
+    expect(clauses([">", get("price"), "20.00"])).toEqual([]);
   });
 
   it("leaves a text column alone, because collation need not match code-unit order", () => {
@@ -198,11 +214,12 @@ describe("a denied equality and a literal list push down (ADR-0041)", () => {
   it("pushes an empty `in` list as FALSE, which is the engine's answer for every row", () => {
     // `[].includes(v)` is false for every v, so the store may narrow to nothing. `IN ()` is
     // not SQL, so the empty membership is spelled FALSE rather than left to a syntax error.
-    expect(clauses(["in", get("qty"), []])).toEqual(["FALSE"]);
+    expect(clauses(["in", get("qty"), ["literal", []]])).toEqual(["FALSE"]);
   });
 
   it("leaves an `in` list with a non-number element alone, because the cast is the store's opinion", () => {
     expect(clauses(["in", get("qty"), [1, "a"]])).toEqual([]);
+    expect(clauses(["in", get("price"), [1, "a"]])).toEqual([]);
   });
 
   it("leaves an `in` list with a null element alone, whose membership the two sides disagree on", () => {
@@ -213,8 +230,22 @@ describe("a denied equality and a literal list push down (ADR-0041)", () => {
     expect(clauses(["in", get("weight"), [1, 2]])).toEqual([]);
   });
 
-  it("leaves an `in` list on a non-integer column alone", () => {
-    expect(clauses(["in", get("price"), [1, 2]])).toEqual([]);
+  it("pushes decimal and float membership with numeric literals", () => {
+    expect(clauses(["in", get("price"), [20, 100]])).toEqual(["price::double precision IN ($1, $2)"]);
+    expect(clauses(["in", get("ratio"), [0.25, 0.5]])).toEqual(["ratio IN ($1, $2)"]);
+  });
+
+  it("pushes a literal-node list and exact text membership", () => {
+    const query = builder().buildFind("Item", undefined, {
+      where: ["in", get("qty"), ["literal", [2, 4]]] as never,
+    });
+    expect(query.dataQuery.sql).toContain("qty IN ($1, $2)");
+    expect(query.dataQuery.values).toEqual([2, 4]);
+    expect(clauses(["in", get("label"), ["open", "closed"]])).toEqual([
+      'label COLLATE "C" IN ($1, $2)',
+    ]);
+    expect(clauses(["!=", get("label"), "closed"])).toEqual(['label COLLATE "C" <> $1']);
+    expect(clauses([">", get("label"), "m"])).toEqual([]);
   });
 
   it("leaves an oversized `in` list alone rather than binding a thousand parameters", () => {

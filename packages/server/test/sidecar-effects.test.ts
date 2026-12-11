@@ -33,13 +33,13 @@ function session(engine = invoicing) {
   const store = new SessionStore();
   const dispatch = createJsonRpcDispatcher(engine, store);
   let id = 0;
-  const raw = (method: string, params: Record<string, unknown> = {}) => {
+  const raw = async (method: string, params: Record<string, unknown> = {}) => {
     id += 1;
-    const line = dispatch(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+    const line = await dispatch(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
     return JSON.parse(line as string) as { result?: unknown; error?: { code: number; data?: unknown } };
   };
-  const call = (method: string, params: Record<string, unknown> = {}) => {
-    const response = raw(method, params);
+  const call = async (method: string, params: Record<string, unknown> = {}) => {
+    const response = await raw(method, params);
     expect(response.error, `${method}: ${JSON.stringify(response.error)}`).toBeUndefined();
     return response.result as never;
   };
@@ -54,17 +54,17 @@ type EffectEntry = {
   lastError?: string;
 };
 
-const send = (call: (method: string, params?: Record<string, unknown>) => never) =>
-  call("run", { action: "Invoice.send", record: draft, actor: billing }) as unknown as {
+const send = async (call: (method: string, params?: Record<string, unknown>) => Promise<never>) =>
+  await call("run", { action: "Invoice.send", record: draft, actor: billing }) as unknown as {
     commit: { persisted: number; queuedEffects: number };
   };
 
 describe("a queued host effect", () => {
-  it("carries the declared argument, which the spec writes as `with`", () => {
+  it("carries the declared argument, which the spec writes as `with`", async () => {
     const { call } = session();
-    send(call);
+    await send(call);
 
-    const entries = call("pendingEffects", {}) as unknown as { entries: EffectEntry[] };
+    const entries = await call("pendingEffects", {}) as unknown as { entries: EffectEntry[] };
     expect(entries.entries).toHaveLength(1);
     expect(entries.entries[0]!.effect).toMatchObject({
       type: "call",
@@ -74,16 +74,16 @@ describe("a queued host effect", () => {
     });
   });
 
-  it("is queued in the same commit as the write that caused it", () => {
+  it("is queued in the same commit as the write that caused it", async () => {
     const { store, call } = session();
-    const result = send(call);
+    const result = await send(call);
 
     expect(result.commit).toMatchObject({ persisted: 1, queuedEffects: 1 });
     expect(store.get("Invoice", "inv-effect-1")?.status).toBe("sent");
     expect(store.pendingEffects()).toHaveLength(1);
   });
 
-  it("is not queued when the commit fails", () => {
+  it("is not queued when the commit fails", async () => {
     const store = new SessionStore();
     // A persist effect that cannot be stored aborts the whole commit, and the effect
     // that came with it must not survive it.
@@ -101,25 +101,25 @@ describe("a queued host effect", () => {
     expect(store.pendingEffects()).toHaveLength(0);
   });
 
-  it("stays pending after a failed dispatch, and is counted", () => {
+  it("stays pending after a failed dispatch, and is counted", async () => {
     const { call } = session();
-    send(call);
-    const entry = (call("pendingEffects", {}) as unknown as { entries: EffectEntry[] }).entries[0]!;
+    await send(call);
+    const entry = (await call("pendingEffects", {}) as unknown as { entries: EffectEntry[] }).entries[0]!;
 
-    const nacked = (call("nackEffect", { id: entry.id, error: "smtp down" }) as unknown as {
+    const nacked = (await call("nackEffect", { id: entry.id, error: "smtp down" }) as unknown as {
       entry: EffectEntry;
     }).entry;
     expect(nacked.state).toBe("pending");
     expect(nacked.attempts).toBe(1);
     expect(nacked.lastError).toBe("smtp down");
-    expect((call("pendingEffects", {}) as unknown as { entries: EffectEntry[] }).entries).toHaveLength(1);
+    expect((await call("pendingEffects", {}) as unknown as { entries: EffectEntry[] }).entries).toHaveLength(1);
 
-    const acked = (call("ackEffect", { id: entry.id }) as unknown as { entry: EffectEntry }).entry;
+    const acked = (await call("ackEffect", { id: entry.id }) as unknown as { entry: EffectEntry }).entry;
     expect(acked.state).toBe("delivered");
-    expect((call("pendingEffects", {}) as unknown as { entries: EffectEntry[] }).entries).toHaveLength(0);
+    expect((await call("pendingEffects", {}) as unknown as { entries: EffectEntry[] }).entries).toHaveLength(0);
   });
 
-  it("does not perform the effect itself", () => {
+  it("does not perform the effect itself", async () => {
     const { store } = session();
     store.applyEffects(
       "Invoice",
@@ -132,7 +132,7 @@ describe("a queued host effect", () => {
     expect(store.get("Invoice", "x")).toBeNull();
   });
 
-  it("can be listed by type", () => {
+  it("can be listed by type", async () => {
     const store = new SessionStore();
     store.applyEffects(
       "Invoice",
@@ -148,19 +148,19 @@ describe("a queued host effect", () => {
     expect(store.pendingEffects()).toHaveLength(2);
   });
 
-  it("says so when the effect is not there, rather than reporting success", () => {
+  it("says so when the effect is not there, rather than reporting success", async () => {
     const { raw } = session();
 
     for (const method of ["ackEffect", "nackEffect"]) {
-      const response = raw(method, { id: "effect-9-9" });
+      const response = await raw(method, { id: "effect-9-9" });
       expect(response.error?.code).toBe(-32602);
     }
   });
 
-  it("survives nothing when the session is cleared", () => {
+  it("survives nothing when the session is cleared", async () => {
     const { store, call } = session();
-    send(call);
-    call("clear", {});
+    await send(call);
+    await call("clear", {});
 
     expect(store.pendingEffects()).toHaveLength(0);
     expect(store.pending()).toHaveLength(0);
