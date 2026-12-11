@@ -67,6 +67,12 @@ interface StatementContext {
   effects: Effect[];
 }
 
+/** The field types a blank string is no value of: for these, "" means the field was left empty. */
+const BLANK_IS_ABSENT = new Set([
+  "int", "integer", "float", "number", "double", "decimal", "bool", "boolean",
+  "date", "datetime", "instant", "time", "email", "url", "uuid", "enum", "ref",
+]);
+
 /** The JSON string form of a decimal (spec/semantics/numbers.md §2.1). */
 const DECIMAL_WIRE = /^-?\d+(\.\d+)?$/;
 
@@ -566,6 +572,9 @@ export class Engine {
 
   private decodeValue(def: unknown, value: unknown, depth: number): unknown {
     const type = fieldTypeName(def);
+    // A form sends "" for a field it left empty. No value of these types is blank, a SQL column
+    // of most of them refuses an empty string, and two blanks in a unique one would collide.
+    if (value === "" && BLANK_IS_ABSENT.has(type ?? "")) return null;
     if (type === "decimal") {
       return typeof value === "string" && DECIMAL_WIRE.test(value.trim()) ? Number(value.trim()) : value;
     }
@@ -579,9 +588,6 @@ export class Engine {
     if ((type === "float" || type === "number" || type === "double") && typeof value === "string" && DECIMAL_WIRE.test(value.trim())) {
       return Number(value.trim());
     }
-    // A form sends "" for a date it left empty. That is no value, and a SQL column of a date or
-    // timestamp type refuses an empty string, so it is stored as null.
-    if (value === "" && (type === "date" || type === "datetime" || type === "instant")) return null;
     if (type === "list") {
       const element = (def as { element?: unknown }).element;
       return Array.isArray(value) && element !== undefined

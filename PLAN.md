@@ -1,14 +1,17 @@
 # Kerangka — Project Plan
 
-> **Status:** Proposal; name accepted 2026-09-27 · **Written:** 2026-09-27 · **Targets:** spec 0.1 → 1.0
+> **Status:** Public implementation; latest release 0.1.11 (2026-12-07) · **Plan:** specification 0.1 toward 1.0
 
-Kerangka is a specification and a family of SDKs that turn small JSON documents into
-working application **logic** (data validation, computed values, business rules, actions,
-workflows, permissions) and **frontend** screens, in every tech stack, with identical
-behaviour everywhere. It is modular by design: bounded contexts, reusable packages, and
-the same model deployed as a modular monolith or as microservices. The ambition: an open
-standard for building software, by hand or with AI, from a small tool to a very large and
-very complex system (§2).
+Kerangka is a general-purpose, JSON-first framework for describing software with a
+portable model. It defines application data, rules, workflows, permissions, and interface
+structure, then validates and compiles that model into a canonical representation used by
+runtime engines, adapters, and contract generators.
+
+The same model can support services, APIs, internal tools, customer-facing applications,
+and other software. Examples in this plan are reference cases for exercising the framework,
+not product modules or limits on what people can build. The longer-term ambition is an open
+standard for describing software, usable by people and AI assistants, from a small tool to
+a large system (§2).
 
 ## Contents
 
@@ -49,7 +52,7 @@ permissions, and screens. Each tech stack puts the flesh on it. The word literal
 "framework", it is short, it is pronounceable in English, and it is unused as a package
 name.
 
-**Tagline:** *One JSON skeleton. Every stack.*
+**Tagline:** *One model. Many implementations.*
 
 **Decision:** the owner accepted the name on 2026-09-27. The comparison below is kept as
 the record of that decision.
@@ -138,10 +141,10 @@ One JSON document describes an application's **model**. Kerangka turns it into t
 The same document gives the same answer in every language. That promise is enforced by a
 language-neutral **conformance suite**, not by convention.
 
-**North star:** someone who knows only JSON can build software with complex logic that
-scales. Two metrics hold the plan to it (§20): at least 90% of the reference applications
-need no host code, and a learner who knows only JSON builds the invoicing application in one
-day.
+**North star:** developers can describe an application once and reuse its checked model
+across runtimes and generated contracts. The reference applications measure how broadly the
+model works; a learner should be able to build and run a small sample application after the
+tutorial (§20).
 
 ### Vision: an open standard for building software
 
@@ -174,15 +177,16 @@ and infrastructure changes by configuration (§8).
 
 ### Who it is for
 
-1. **AI agents** that generate working applications from a brief. They emit JSON that a
-   published schema constrains, receive machine-readable errors, and repair.
-2. **Teams building metadata-driven software** (ERP, back office, internal tools), where
-   screens and rules change more often than code.
-3. **Polyglot teams** that need the same business rules on a Java backend, a TypeScript web
-   client, and a Flutter app, without writing them three times.
-4. **Teams growing a large system** that want DDD boundaries, reusable building blocks, and
-   the option to split a modular monolith into microservices without rewriting the model
-   (§7).
+1. **Developers and teams building software** who want data, rules, workflows, permissions,
+   and interface contracts described in a shared model.
+2. **AI assistants and their users** who want generated models constrained by a published
+   schema and checked with machine-readable diagnostics.
+3. **Teams maintaining APIs, services, internal tools, or customer-facing applications** that
+   need consistent contracts across layers.
+4. **Polyglot teams** that want to share behavior across supported runtimes instead of
+   reimplementing it separately in each stack.
+5. **Teams growing a system** that want reusable boundaries and room to change deployment
+   structure without rewriting the model (§7).
 
 ---
 
@@ -201,7 +205,7 @@ and infrastructure changes by configuration (§8).
 | G7 | **An escape hatch, not a bigger language.** What the document cannot express goes to named host handlers. | Feature admission rule (§18) |
 | G8 | **Modular and reusable at scale.** Bounded contexts, aggregates, traits, templates, and packages; boundaries enforced by the compiler; one model deployable as a monolith or as microservices. | Monolith-to-microservices split with zero model changes (§20) |
 | G9 | **Easy to work on.** Small files, scaffolding, complexity budgets, per-context tests, one-command local run. | Lint budgets hold on every example (§20) |
-| G10 | **JSON is enough for most business software.** Decision tables, schedules and timers, and connectors cover what usually forces code; explain, verify, and a learning path make complex logic understandable. | North-star metrics (§20) |
+| G10 | **One model should support many kinds of software.** Examples across different problem spaces exercise the model, while host code remains available for behavior that belongs outside the specification. | Reference applications and extension boundaries (§20) |
 | G11 | **Any storage, any API, same rules.** Databases, caches such as Redis, brokers, REST, GraphQL, and MCP are adapters and projections of one model (§8). | API parity conformance; adapter test kits |
 | G12 | **With and without AI.** Every feature is usable by hand; AI assistants accelerate but are never required. | ADR-0026; every tutorial level completed without AI |
 | G13 | **A standard, not only a product.** Open spec, public RFCs, independent implementations, a path to neutral governance. | Stages in §18 |
@@ -443,7 +447,8 @@ Multi-file applications use a workspace manifest (`kerangka.json`), context file
 deployment file. They are specified in Phase 1 and built in Phases 1–2 (§7, §19), because
 modularity shapes the IR and cannot be added later.
 
-Entity keys: `fields`, `key` (identity; default `id: uuid`), `rules`, `permissions`,
+Entity keys: `fields`, `key` (identity; default `id: uuid`, or, in an entity that declares no
+`id`, its first required `unique` field), `rules`, `permissions`,
 `actions`, `workflow`, `embedded` (no identity, lives inside a parent), `audit`
 (`createdAt`, `updatedAt`, `createdBy`, `updatedBy`), and `version` (optimistic
 concurrency, on by default), plus `storage` and `indexes` for database mapping (§8.4).
@@ -466,12 +471,19 @@ Everything else uses the object form. The two forms may be mixed, and
 | `"string!"` | `{"type": "string", "required": true}` |
 | `"string! unique"` | `{"type": "string", "required": true, "unique": true}` |
 | `"int! >= 1"` | `{"type": "int", "required": true, "min": 1}` |
-| `"decimal(5,2)! > 0 <= 50"` | `{"type": "decimal", "precision": 5, "scale": 2, "required": true, "exclusiveMin": "0", "max": "50"}` |
+| `"decimal(5,2)! > 0 <= 50"` | `{"type": "decimal", "precision": 5, "scale": 2, "required": true, "min": "0.01", "max": "50"}` |
 | `"decimal(12,2) >= 0 = 0"` | `{"type": "decimal", "precision": 12, "scale": 2, "min": "0", "default": "0.00"}` |
 | `"enum(draft, sent) = draft"` | `{"type": "enum", "values": ["draft", "sent"], "default": "draft"}` |
 | `"ref(Customer)!"` | `{"type": "ref", "entity": "Customer", "required": true}` |
 | `"list(Line)"` | `{"type": "list", "of": "Line"}` |
 | `"date! = today()"` | `{"type": "date", "required": true, "default": {"$expr": "today()"}}` |
+
+The model has inclusive bounds only, so `>` and `<` are read as the inclusive bound next to them
+on the steps the value can take: `> 0` is `min` 1 on an `int` and `min` 0.01 on a `decimal(5,2)`,
+and `< 10` is `max` 9 on an `int`. That holds for an `int`, a `decimal(p,s)` and the size of a
+`string`, `text` or `list`. A `float`, and a `decimal` with no scale, have no next value, so `>`
+and `<` are refused there with `INVALID_BOUND`: write `>=` or `<=`, or add a rule such as
+`price > 0`.
 
 Mixed form, for anything beyond the shorthand:
 
@@ -691,7 +703,7 @@ the first, and Wasm ensures custom logic remains portable across stacks.
 
 ### 5.11 Human tasks
 
-Most business software routes work to people: approvals, reviews, queues. A workflow state
+Many applications route work to people: approvals, reviews, queues. A workflow state
 can declare a task:
 
 ```json
@@ -1324,6 +1336,13 @@ The engine never talks to a database; every database is a store adapter.
 root; a `version` column carries optimistic concurrency. One aggregate is one row and one
 short transaction. `"storage": "tables"` opts an embedded list into its own child table when
 it needs indexes.
+
+Generated DDL includes the store's runtime columns: `version` defaults to 1,
+`deleted` defaults to false, and `deleted_at` is nullable. PostgreSQL DDL uses
+`ADD COLUMN IF NOT EXISTS` so it can upgrade tables created by an earlier Kerangka
+schema; SQLite `SqliteStore.initSchema()` adds missing runtime columns to existing local
+tables. Reapplying generated PostgreSQL DDL is safe for these columns. Other model changes
+continue through the migration workflow below.
 
 **Indexes** come from `unique`, references, and the `where` and `orderBy` of declared
 queries; explicit `indexes` are allowed, and lint warns when a query filters on an
@@ -2190,8 +2209,8 @@ passes for REST and GraphQL; every shipped adapter passes its test kit.
 
 **Exit gate:** five Tier 1 engines at 100%; a Flutter application works offline, syncs, and
 resolves a deliberate conflict with the declared policy; `commerce` runs on the Distributed
-profile with a broker; a leave request reaches the right manager's inbox and escalates when
-its SLA expires.
+profile with a broker; a human task reaches its assigned reviewer's inbox and escalates
+when its SLA expires.
 
 ### Phase 6 — Hardening and reach → v1.0 (5–7 weeks)
 
@@ -2291,9 +2310,9 @@ Decided on adoption data, not in advance.
 | Metric | Target | Measured |
 |---|---|---|
 | **North star: no host code** | At least 90% of reference applications need no host code | Reference-application catalogue, counted per release |
-| **North star: learnable** | A learner who knows only JSON builds the invoicing application in one day after the tutorial | Usability test before 1.0 |
+| **North star: learnable** | A learner who knows only JSON builds and runs a small sample application in one day after the tutorial | Usability test before 1.0 |
 | Time from `npx kerangka init` to a running app with CRUD and a workflow | Under 5 minutes | Scripted walkthrough per release |
-| Size of the invoicing example | Under 100 lines of JSON | `wc -l` in CI |
+| Size of a starter sample model | Under 100 lines of JSON | `wc -l` in CI |
 | Conformance | 100% of active cases on every certified engine | Compatibility matrix |
 | Cross-engine agreement | Zero disagreements across 1M fuzz cases | Nightly fuzz job |
 | LLM authoring, first try | 90% or more of generated documents valid, with schema-constrained output | Evaluation set, 50 briefs |
@@ -2311,7 +2330,7 @@ Decided on adoption data, not in advance.
 | API parity | REST and GraphQL give identical results for every `api-parity` case | Conformance |
 | Adapter certification | Every shipped adapter passes its test kit | CI |
 | Offline replay | Every `offline-replay` case matches the server result or the declared conflict policy | Conformance |
-| Spreadsheet to running application | Under 30 minutes for the invoicing spreadsheet | Scripted walkthrough per release |
+| Sample project to running application | Under 30 minutes from a representative source file | Scripted walkthrough per release |
 | Without AI | Every `kerangka learn` level completed without an AI assistant | Usability test |
 | Zero-downtime migration | A model change with expand/contract completes with zero failed client requests | Automated rolling deployment test |
 | Invariant integrity | Invariants hold across 100,000 simulated random actions | `kerangka simulate` |

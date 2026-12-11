@@ -1,6 +1,8 @@
 # Reference Application Catalogue
 
-Kerangka evaluates its expressive power and concept economy against ten concrete, real-world business domains. Each reference domain must be fully expressible in Kerangka JSON/YAML with zero host code.
+These examples exercise Kerangka across varied problem spaces. They are reference models,
+not product modules or an exhaustive list of intended uses. Host code remains available
+when a project needs behavior outside its declarative model.
 
 | # | Domain | Core Capabilities Demonstrated | Target Profile |
 |---|---|---|---|

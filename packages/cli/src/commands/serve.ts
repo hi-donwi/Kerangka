@@ -8,7 +8,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { compile, CompilerError, declaredReferences } from "@kerangka/compiler";
+import { compile, CompilerError, declaredStoreRules } from "@kerangka/compiler";
 import { KerangkaServer, SqliteSessionStore, serveStdio } from "@kerangka/server";
 import { loadEngine } from "@kerangka/engine-ts";
 import { MemoryStore } from "@kerangka/ports";
@@ -62,7 +62,7 @@ export async function serveCommand(filePath: string, options: ServeOptions = {})
     const server = new KerangkaServer(kir, {
       port: options.port || 3000,
       host: options.host || "0.0.0.0",
-      store: new MemoryStore(undefined, { references: declaredReferences(kir) }),
+      store: new MemoryStore(undefined, declaredStoreRules(kir)),
       quiet: options.quiet ?? false,
       // No devActor: a deployed server takes the actor from each request (X-Actor-Id,
       // X-Actor-Roles), set by the host's authentication in front of it, and a request that

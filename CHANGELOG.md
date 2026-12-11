@@ -6,6 +6,100 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- **A key or a `unique` field cannot be taken twice, on every store, and the answer is
+  `409 NOT_UNIQUE`.** A second record with the key of one that exists, or a value another record
+  already holds in a `unique` field, now answers `409` with the code `NOT_UNIQUE` and the field
+  named in `errors`, on a create and on an update, whichever store is behind the server. A new
+  `UniqueConstraintError` in `@kerangka/ports` is what a store throws; `kerangka dev`,
+  `kerangka serve`, the Node server and the Hono adapter turn it into the answer, and the OpenAPI
+  document declares `409` on a create. The PostgreSQL adapter maps `23505`, SQLite maps its
+  primary key and `UNIQUE` errors, and SQLite also asks before it writes, because a table built
+  from the first record has no `UNIQUE` column to refuse a repeat. The in-memory store takes
+  `uniques` and `keys` options for this, and `declaredStoreRules(kir)` in `@kerangka/compiler`
+  derives them with the references, so `new MemoryStore(undefined, declaredStoreRules(kir))` holds
+  a model to what a database would. Missing or null values may repeat; a blank form value is
+  stored as null when the field type defines blank as absent. A soft deleted record keeps its
+  values, as its row does.
+- **The in-memory store keeps a record under its declared key.** A model whose key is not `id`,
+  such as the first `unique` field, which the compiler makes the key, stored its records under a
+  counter, so a `ref` to the entity could not point at the key as it does on SQLite and
+  PostgreSQL. A record is now stored, looked up and referenced by the value it has in its key, and
+  `id` is that value. A model whose key is `id` is unchanged.
+
+### Fixed
+- **Creating a record no longer replaces another.** On the in-memory store a second create with
+  an `id` that existed replaced the record and answered `201`, and an id the store generated came
+  from the number of records, so after a delete it repeated the id of a record that was still
+  there and overwrote it. Generated ids now count up and are never handed out twice. The Node
+  server named a record created without a key from the clock, so two creates in the same
+  millisecond could get the same one; it now uses a random identifier. On SQLite a repeated key
+  was an `INTERNAL_ERROR`, and a `unique` field was not enforced at all when the table had been
+  built from data.
+- **The Hono adapter answers a refused reference and a malformed body as the caller's mistake.**
+  `createKerangkaHonoApp` keeps the references of the model on its default in-memory store since
+  0.1.11, but only the Node server turned the refusal into an answer, so here a create or update
+  that pointed at a record that does not exist and a delete of a record that others still point to
+  both answered `500 INTERNAL_ERROR`. They now answer `422 REFERENCE_NOT_FOUND` and
+  `409 REFERENCE_IN_USE`, as `kerangka dev` and `kerangka serve` do, and so does an adapter given
+  a SQLite or PostgreSQL store. A request body that was not JSON used to read as `{}`: a create
+  answered `422` for the fields it seemed to lack, and an action ran as if it had been sent no
+  input. It now answers `400` with the code `INVALID_JSON`, or `INVALID_BODY` when the JSON is not
+  an object. An empty body is still an empty object.
+- **`>` and `<` work in field shorthand, as PLAN section 5.4 documents.** `"int! > 0"` and
+  `"decimal(5,2)! > 0 <= 50"` failed compilation with "Unknown type 'int > 0'". The model has
+  inclusive bounds only, so an exclusive bound is read as the inclusive one next to it on the
+  steps the value can take: `> 0` is `min: 1` on an `int` and `min: 0.01` on a `decimal(5,2)`, and
+  `< 10` is `max: 9` on an `int`. The same holds for the size of a `string`, `text` or `list`. A
+  `float`, and a `decimal` with no scale, have no next value: they now fail with
+  `INVALID_BOUND`, "Cannot read the bound in 'float > 0'", and a hint to use `>=` or a rule, in
+  place of the misleading unknown type. A misspelled type before a bound is still reported as
+  the unknown type it is.
+- **`spec/semantics/errors.md` lists the field error codes the engine emits.** The table named
+  `REQUIRED` and `OUT_OF_RANGE`, which no engine emitted, while the engine answers
+  `REQUIRED_FIELD`, `MIN_CONSTRAINT` and `MAX_CONSTRAINT`, with `TYPE_MISMATCH`,
+  `INVALID_DECIMAL`, `INVALID_ENUM_VALUE` and `INVALID_FORMAT`, and clients already match on those.
+  The table now describes them, including what `min` and `max` measure on a number, a string and
+  a list. `PATTERN_MISMATCH` and `LIMIT_EXCEEDED` are marked reserved, since no engine emits them.
+  No code changed.
+- **An update works on PostgreSQL.** The server sends the whole record back after merging a
+  change into the stored one, so the statement assigned `updated_at` twice, which PostgreSQL
+  refuses: every `PUT` and every action that wrote a record answered `500`.
+- **A `date` stays the date that was stored.** The `pg` driver reads a `date` as midnight in
+  local time, which is the day before once written as UTC, so east of Greenwich each save moved
+  the field back a day. The PostgreSQL store now hands out a `date` as `YYYY-MM-DD` and
+  timestamps as ISO 8601 text, as the other stores do.
+- **`float` and `json` fields are a number and a document on PostgreSQL.** Both were `TEXT`
+  columns, so a `float` came back as text and sorted as text (`10` before `9`), and a `json` field
+  came back as the JSON text of what was sent. The DDL now makes them `DOUBLE PRECISION` and
+  `JSONB` (`REAL` and `TEXT` on SQLite). `initSchema` does not change a table that already exists,
+  and `kerangka db diff` compares two models, so it does not show this either. Change such a
+  column by hand, for example
+  `ALTER TABLE task ALTER COLUMN ratio TYPE DOUBLE PRECISION USING ratio::double precision;` and
+  `ALTER TABLE task ALTER COLUMN meta TYPE JSONB USING meta::jsonb;`. Until then a `float` held as
+  text is still read as a number, and a `json` field reads back as its JSON text.
+- **Generated schemas include the runtime columns every store uses.** Each table now has
+  `version` for optimistic concurrency and `deleted`/`deleted_at` for soft deletion.
+  PostgreSQL DDL adds them idempotently to existing tables; SQLite `initSchema` adds any
+  missing columns to an existing local database. Existing records start at version 1 and are
+  not marked deleted.
+- **A field left blank in a form is stored as no value.** Only a date was. An optional `decimal`
+  left empty was refused with `INVALID_DECIMAL`, an optional `enum` with `INVALID_ENUM_VALUE`,
+  and an `int`, `float`, `bool`, `email`, `url`, `uuid`, `time` or `ref` kept an empty string,
+  which a typed PostgreSQL column refuses. The empty string is now read as `null` for all of
+  these; `string`, `text` and `json` fields keep it. A rule that compared one of these fields with
+  `""` has to compare it with `null`. Records already stored with `""` are not rewritten.
+- **A new form no longer starts an amount at `0`.** A required `decimal` that nobody typed into
+  was saved as zero. It now starts empty and is reported as required.
+- **A list in `/app` shows a whole number as one**, `5` where it showed `5.00`.
+- **An optional unique field is no longer taken as the entity's key.** An entity with no `id` and
+  no `key` used its first `unique` field as the key, required or not. With
+  `"mail": "email unique"`, a record saved without an address was given a generated id in `mail`,
+  and the SQL schema made the column the primary key. Only a required unique field
+  (`"string! unique"`) stands in for `id` now; otherwise the key is `id`. For a model this
+  affects, the generated schema changes: add the `id` column to an existing table and move the
+  primary key to it, or declare `"key": "<field>"` and make the field required to keep it.
+
 ## [0.1.11] - 2026-12-07
 
 ### Changed

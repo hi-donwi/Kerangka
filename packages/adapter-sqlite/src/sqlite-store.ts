@@ -6,7 +6,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { generateDDL, KIRDocument, toSnakeCase } from "@kerangka/compiler";
 import {
   OutboxMessage,
@@ -17,11 +17,16 @@ import {
   type ReferenceConstraintKind,
   StorePort,
   TimerEntry,
+  UniqueConstraintError,
   VersionConflictError,
 } from "@kerangka/ports";
 
 /** SQLITE_CONSTRAINT_FOREIGNKEY, the extended result code `node:sqlite` reports as `errcode`. */
 const SQLITE_CONSTRAINT_FOREIGNKEY = 787;
+/** SQLITE_CONSTRAINT_PRIMARYKEY: a second record with the same key. */
+const SQLITE_CONSTRAINT_PRIMARYKEY = 1555;
+/** SQLITE_CONSTRAINT_UNIQUE: a second record with the same value in a column declared `UNIQUE`. */
+const SQLITE_CONSTRAINT_UNIQUE = 2067;
 
 export interface SqliteStoreOptions {
   dbPath?: string;
@@ -75,6 +80,24 @@ export class SqliteStore implements StorePort {
     }
     const ddl = generateDDL(this.kir, { dialect: "sqlite" });
     this.db.exec(ddl);
+
+    // Upgrade tables created before these runtime-owned columns were part of generated DDL.
+    for (const entityName of Object.keys(this.kir.entities)) {
+      const tableName = toSnakeCase(entityName);
+      const systemColumns: Array<[string, string]> = [
+        ["version", "INTEGER NOT NULL DEFAULT 1"],
+        ["deleted", "INTEGER NOT NULL DEFAULT 0"],
+        ["deleted_at", "TEXT"],
+      ];
+      for (const [columnName, definition] of systemColumns) {
+        if (!this.hasColumn(tableName, columnName)) {
+          this.db.exec(
+            "ALTER TABLE \"" + tableName + "\" ADD COLUMN \"" +
+              columnName + "\" " + definition + ";"
+          );
+        }
+      }
+    }
   }
 
   async get<T = Record<string, unknown>>(
@@ -262,7 +285,7 @@ export class SqliteStore implements StorePort {
    * that is not there, and one on a delete is a record that is still referenced. Every other
    * error goes through unchanged.
    */
-  private guardReference<R>(
+  private guardWrite<R>(
     kind: ReferenceConstraintKind,
     entityName: string,
     recordId: string | number | undefined,
@@ -271,10 +294,56 @@ export class SqliteStore implements StorePort {
     try {
       return run();
     } catch (err) {
-      if ((err as { errcode?: number } | null)?.errcode === SQLITE_CONSTRAINT_FOREIGNKEY) {
+      const errcode = (err as { errcode?: number } | null)?.errcode;
+      if (errcode === SQLITE_CONSTRAINT_FOREIGNKEY) {
         throw new ReferenceConstraintError(kind, entityName, recordId === undefined ? undefined : String(recordId));
       }
+      if (errcode === SQLITE_CONSTRAINT_PRIMARYKEY || errcode === SQLITE_CONSTRAINT_UNIQUE) {
+        throw new UniqueConstraintError(entityName, this.violatedProperty(entityName, err));
+      }
       throw err;
+    }
+  }
+
+  /**
+   * The property a unique violation is about. SQLite words it `UNIQUE constraint failed:
+   * table.column`; when that cannot be read the key is the best answer, since a second record
+   * with the same key is the violation every table has.
+   */
+  private violatedProperty(entityName: string, err: unknown): string {
+    const key = this.kir?.entities[entityName]?.key ?? "id";
+    const column = /constraint failed: [^.\s,]+\.([^\s,]+)/.exec(err instanceof Error ? err.message : "")?.[1];
+    if (!column || column === toSnakeCase(key)) return key;
+    const fields = Object.keys(this.kir?.entities[entityName]?.fields ?? {});
+    return fields.find((field) => toSnakeCase(field) === column) ?? column;
+  }
+
+  /**
+   * Refuses a record that gives a field the model declares `unique` a value another record
+   * holds. A table that was built from data has no `UNIQUE` column to refuse it, so the store
+   * asks; with nothing awaited between the question and the write, no other write in this
+   * process can slip in. Missing and null values are absent; an empty string is a value. A soft deleted
+   * record still counts, as its row does.
+   */
+  private assertUnique(entityName: string, values: Record<string, unknown>, selfId?: string | number): void {
+    const entity = this.kir?.entities[entityName];
+    if (!entity) return;
+    const tableName = toSnakeCase(entityName);
+    const pkCol = this.getPkColumn(entityName);
+    for (const [field, def] of Object.entries(entity.fields ?? {})) {
+      if (!def.unique || field === entity.key) continue;
+      const value = values[field];
+      if (value === undefined || value === null || typeof value === "object") continue;
+      const col = toSnakeCase(field);
+      if (!this.hasColumn(tableName, col)) continue;
+      const bound = this.serializeValue(value) as SQLInputValue;
+      const taken =
+        selfId === undefined
+          ? this.db.prepare(`SELECT 1 FROM "${tableName}" WHERE "${col}" = ? LIMIT 1`).get(bound)
+          : this.db
+              .prepare(`SELECT 1 FROM "${tableName}" WHERE "${col}" = ? AND "${pkCol}" != ? LIMIT 1`)
+              .get(bound, selfId);
+      if (taken) throw new UniqueConstraintError(entityName, field);
     }
   }
 
@@ -323,7 +392,8 @@ export class SqliteStore implements StorePort {
     const sql = `INSERT INTO "${tableName}" (${cols.join(", ")}) VALUES (${placeholders.join(", ")})`;
     const id = (data[pkProp] ?? data[pkCol] ?? data.id) as string | number;
     const stmt = this.db.prepare(sql);
-    this.guardReference("missing-target", entityName, id, () => stmt.run(...values));
+    this.assertUnique(entityName, data);
+    this.guardWrite("missing-target", entityName, id, () => stmt.run(...values));
 
     const created = await this.get<T>(entityName, id, {
       tenantId: options?.tenantId,
@@ -406,7 +476,8 @@ export class SqliteStore implements StorePort {
     }
 
     const stmt = this.db.prepare(sql);
-    this.guardReference("missing-target", entityName, id, () => stmt.run(...values));
+    this.assertUnique(entityName, patch, id);
+    this.guardWrite("missing-target", entityName, id, () => stmt.run(...values));
 
     const updated = await this.get<T>(entityName, id, {
       tenantId: options?.tenantId,
@@ -464,7 +535,7 @@ export class SqliteStore implements StorePort {
     }
 
     const stmt = this.db.prepare(sql);
-    this.guardReference("in-use", entityName, id, () => stmt.run(...params));
+    this.guardWrite("in-use", entityName, id, () => stmt.run(...params));
     return true;
   }
 

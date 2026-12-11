@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { compile } from "@kerangka/compiler";
-import { ReferenceConstraintError, VersionConflictError } from "@kerangka/ports";
+import { ReferenceConstraintError, UniqueConstraintError, VersionConflictError } from "@kerangka/ports";
 import { PostgresQueryBuilder, PostgresStore } from "../src/index.js";
 
 describe("PostgreSQL Query Builder & Store Adapter", () => {
@@ -14,7 +14,7 @@ describe("PostgreSQL Query Builder & Store Adapter", () => {
     const builder = new PostgresQueryBuilder(kir);
 
     const getQuery = builder.buildGet("Invoice", "INV-2026-001");
-    expect(getQuery.sql).toBe("SELECT * FROM invoice WHERE number = $1");
+    expect(getQuery.sql).toBe("SELECT * FROM invoice WHERE number = $1 AND (deleted = FALSE OR deleted IS NULL)");
     expect(getQuery.values).toEqual(["INV-2026-001"]);
 
     const findQuery = builder.buildFind(
@@ -22,9 +22,9 @@ describe("PostgreSQL Query Builder & Store Adapter", () => {
       { status: "sent" },
       { limit: 20, offset: 0, sort: { dueDate: "asc" } }
     );
-    expect(findQuery.dataQuery.sql).toContain("SELECT * FROM invoice WHERE status = $1 ORDER BY due_date ASC LIMIT $2 OFFSET $3");
+    expect(findQuery.dataQuery.sql).toContain("SELECT * FROM invoice WHERE (deleted = FALSE OR deleted IS NULL) AND status = $1 ORDER BY due_date ASC LIMIT $2 OFFSET $3");
     expect(findQuery.dataQuery.values).toEqual(["sent", 20, 0]);
-    expect(findQuery.countQuery.sql).toBe("SELECT COUNT(*) as count FROM invoice WHERE status = $1");
+    expect(findQuery.countQuery.sql).toBe("SELECT COUNT(*) as count FROM invoice WHERE (deleted = FALSE OR deleted IS NULL) AND status = $1");
     expect(findQuery.countQuery.values).toEqual(["sent"]);
   });
 
@@ -34,8 +34,14 @@ describe("PostgreSQL Query Builder & Store Adapter", () => {
     const builder = new PostgresQueryBuilder(kir);
 
     const getQuery = builder.buildGet("StockItem", "SKU-99", { tenantId: "tenant-x" });
-    expect(getQuery.sql).toBe("SELECT * FROM stock_item WHERE sku = $1 AND tenant_id = $2");
+    expect(getQuery.sql).toBe("SELECT * FROM stock_item WHERE sku = $1 AND tenant_id = $2 AND (deleted = FALSE OR deleted IS NULL)");
     expect(getQuery.values).toEqual(["SKU-99", "tenant-x"]);
+
+    const includingDeleted = builder.buildGet("StockItem", "SKU-99", {
+      tenantId: "tenant-x",
+      includeSoftDeleted: true,
+    });
+    expect(includingDeleted.sql).not.toContain("deleted = FALSE");
   });
 
   it("builds parameterized INSERT and UPDATE with RETURNING *", () => {
@@ -235,7 +241,7 @@ describe("PostgreSQL Store Adapter: references", () => {
   });
 
   it("leaves every other database error as it was", async () => {
-    const store = new PostgresStore({ executor: failingWith("23505"), kir });
+    const store = new PostgresStore({ executor: failingWith("23502"), kir });
     for (const run of [
       () => store.create("Invoice", invoice),
       () => store.update("Invoice", "INV-1", { dueDate: "2026-03-01" }),
@@ -243,7 +249,67 @@ describe("PostgreSQL Store Adapter: references", () => {
     ]) {
       const err = await run().catch((e: unknown) => e);
       expect(err).not.toBeInstanceOf(ReferenceConstraintError);
-      expect((err as { code?: string }).code).toBe("23505");
+      expect(err).not.toBeInstanceOf(UniqueConstraintError);
+      expect((err as { code?: string }).code).toBe("23502");
     }
+  });
+});
+
+describe("PostgreSQL Store Adapter: unique violations", () => {
+  const kir = compile({
+    kerangka: "0.1",
+    app: "unique-keys",
+    entities: {
+      Contact: { fields: { code: "string! unique", email: "string unique", contactName: "string unique" } },
+    },
+  } as never);
+
+  /** An executor whose every statement fails the way `pg` reports a unique violation. */
+  const violating = (detail?: string) => ({
+    async query(): Promise<{ rows: never[] }> {
+      throw Object.assign(new Error("duplicate key value violates unique constraint \"contact_pkey\""), {
+        code: "23505",
+        ...(detail === undefined ? {} : { detail }),
+      });
+    },
+  });
+
+  const record = { code: "ada", email: "ada@example.com" };
+
+  async function refusal(detail: string | undefined, run: (store: PostgresStore) => Promise<unknown>) {
+    const store = new PostgresStore({ executor: violating(detail), kir });
+    const err = await run(store).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(UniqueConstraintError);
+    return err as UniqueConstraintError;
+  }
+
+  it("answers a repeated key on a create with the key as the field", async () => {
+    const err = await refusal("Key (code)=(ada) already exists.", (s) => s.create("Contact", record));
+    expect(err.entityName).toBe("Contact");
+    expect(err.field).toBe("code");
+  });
+
+  it("answers a repeated unique column with the property of that column", async () => {
+    const email = await refusal("Key (email)=(ada@example.com) already exists.", (s) => s.create("Contact", record));
+    expect(email.field).toBe("email");
+    const named = await refusal("Key (contact_name)=(Ada) already exists.", (s) => s.create("Contact", record));
+    expect(named.field).toBe("contactName");
+  });
+
+  it("answers a repeated value on an update", async () => {
+    const err = await refusal("Key (email)=(ada@example.com) already exists.", (s) =>
+      s.update("Contact", "grace", { email: "ada@example.com" })
+    );
+    expect(err.field).toBe("email");
+  });
+
+  it("falls back to the key when the error does not say which column", async () => {
+    expect((await refusal(undefined, (s) => s.create("Contact", record))).field).toBe("code");
+    expect((await refusal("something else", (s) => s.create("Contact", record))).field).toBe("code");
+  });
+
+  it("does not repeat the driver's wording, which names a table and a constraint", async () => {
+    const err = await refusal("Key (email)=(ada@example.com) already exists.", (s) => s.create("Contact", record));
+    expect(err.message).not.toMatch(/contact_pkey|violates|ada@example.com/);
   });
 });

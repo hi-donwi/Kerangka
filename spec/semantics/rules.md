@@ -67,4 +67,4 @@ Engines must **never stop at the first error**. Validation collects all failing 
 ### Deterministic Sorting
 To guarantee repeatable diagnostics, snapshots, and tests:
 - Errors are sorted primarily by **RFC 6901 JSON pointer** (`/fields/email`, `/rules/0/assert`).
-- Ties are broken by **error code** in alphabetical order (`OUT_OF_RANGE` before `PATTERN_MISMATCH`).
+- Ties are broken by **error code** in alphabetical order (`INVALID_FORMAT` before `MIN_CONSTRAINT`).

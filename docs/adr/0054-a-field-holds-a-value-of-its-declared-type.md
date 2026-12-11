@@ -43,7 +43,9 @@ measure what the type measures.
    8-4-4-4-12 hexadecimal digits in either case. None of them is a full RFC parser.
 4. **Blank is no value.** An optional field that is absent, `null` or the empty string is not
    checked for type, format or bounds. A form sends an empty text for an empty box, and
-   `required` already treats it as missing.
+   `required` already treats it as missing. Where no value of the type is blank (numbers, `bool`,
+   the temporal types, `email`, `url`, `uuid`, `enum`, `ref`) it is stored as `null`, because a
+   typed database column refuses the empty string and two blanks in a unique field would collide.
 5. **Text that spells a number is read as the number.** A string that spells a whole number in an
    `int` field, or a number in a `float` field, is decoded before validation, so a form's
    `"7"` is stored as 7 and then bounded as a number. A string that is not a whole number is left
@@ -82,8 +84,11 @@ measure what the type measures.
 - The other SDK engines (Python, Java, Rust, Go, Dart) are not changed by this decision. The
   conformance cases it adds are read only by the TypeScript engine's runner. Each SDK engine
   that validates fields needs the same checks, tracked as follow-up work.
-- Shorthand supports `>=` and `<=` only; `>` and `<`, which PLAN section 5.4 documents, still fail
-  compilation. That is a separate fix.
+- Shorthand supported `>=` and `<=` only at the time of this decision; `>` and `<`, which PLAN
+  section 5.4 documents, failed compilation with "Unknown type". They are now read as the
+  inclusive bound next to them for an `int`, a `decimal(p,s)` and a size, and refused with
+  `INVALID_BOUND` for a `float` or a `decimal` without a scale. The model gains no exclusive bound.
 - The error codes are the engine's (`MIN_CONSTRAINT`, `MAX_CONSTRAINT`, `REQUIRED_FIELD`, ...).
-  `spec/semantics/errors.md` lists `REQUIRED` and `OUT_OF_RANGE`. Reconciling the two is out of
-  scope here; `INVALID_FORMAT` is added to that table.
+  `spec/semantics/errors.md` listed `REQUIRED` and `OUT_OF_RANGE`, which no engine emitted;
+  `INVALID_FORMAT` was added to that table here, and the rest of the table was brought to the
+  codes the engine emits afterwards, since a client already matches on those.

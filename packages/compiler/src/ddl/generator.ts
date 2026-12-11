@@ -123,6 +123,8 @@ export class DDLGenerator {
       const colDefs: string[] = [];
       const constraints: string[] = [];
       const indexStatements: string[] = [];
+      const systemColumnUpgrades: string[] = [];
+      const declaredColumns = new Set(Object.keys(entity.fields).map(toSnakeCase));
 
       // 1. Tenant column if multitenant discriminator
       if (tenantColName) {
@@ -157,7 +159,6 @@ export class DDLGenerator {
 
       // 3. Audit Columns
       if (this.options.includeAuditColumns) {
-        const declaredColumns = new Set(Object.keys(entity.fields).map(toSnakeCase));
         const auditColumns: Array<[string, string]> = isPg
           ? [
               ['created_at', 'TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP'],
@@ -182,6 +183,31 @@ export class DDLGenerator {
         }
       }
 
+      // Runtime-owned columns used by every store. PostgreSQL also receives idempotent
+      // ALTER statements so regenerating this schema upgrades tables created before these
+      // columns were part of the generated contract.
+      const systemColumns: Array<[string, string]> = isPg
+        ? [
+            ["version", "INTEGER NOT NULL DEFAULT 1"],
+            ["deleted", "BOOLEAN NOT NULL DEFAULT FALSE"],
+            ["deleted_at", "TIMESTAMPTZ"],
+          ]
+        : [
+            ["version", "INTEGER NOT NULL DEFAULT 1"],
+            ["deleted", "INTEGER NOT NULL DEFAULT 0"],
+            ["deleted_at", "TEXT"],
+          ];
+      for (const [columnName, definition] of systemColumns) {
+        if (declaredColumns.has(columnName)) continue;
+        colDefs.push("  " + quoteIdentifier(columnName) + " " + definition);
+        if (isPg) {
+          systemColumnUpgrades.push(
+            "ALTER TABLE " + quoteIdentifier(tableName) + " ADD COLUMN IF NOT EXISTS " +
+              quoteIdentifier(columnName) + " " + definition + ";"
+          );
+        }
+      }
+
       // 4. Primary Key constraint
       const pkColName = toSnakeCase(pkField);
       if (tenantColName) {
@@ -197,6 +223,9 @@ export class DDLGenerator {
       const allTableElements = [...colDefs, ...constraints];
       lines.push(allTableElements.join(",\n"));
       lines.push(`);\n`);
+      if (systemColumnUpgrades.length > 0) {
+        lines.push(...systemColumnUpgrades, "");
+      }
 
       // Add tenant index if applicable
       if (tenantColName) {
@@ -278,6 +307,15 @@ export class DDLGenerator {
 
       case "list":
         typeSql = isPg ? "JSONB" : "TEXT";
+        break;
+
+      case "json":
+        typeSql = isPg ? "JSONB" : "TEXT";
+        break;
+
+      // A number stored as text sorts and compares as text, so `10` came before `9`.
+      case "float":
+        typeSql = isPg ? "DOUBLE PRECISION" : "REAL";
         break;
 
       default:

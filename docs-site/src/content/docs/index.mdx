@@ -1,21 +1,31 @@
 ---
 title: Kerangka Docs
-description: Overview of Kerangka
+description: Build software from a portable application model
 ---
 import { Card, CardGrid } from '@astrojs/starlight/components';
 
 # Kerangka
 
-Kerangka is a JSON-first model for describing applications: types, entities, traits, workflows, actions, views, and projectors. The documentation portal is under construction as part of the P0 docs initiative.
+Kerangka is an open, general-purpose framework for describing software with a portable
+model. Define data, rules, workflows, permissions, and interface structure once, then
+validate the model and generate contracts or run it through supported engines.
+
+Use Kerangka for many kinds of software, including services, APIs, internal tools, and
+customer-facing applications. The sample models in the repository demonstrate framework
+features across several domains; they do not define product modules or limit its scope.
 
 <CardGrid>
-  <Card title="Getting Started" icon="rocket">
-    Follow the [Your First Model](/Kerangka/docs/v0.1.1/getting-started/first-model) tutorial.
+  <Card title="Get Started" icon="rocket">
+    Build and run a small model with the [first model guide](/Kerangka/docs/v0.1.1/getting-started/first-model).
   </Card>
-  <Card title="Concepts" icon="open-book">
-    Learn about the [Kerangka model](/Kerangka/docs/v0.1.1/concepts/kerangka-model).
+  <Card title="Understand the Model" icon="open-book">
+    Review the [model concepts](/Kerangka/docs/v0.1.1/concepts/kerangka-model).
   </Card>
-  <Card title="Reference" icon="document">
-    Existing reference material lives in the repository's `docs/` folder.
+  <Card title="Explore Examples" icon="document">
+    Browse the [sample models](/Kerangka/docs/v0.1.1/reference/samples) and
+    [reference applications](/Kerangka/docs/v0.1.1/reference/applications).
+  </Card>
+  <Card title="Use Kerangka Studio" icon="document">
+    Inspect a local project with the [Studio guide](https://github.com/hi-donwi/Kerangka/blob/main/docs/studio/read-only.md).
   </Card>
 </CardGrid>

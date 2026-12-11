@@ -5,6 +5,7 @@
  * License: Apache-2.0
  */
 
+import { randomUUID } from "node:crypto";
 import * as http from "node:http";
 import { URL } from "node:url";
 import {
@@ -15,12 +16,13 @@ import {
   generateUIDL,
   McpToolDefinition,
   UIDLDocument,
-  declaredReferences,
+  declaredStoreRules,
 } from "@kerangka/compiler";
 import {
   StorePort,
   MemoryStore,
   ReferenceConstraintError,
+  UniqueConstraintError,
   VersionConflictError,
   ConnectorsPort,
   DefaultConnectors,
@@ -237,6 +239,14 @@ function withOperationalRoutes(
 }
 
 /**
+ * The key of a record that came without one. It must not repeat: a clock does, when two creates
+ * land in the same millisecond, and a repeated key would overwrite a record or be refused.
+ */
+function generatedId(entityName: string): string {
+  return `${entityName.toLowerCase()}_${randomUUID()}`;
+}
+
+/**
  * A request the caller sent wrongly before any rule of the model applies: a body that is not JSON,
  * or JSON that is not an object. It is answered 400, not 500, because nothing failed on the server.
  */
@@ -300,7 +310,7 @@ export class KerangkaServer {
     this.host = options.host || "localhost";
     this.quiet = options.quiet ?? false;
     this.enableSchedulerRunner = options.enableSchedulerRunner ?? false;
-    this.store = options.store || new MemoryStore(undefined, { references: declaredReferences(kir) });
+    this.store = options.store || new MemoryStore(undefined, declaredStoreRules(kir));
     this.connectors = options.connectors || new DefaultConnectors();
     this.scheduler = options.scheduler || new StoreScheduler(this.store);
     this.session = options.session ?? null;
@@ -347,6 +357,12 @@ export class KerangkaServer {
             } else {
               this.sendProblem(res, 422, "Reference Not Found", err.message, "REFERENCE_NOT_FOUND");
             }
+            return;
+          }
+          if (err instanceof UniqueConstraintError) {
+            this.sendProblem(res, 409, "Not Unique", err.message, "NOT_UNIQUE", [
+              { field: err.field, code: "NOT_UNIQUE", message: err.message },
+            ]);
             return;
           }
           if (err instanceof BadRequestError) {
@@ -555,7 +571,7 @@ export class KerangkaServer {
 
         const entityDef = this.kir.entities[entityName];
         const keyField = entityDef?.key || "id";
-        const id = body[keyField] || `${entityName.toLowerCase()}_${Date.now()}`;
+        const id = body[keyField] || generatedId(entityName);
         const recordWithComputed = this.engine.compute(entityName, { ...bodyWithDefaults, [keyField]: id });
         const created = await this.store.create(entityName, recordWithComputed, {
           tenantId,
@@ -926,7 +942,7 @@ export class KerangkaServer {
         const entityDef = this.kir.entities[entityName];
         const keyField = entityDef?.key || "id";
         const { roles: _roles, actorId: _actorId, tenantId: _tenantId, ...data } = args;
-        const id = data[keyField] || `${entityName.toLowerCase()}_${Date.now()}`;
+        const id = data[keyField] || generatedId(entityName);
         this.mcpRequire(this.permit(entityName, "create", actor, { ...data, [keyField]: id }));
         // Held to the same rules as a REST create; this path used to store whatever it was given.
         const withDefaults = this.engine.applyDefaults(entityName, { ...data, [keyField]: id }, actor, new Date());

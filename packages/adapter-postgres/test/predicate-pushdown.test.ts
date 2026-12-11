@@ -46,7 +46,10 @@ const clauses = (where: unknown): string[] => {
   const { dataQuery } = builder().buildFind("Item", undefined, { where: where as never });
   const sql = dataQuery.sql.split(" WHERE ")[1];
   if (!sql) return [];
-  return sql.split(" ORDER BY")[0]!.split(" AND ");
+  return sql
+    .split(" ORDER BY")[0]!
+    .split(" AND ")
+    .filter((clause) => clause !== "(deleted = FALSE OR deleted IS NULL)");
 };
 
 const get = (field: string) => ["get", field];
@@ -55,7 +58,7 @@ describe("pushing a comparison into SQL", () => {
   it("pushes an ordering on a required integer column", () => {
     const query = builder().buildFind("Item", undefined, { where: [">=", get("qty"), 10] as never });
 
-    expect(query.dataQuery.sql).toContain("WHERE qty >= $1");
+    expect(query.dataQuery.sql).toContain("WHERE (deleted = FALSE OR deleted IS NULL) AND qty >= $1");
     expect(query.dataQuery.values).toEqual([10]);
   });
 
@@ -86,7 +89,7 @@ describe("pushing a comparison into SQL", () => {
   it("combines pushed orderings with the equality filter, numbering the parameters in order", () => {
     const query = builder().buildFind("Item", { id: "i-1" }, { where: [">", get("qty"), 3] as never });
 
-    expect(query.dataQuery.sql).toContain("WHERE id = $1 AND qty > $2");
+    expect(query.dataQuery.sql).toContain("WHERE (deleted = FALSE OR deleted IS NULL) AND id = $1 AND qty > $2");
     expect(query.dataQuery.values).toEqual(["i-1", 3]);
   });
 });

@@ -1,36 +1,30 @@
 ---
 title: Your First Model
-description: Install Kerangka, check and compile the todo model, execute it, and see where each boundary sits.
+description: Check, compile, and run a small model with the Kerangka CLI.
 ---
 
 import { Aside, Steps } from '@astrojs/starlight/components';
 
-This page takes you from a clean checkout to a compiled, executed, and served model. Every
-command below was run against commit `03266fa` and its real output is quoted, so you can
-compare yours with what is expected.
+This guide uses a small task model to show the development loop. The sample keeps the
+steps short; the same commands work with any valid Kerangka model.
 
-## What you will build
+## What you will do
 
-You will take `examples/todo.kerangka.json` — a three-field todo list with one action —
-through the four boundaries Kerangka keeps separate:
-
-| Boundary | What lives there | Command |
+| Stage | Result | Command |
 |---|---|---|
-| Model | Declarative JSON: entities, fields, rules, actions, views | — |
-| KIR | Canonical intermediate representation compiled from the model | `kerangka build` |
-| Host | Sidecar/dev server that stores records and applies effects | `kerangka dev`, `kerangka run` |
-| Rendering | Projected documents consumed by UIDL-Runtime | `kerangka uidl` |
+| Check | Validate model shape and references | `kerangka check` |
+| Compile | Write the canonical KIR representation | `kerangka build` |
+| Exercise | Run declared examples | `kerangka test` |
+| Preview | Start the local application host | `kerangka dev` |
 
 ## Prerequisites
 
-- **Node.js `>= 20.0.0`** (the repository's `engines` field). This page was verified on
-  **Node 22.22.3** and **npm 10.9.8**.
-- **git**, and network access to clone the repository.
-- No global install is required; the CLI is linked into the checkout by `npm install`.
+- Use a Node.js version supported by the repository's `engines` field.
+- Install Git and clone the [Kerangka repository](https://github.com/hi-donwi/Kerangka).
 
 <Aside type="note">
-Some commands open SQLite through Node's built-in `node:sqlite`, which still prints an
-`ExperimentalWarning`. It is expected and does not affect results.
+The repository pins its supported Node.js versions in the root package.json. Check that
+file before installing dependencies; requirements can change between releases.
 </Aside>
 
 ## Steps
@@ -39,160 +33,59 @@ Some commands open SQLite through Node's built-in `node:sqlite`, which still pri
 
 1. **Install and build the checkout**
 
-   ```bash
-   git clone <repository-url> kerangka
-   cd kerangka
-   npm install
+   ~~~sh
+   git clone https://github.com/hi-donwi/Kerangka.git
+   cd Kerangka
+   npm ci
    npm run build
-   ```
+   ~~~
 
-   `dist/` is gitignored, so `npm run build` is required once after every fresh clone;
-   `npm install` alone does not build it.
+   The build creates local CLI output in ignored dist directories.
 
-2. **Verify the checkout**
+2. **Check and compile a model**
 
-   ```bash
-   npm run verify
-   ```
-
-   This runs `typecheck`, the unit/integration test suite, and `examples:verify`.
-   Verified result:
-
-   ```
-   Test Files  97 passed | 1 skipped (98)
-        Tests  1280 passed | 1 skipped (1281)
-   8/8 examples verified
-   ```
-
-3. **Check the model**
-
-   ```bash
+   ~~~sh
    npx kerangka check examples/todo.kerangka.json
-   ```
-
-   Expected:
-
-   ```
-   OK: examples/todo.kerangka.json is valid (App: 'todo', 1 entities, 0 rules/invariants, 0 transitions)
-   ```
-
-   `check` validates shape, references, and expressions. It does not compile anything yet.
-
-4. **Compile the model to KIR**
-
-   ```bash
    npx kerangka build examples/todo.kerangka.json -o build/todo.kir.json
-   ```
+   ~~~
 
-   Expected:
+   The check command reports structural and semantic errors. The build command writes KIR,
+   the normalized representation used by the runtime and projections.
 
-   ```
-   WROTE: build/todo.kir.json
-   ```
+3. **Run the model examples**
 
-   `build/` is gitignored. The KIR file is the canonical, stack-neutral representation every
-   later projection starts from.
-
-5. **Run the declarative examples**
-
-   ```bash
+   ~~~sh
    npx kerangka test examples/todo.kerangka.json
-   ```
+   ~~~
 
-   Expected:
+   The CLI runs the examples declared by the model and reports each result.
 
-   ```
-   Running 1 declarative example(s) for .../examples/todo.kerangka.json:
-     [PASS] #1: toggle completion state
+4. **Start the local application**
 
-   Result: 1/1 passed
-   ```
+   ~~~sh
+   npx kerangka dev examples/todo.kerangka.json --port 3000
+   ~~~
 
-6. **Execute a single action**
+   Open the local URL printed by the CLI. The application is served at /app. Stop the
+   server with Ctrl+C.
 
-   ```bash
-   npx kerangka run examples/todo.kerangka.json Todo.toggle \
-     --record '{"title":"Buy milk","completed":false,"priority":"medium"}'
-   ```
+5. **Generate a contract**
 
-   Expected (abridged to the parts that matter):
+   ~~~sh
+   npx kerangka emit openapi examples/todo.kerangka.json -o build/openapi.json
+   npx kerangka ddl examples/todo.kerangka.json --dialect sqlite -o build/schema.sql
+   ~~~
 
-   ```json
-   {
-     "ok": true,
-     "record": { "title": "Buy milk", "completed": true, "priority": "medium" },
-     "events": [],
-     "effects": [
-       { "type": "persist", "entity": "Todo", "record": { "title": "Buy milk", "completed": true, "priority": "medium" } }
-     ]
-   }
-   Ran Todo.toggle: ok (1 effect(s) returned, not applied)
-   ```
-
-   Note the last line: the engine computed the new record and returned a `persist` effect,
-   but **did not apply it**. Persistence is the host's job, never the engine's.
-
-7. **Serve the model**
-
-   ```bash
-   npx kerangka dev examples/todo.kerangka.json
-   ```
-
-   Expected:
-
-   ```
-   Kerangka Dev Server running at http://localhost:3000
-   - Playground: http://localhost:3000/
-   - OpenAPI Spec: http://localhost:3000/openapi.json
-   - GraphQL SDL: http://localhost:3000/schema.graphql
-   - MCP Tools: http://localhost:3000/api/mcp/tools
-   ```
-
-   Stop it with `Ctrl+C`. The dev server is the host: it stores records, dispatches events,
-   and performs the effects the engine returned in the previous step.
-
-8. **Project the UI**
-
-   ```bash
-   npx kerangka uidl examples/todo.kerangka.json -o build/uidl/
-   ```
-
-   Expected:
-
-   ```
-   Generated 2 UIDL documents in build/uidl/
-   ```
-
-   The static output holds lists and forms. Dashboard figures are not in these files; a
-   running server computes them at `GET /screens/{viewId}`.
+   The same model can produce API and database artifacts alongside the running app.
 
 </Steps>
 
-## The four boundaries, in one paragraph
-
-The **model** is declarative data and nothing else. `kerangka build` turns it into **KIR**,
-the canonical JSON every stack and projection agrees on. The **host** (here `kerangka dev`)
-is what executes the compiled model against real storage: it accepts records, applies the
-effects the engine returns, and owns events and the outbox. **Rendering** is downstream of
-all of that — `kerangka uidl` projects the same model into documents that UIDL-Runtime
-renders. Keeping these four apart is what lets the same model produce a REST API, a GraphQL
-schema, MCP tools, and a UI without any of them reimplementing the rules.
-
-## Versions and limitations
-
-- **Model format:** `kerangka: "0.1"` in the JSON document.
-- **Workspace version:** `0.1.1`. The CLI banner reports `Kerangka CLI v0.1.0`.
-- **Node:** `engines` requires `>= 20.0.0`; this page is verified on Node 22.22.3.
-- **`kerangka run` never writes.** It returns effects; only a host applies them. Do not
-  expect a file or database to have changed after step 6.
-- **SQLite is experimental** in Node's built-in `node:sqlite`, and prints a warning.
-- **Static UIDL output excludes dashboard figures**; those require a running server.
-- **This documentation site is release v0.1.1.** It is served at
-  `https://hi-donwi.github.io/Kerangka/docs/v0.1.1/`.
-
 ## Next steps
 
-- Read the [Kerangka model concept page](/Kerangka/docs/v0.1.1/concepts/kerangka-model) for how
-  types, traits, workflows, and views fit together.
-- Try `npx kerangka check` and `npx kerangka build` on the other fixtures in `examples/`
-  (`invoicing`, `commerce`, `inventory`, `leave-request`, `expense-approval`).
+- Read [Kerangka model concepts](/Kerangka/docs/v0.1.1/concepts/kerangka-model).
+- Browse the [sample model catalog](/Kerangka/docs/v0.1.1/reference/samples).
+- Inspect a project with the [Kerangka Studio guide](https://github.com/hi-donwi/Kerangka/blob/main/docs/studio/read-only.md).
+- Run `npm run verify` to check the full repository and its examples.
+
+The task model is a learning sample. Kerangka is intended for many kinds of software; the
+sample catalog illustrates capabilities rather than defining the framework's scope.

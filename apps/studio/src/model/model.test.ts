@@ -182,6 +182,7 @@ describe("tables", () => {
     expect(statement.endsWith(");")).toBe(true);
     expect(tableColumns(statement).map((column) => column.name)).toEqual([
       "id", "employee_id", "title", "days", "status", "created_at", "updated_at", "created_by", "updated_by",
+      "version", "deleted", "deleted_at",
     ]);
     expect(primaryKey(statement)).toEqual(["id"]);
     expect(tableStatement(postgres, "missing")).toBeUndefined();

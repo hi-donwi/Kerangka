@@ -44,15 +44,19 @@ export interface Diagnostic {
 ### 3.2 Field and Record Validation
 | Error Code | Meaning |
 |---|---|
-| `REQUIRED` | Non-nullable field is missing or null |
-| `OUT_OF_RANGE` | Numeric or length constraint exceeded (`min`, `max`, `minLength`, `maxLength`) |
-| `PATTERN_MISMATCH` | String does not match declared regular expression |
+| `REQUIRED_FIELD` | Non-nullable field is missing, null or blank |
+| `TYPE_MISMATCH` | Value is not of the field's declared type (also reported at compile time, see 3.1) |
+| `MIN_CONSTRAINT` | Value is below `min`, or a text or list is smaller than `min`: a number by its value, a string or text by its length in characters, a list by its item count |
+| `MAX_CONSTRAINT` | Value is above `max`, measured as for `MIN_CONSTRAINT` |
+| `INVALID_DECIMAL` | A decimal is not a number, or has more digits than its `precision` and `scale` allow |
+| `INVALID_ENUM_VALUE` | Value is not one of the `values` of an enum field |
+| `PATTERN_MISMATCH` | Reserved. String does not match a declared regular expression; no engine emits it, because a field has no pattern |
 | `INVALID_FORMAT` | String is not in the format its type specifies (`email`, `url`, `uuid`) |
 | `NOT_UNIQUE` | Field value violates a uniqueness constraint |
 | `RULE_FAILED` | Custom entity business rule evaluated to `false` or `null` |
 | `RULE_INDETERMINATE` | Rule could not be conclusively evaluated due to missing input |
 | `DIVIDE_BY_ZERO` | Arithmetic division by zero in validation or guard context |
-| `LIMIT_EXCEEDED` | Collection size exceeds maximum allowed capacity |
+| `LIMIT_EXCEEDED` | Reserved. Collection size exceeds maximum allowed capacity; no engine emits it, a list is bounded by `max` and reports `MAX_CONSTRAINT` |
 
 ### 3.3 Actions, Workflows, and Permissions
 | Error Code | Meaning |
