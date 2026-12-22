@@ -338,6 +338,7 @@ const messages = {
   STUDIO_NOT_FOUND: "No read-only Studio resource matches this request.",
   STUDIO_READ_ONLY: "Studio accepts read-only requests only.",
   STUDIO_DRAFT_REQUEST: "The Studio draft request is not a supported operation.",
+  STUDIO_IMPORT_LIMIT: `The imported bundle exceeds the ${PROJECT_BYTES / 1024 / 1024} MiB project budget.`,
   STUDIO_REVISION_CONFLICT: "The draft changed since it was opened. Refresh and retry.",
   STUDIO_SAVE_UNAVAILABLE: "Saving is not enabled for this Studio session.",
   STUDIO_SAVE_REQUEST: "The Studio save request is not a supported write.",
