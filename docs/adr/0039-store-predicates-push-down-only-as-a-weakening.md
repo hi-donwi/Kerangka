@@ -156,3 +156,8 @@ The `readFilter` AST is offered to the store after primitive actor references ar
 possible. Stores that cannot understand a branch leave it in the candidate set. The adapter then
 evaluates the original read-filter AST before count and paging. This is an optimization boundary,
 not a database authorization boundary; see ADR-0055.
+
+## Amendment: decimals compare as `numeric` (2026-12-22)
+
+The cast of decimal columns to `double precision` is superseded by ADR-0057. The evaluator compares
+decimals exactly, so PostgreSQL compares them as `numeric`.

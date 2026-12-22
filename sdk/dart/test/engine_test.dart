@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:kerangka/kerangka.dart';
 import 'package:test/test.dart';
 
@@ -547,7 +549,127 @@ void main() {
       expect(evaluate(['coalesce', null, null, 'first']), equals('first'));
     });
   });
+
+  group('Exact decimals (spec/semantics/numbers.md, ADR-0057)', () {
+    final engine = ReferenceEngine({
+      'kir': '0.1',
+      'app': 'exact',
+      'decisions': {
+        'tier': {
+          'name': 'tier',
+          'inputs': [
+            {'name': 'amount', 'type': 'decimal'}
+          ],
+          'outputs': [
+            {'name': 'tier', 'type': 'string'}
+          ],
+          'rules': [
+            {
+              'inputs': ['> 9007199254740993.01'],
+              'outputs': {'tier': 'over'}
+            },
+            {
+              'inputs': ['[0 .. 9007199254740993.01]'],
+              'outputs': {'tier': 'within'}
+            },
+          ],
+        },
+      },
+      'entities': {
+        'Order': {
+          'fields': {
+            'amount': {'type': 'decimal', 'precision': 20, 'scale': 2},
+            'lines': {
+              'type': 'list',
+              'element': {'type': 'json'}
+            },
+            'total': {
+              'type': 'decimal',
+              'compute': {
+                'type': 'call',
+                'func': 'sum',
+                'args': [
+                  {'type': 'ref', 'name': 'lines'}
+                ]
+              }
+            },
+            'tier': {'type': 'string', 'compute': 'tier(amount)'},
+          },
+        },
+      },
+    });
+
+    test('keeps every digit and returns plain data', () {
+      final wide = engine.compute('Order', {
+        'amount': '9007199254740993.02',
+        'lines': [
+          {'qty': 3, 'unitPrice': '123456789012345.67'}
+        ],
+      });
+      expect(wide['amount'], '9007199254740993.02');
+      expect(wide['total'], '370370367037037.01');
+      expect(wide['tier'], 'over');
+      expect(jsonDecode(jsonEncode(wide)), wide);
+      expect(engine.compute('Order', {'amount': '9007199254740993.01'})['tier'], 'within');
+      expect(engine.decodeRecord('Order', {'amount': '150.00'}), {'amount': 150});
+    });
+
+    test('adds tenths exactly', () {
+      final lines = List.generate(1000, (_) => {'qty': 1, 'unitPrice': 0.1});
+      expect(engine.compute('Order', {'lines': lines})['total'], 100);
+    });
+
+    test('refuses more than 28 digits', () {
+      expect(engine.validate('Order', {'amount': '9007199254740993.01'}).valid, isTrue);
+      final refused = engine.validate('Order', {'amount': '12345678901234567890123456789.01'});
+      expect(refused.errors.map((e) => e.code), ['INVALID_DECIMAL']);
+    });
+
+    test('rounds half to even and compares exactly', () {
+      final record = <String, dynamic>{
+        'a': Decimal(BigInt.parse('900719925474099301'), 2),
+        'b': Decimal(BigInt.parse('-900719925474099302'), 2),
+      };
+      final cases = <(List<dynamic>, Object)>[
+        (['round', 2.5], 2),
+        (['round', 2.545, 2], 2.54),
+        (['round', 2.565, 2], 2.56),
+        (['round', 2.675, 2], 2.68),
+        (['round', -3.5], -4),
+        (['round', 1350, -2], 1400),
+        (['round', 1250, -2], 1200),
+        (['round', 1.5, -400000000], 0),
+        (['round', 1.5, 400000000], 1.5),
+        (
+          ['round', ['get', 'a'], 1],
+          Decimal(BigInt.parse('9007199254740993'), 0)
+        ),
+        (
+          ['abs', ['get', 'b']],
+          Decimal(BigInt.parse('900719925474099302'), 2)
+        ),
+        (
+          ['ceil', ['get', 'a']],
+          Decimal(BigInt.parse('9007199254740994'), 0)
+        ),
+        (
+          ['floor', ['get', 'b']],
+          Decimal(BigInt.parse('-9007199254740994'), 0)
+        ),
+        (['ceil', -1.5], -1),
+        (['max', ['get', 'a'], 5], record['a'] as Object),
+        (['>', ['get', 'a'], 9007199254740992], true),
+        (['==', ['get', 'a'], ['get', 'b']], false),
+        (
+          ['in', 0.5, ['literal', [0.5, 1]]],
+          true
+        ),
+      ];
+      for (final (expression, expected) in cases) {
+        final outcome = evalNode(expression, record);
+        expect(outcome.supported, isTrue, reason: '$expression');
+        expect(outcome.value, expected, reason: '$expression');
+      }
+    });
+  });
 }
-
-
-

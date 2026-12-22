@@ -117,6 +117,54 @@
       "expect": {
         "record": { "fee": { "amount": "2.50" } }
       }
+    },
+    {
+      "id": "out-decimal-half-even-down",
+      "description": "A value halfway between two at the scale is written as the even one, here the lower",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "decimal-output-test",
+          "entities": { "Invoice": { "fields": { "total": "decimal(12,2)" } } }
+        },
+        "entity": "Invoice",
+        "record": { "total": 0.525 }
+      },
+      "expect": {
+        "record": { "total": "0.52" }
+      }
+    },
+    {
+      "id": "out-decimal-half-even-up",
+      "description": "A value halfway between two at the scale is written as the even one, here the higher",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "decimal-output-test",
+          "entities": { "Invoice": { "fields": { "total": "decimal(12,2)" } } }
+        },
+        "entity": "Invoice",
+        "record": { "total": 2.675 }
+      },
+      "expect": {
+        "record": { "total": "2.68" }
+      }
+    },
+    {
+      "id": "out-decimal-wide-string",
+      "description": "A wire string with more digits than a binary float holds keeps them all",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "decimal-output-test",
+          "entities": { "Invoice": { "fields": { "total": "decimal(20,2)" } } }
+        },
+        "entity": "Invoice",
+        "record": { "total": "9007199254740993.01" }
+      },
+      "expect": {
+        "record": { "total": "9007199254740993.01" }
+      }
     }
   ]
 }

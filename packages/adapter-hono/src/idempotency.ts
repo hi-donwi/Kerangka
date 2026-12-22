@@ -11,6 +11,7 @@
  */
 
 import { createHash } from "node:crypto";
+import type { ActorContext } from "@kerangka/engine-ts";
 
 export interface CachedResponse {
   status: number;
@@ -50,11 +51,16 @@ interface IdempotencyEntry {
 
 const DEFAULT_TTL_MS = 24 * 60 * 60 * 1000;
 const IN_FLIGHT_TTL_MS = 5 * 60 * 1000;
+const DEFAULT_MAX_ENTRIES = 10_000;
 
 export class MemoryIdempotencyStore implements IdempotencyStore {
   private readonly store = new Map<string, IdempotencyEntry>();
 
-  constructor(private readonly defaultTtlMs: number = DEFAULT_TTL_MS) {}
+  /** `maxEntries` bounds what a day of keys may hold in memory: past it, the oldest answers go first. */
+  constructor(
+    private readonly defaultTtlMs: number = DEFAULT_TTL_MS,
+    private readonly maxEntries: number = DEFAULT_MAX_ENTRIES
+  ) {}
 
   get(key: string): CachedResponse | null {
     const entry = this.store.get(key);
@@ -89,6 +95,7 @@ export class MemoryIdempotencyStore implements IdempotencyStore {
       return { kind: "replay", res: existing.res };
     }
 
+    if (this.store.size >= this.maxEntries) this.makeRoom(now);
     this.store.set(key, {
       res: null,
       fingerprint,
@@ -115,6 +122,48 @@ export class MemoryIdempotencyStore implements IdempotencyStore {
   clear(): void {
     this.store.clear();
   }
+
+  /** Drops what has expired, then the oldest answers. A request still in flight keeps its key. */
+  private makeRoom(now: number): void {
+    for (const [key, entry] of this.store) {
+      if (now > entry.expiresAt) this.store.delete(key);
+    }
+    for (const [key, entry] of this.store) {
+      if (this.store.size < this.maxEntries) return;
+      if (entry.res) this.store.delete(key);
+    }
+  }
+}
+
+/**
+ * The key an answer is stored under: the caller's own key, within the caller. Without the caller
+ * in it, anyone who sent a key another caller had used was answered with that caller's record.
+ */
+export function scopedIdempotencyKey(app: string | undefined, actor: ActorContext | undefined, key: string): string {
+  const caller = { ...actor, roles: [...(actor?.roles ?? [])].sort() };
+  return JSON.stringify([computeRequestFingerprint("CONTEXT", app ?? "", caller), key]);
+}
+
+/** Claims a key. A store without `begin` only replays: it cannot tell a conflict or a request in flight. */
+export async function beginIdempotent(
+  store: IdempotencyStore,
+  key: string,
+  fingerprint: string
+): Promise<IdempotencyBeginResult> {
+  if (store.begin) return store.begin(key, fingerprint);
+  const res = await store.get(key);
+  return res ? { kind: "replay", res } : { kind: "new" };
+}
+
+/** Stores the answer a retry of the same request will be given. */
+export async function completeIdempotent(
+  store: IdempotencyStore,
+  key: string,
+  status: number,
+  body: unknown
+): Promise<void> {
+  const res: CachedResponse = { status, headers: { "X-Idempotent-Replayed": "true" }, body, timestamp: Date.now() };
+  await (store.complete ? store.complete(key, res) : store.set(key, res));
 }
 
 /** Deterministic JSON serialization with recursively sorted object keys. */

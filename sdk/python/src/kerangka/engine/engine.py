@@ -7,13 +7,25 @@ License: Apache-2.0
 
 from typing import Dict, Any, List, Optional
 from dataclasses import dataclass, field
+from decimal import Decimal
 import datetime
+import operator
 import re
 
+from .decimals import add, exact, held, is_numeric, multiply, plain, read_decimal
 from .eval import guard_allows, eval_condition, eval_node, _truthy
 
 DECIMAL_WIRE = re.compile(r"^-?\d+(\.\d+)?$")
+_BOUNDS = ((">=", operator.ge), (">", operator.gt), ("<=", operator.le), ("<", operator.lt))
 RANGE_PATTERN = re.compile(r"^([\[(])\s*([0-9.]+)\s*\.\.\s*([0-9.]+)\s*([\])])$")
+
+
+def _amount(row: Dict[str, Any], name: str) -> Decimal:
+    """A number in a row, sent as one or as its wire string; an absent one counts for nothing."""
+    value = row.get(name, 0)
+    if isinstance(value, str) and DECIMAL_WIRE.match(value.strip()):
+        value = read_decimal(value.strip())
+    return exact(value) or Decimal(0)
 
 
 def _field_type_name(def_val: Any) -> str:
@@ -242,6 +254,10 @@ class ReferenceEngine:
         return self.entities.get(entity_name, {}).get("readFilter") is not None
 
     def decode_record(self, entity_name: str, record: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        """Reads decimal wire strings by declared type. A decimal that no float holds stays a string."""
+        return plain(self._exact_record(entity_name, record))
+
+    def _exact_record(self, entity_name: str, record: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
         if record is None:
             return None
         entity = self.entities.get(entity_name, {})
@@ -262,10 +278,8 @@ class ReferenceEngine:
         tname = _field_type_name(def_val)
         if tname == "decimal":
             if isinstance(val, str) and DECIMAL_WIRE.match(val.strip()):
-                try:
-                    return float(val.strip())
-                except ValueError:
-                    return val
+                number = read_decimal(val.strip())
+                return val if number is None else number
             return val
         if tname == "list":
             if isinstance(val, list):
@@ -389,41 +403,26 @@ class ReferenceEngine:
             if trimmed == "-" or trimmed == "":
                 return True
 
-            is_num = isinstance(val, (int, float)) and not isinstance(val, bool)
-            val_num = float(val) if is_num else 0.0
+            number = exact(val)
 
-            if trimmed.startswith(">=") and is_num:
-                try:
-                    return val_num >= float(trimmed[2:].strip())
-                except ValueError:
-                    return False
-            if trimmed.startswith(">") and is_num:
-                try:
-                    return val_num > float(trimmed[1:].strip())
-                except ValueError:
-                    return False
-            if trimmed.startswith("<=") and is_num:
-                try:
-                    return val_num <= float(trimmed[2:].strip())
-                except ValueError:
-                    return False
-            if trimmed.startswith("<") and is_num:
-                try:
-                    return val_num < float(trimmed[1:].strip())
-                except ValueError:
-                    return False
+            def bound(text: str) -> Any:
+                return exact(read_decimal(text.strip())) if DECIMAL_WIRE.match(text.strip()) else None
 
-            if (trimmed.startswith("[") or trimmed.startswith("(")) and is_num:
+            if number is not None:
+                for sign, holds in _BOUNDS:
+                    if trimmed.startswith(sign):
+                        limit = bound(trimmed[len(sign):])
+                        return limit is not None and holds(number, limit)
+
                 m = RANGE_PATTERN.match(trimmed)
                 if m:
                     left_bracket, min_str, max_str, right_bracket = m.groups()
-                    try:
-                        min_val, max_val = float(min_str), float(max_str)
-                        min_ok = val_num >= min_val if left_bracket == "[" else val_num > min_val
-                        max_ok = val_num <= max_val if right_bracket == "]" else val_num < max_val
-                        return min_ok and max_ok
-                    except ValueError:
+                    low, high = bound(min_str), bound(max_str)
+                    if low is None or high is None:
                         return False
+                    min_ok = number >= low if left_bracket == "[" else number > low
+                    max_ok = number <= high if right_bracket == "]" else number < high
+                    return min_ok and max_ok
 
             if "," in trimmed:
                 parts = [p.strip().strip("'\"") for p in trimmed.split(",")]
@@ -433,9 +432,7 @@ class ReferenceEngine:
             return str(val) == clean
 
         if isinstance(cell, (int, float)) and not isinstance(cell, bool):
-            if isinstance(val, (int, float)) and not isinstance(val, bool):
-                return float(cell) == float(val)
-            return False
+            return is_numeric(val) and exact(cell) == exact(val)
 
         if isinstance(cell, bool):
             return isinstance(val, bool) and cell == val
@@ -480,10 +477,8 @@ class ReferenceEngine:
                 if (trimmed.startswith("'") and trimmed.endswith("'")) or (trimmed.startswith('"') and trimmed.endswith('"')):
                     resolved[name] = trimmed[1:-1]
                 elif (col_type.startswith("int") or col_type.startswith("number") or col_type.startswith("decimal")) and DECIMAL_WIRE.match(trimmed):
-                    try:
-                        resolved[name] = float(trimmed) if "." in trimmed else int(trimmed)
-                    except ValueError:
-                        resolved[name] = trimmed
+                    number = read_decimal(trimmed) if "." in trimmed else int(trimmed)
+                    resolved[name] = trimmed if number is None else number
                 elif col_type.startswith("bool"):
                     resolved[name] = trimmed.lower() == "true"
                 else:
@@ -498,7 +493,7 @@ class ReferenceEngine:
 
     def compute(self, entity_name: str, record: Dict[str, Any]) -> Dict[str, Any]:
         """Materializes computed fields and default values on a record."""
-        record = self.decode_record(entity_name, record) or {}
+        record = self._exact_record(entity_name, record) or {}
         entity = self.entities.get(entity_name, {})
         fields = entity.get("fields", {})
         result = dict(record)
@@ -534,13 +529,11 @@ class ReferenceEngine:
                             collection_key = args[0].get("name")
                             lines = result.get(collection_key, [])
                             if isinstance(lines, list):
-                                total = 0.0
+                                total = Decimal(0)
                                 for item in lines:
                                     if isinstance(item, dict):
-                                        qty = float(item.get("qty", 0))
-                                        price = float(item.get("unitPrice", 0))
-                                        total += qty * price
-                                result[field_name] = total
+                                        total = add(total, multiply(_amount(item, "qty"), _amount(item, "unitPrice")))
+                                result[field_name] = held(total)
                     elif compute_expr.get("type") == "call":
                         func_name = compute_expr.get("func")
                         if func_name:
@@ -555,7 +548,7 @@ class ReferenceEngine:
                             if res.get("matched"):
                                 result[field_name] = res.get("outputs")
 
-        return result
+        return plain(result)
 
     def validate(self, entity_name: str, record: Dict[str, Any]) -> ValidationResult:
         """Validates fields, requiredness, types, and enum values."""
@@ -566,7 +559,7 @@ class ReferenceEngine:
                 errors=[ValidationErrorItem(message=f"Unknown entity '{entity_name}'", code="UNKNOWN_ENTITY")]
             )
 
-        record = self.decode_record(entity_name, record) or {}
+        record = self._exact_record(entity_name, record) or {}
         errors: List[ValidationErrorItem] = []
         fields = entity.get("fields", {})
 
@@ -586,7 +579,7 @@ class ReferenceEngine:
             # Decimal wire validation check
             tname = _field_type_name(raw_def)
             if tname == "decimal" and val is not None:
-                if not isinstance(val, (int, float)) or isinstance(val, bool):
+                if not is_numeric(val):
                     errors.append(ValidationErrorItem(
                         field=field_name,
                         message=f"Field '{field_name}' must be a decimal number, such as \"12.50\"",
@@ -618,7 +611,7 @@ class ReferenceEngine:
         if not entity:
             return ExecutionResult(ok=False, error="UNKNOWN_ENTITY")
 
-        record = self.decode_record(entity_name, record) or {}
+        record = self._exact_record(entity_name, record) or {}
 
         workflow = entity.get("workflow")
         if not workflow:

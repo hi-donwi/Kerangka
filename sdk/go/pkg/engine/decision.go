@@ -3,7 +3,6 @@ package engine
 import (
 	"fmt"
 	"regexp"
-	"strconv"
 	"strings"
 )
 
@@ -249,35 +248,38 @@ func matchDecisionCell(cell any, val any) bool {
 			return true
 		}
 
-		valNum, isNum := toFloat(val)
+		_, isNum := toRat(val)
+		against := func(bound string, holds func(order int) bool) bool {
+			text := strings.TrimSpace(bound)
+			if !decimalWireRegex.MatchString(text) {
+				return false
+			}
+			limit, ok := exactDecimal(text)
+			if !ok {
+				return false
+			}
+			order, ok := compareNumeric(val, limit)
+			return ok && holds(order)
+		}
 
 		if strings.HasPrefix(trimmed, ">=") && isNum {
-			target, err := strconv.ParseFloat(strings.TrimSpace(trimmed[2:]), 64)
-			return err == nil && valNum >= target
+			return against(trimmed[2:], func(order int) bool { return order >= 0 })
 		}
 		if strings.HasPrefix(trimmed, ">") && isNum {
-			target, err := strconv.ParseFloat(strings.TrimSpace(trimmed[1:]), 64)
-			return err == nil && valNum > target
+			return against(trimmed[1:], func(order int) bool { return order > 0 })
 		}
 		if strings.HasPrefix(trimmed, "<=") && isNum {
-			target, err := strconv.ParseFloat(strings.TrimSpace(trimmed[2:]), 64)
-			return err == nil && valNum <= target
+			return against(trimmed[2:], func(order int) bool { return order <= 0 })
 		}
 		if strings.HasPrefix(trimmed, "<") && isNum {
-			target, err := strconv.ParseFloat(strings.TrimSpace(trimmed[1:]), 64)
-			return err == nil && valNum < target
+			return against(trimmed[1:], func(order int) bool { return order < 0 })
 		}
 
 		if (strings.HasPrefix(trimmed, "[") || strings.HasPrefix(trimmed, "(")) && isNum {
 			if m := rangeRegex.FindStringSubmatch(trimmed); len(m) == 5 {
 				leftBracket, minStr, maxStr, rightBracket := m[1], m[2], m[3], m[4]
-				minVal, err1 := strconv.ParseFloat(minStr, 64)
-				maxVal, err2 := strconv.ParseFloat(maxStr, 64)
-				if err1 == nil && err2 == nil {
-					minOk := (leftBracket == "[" && valNum >= minVal) || (leftBracket == "(" && valNum > minVal)
-					maxOk := (rightBracket == "]" && valNum <= maxVal) || (rightBracket == ")" && valNum < maxVal)
-					return minOk && maxOk
-				}
+				return against(minStr, func(order int) bool { return order > 0 || (order == 0 && leftBracket == "[") }) &&
+					against(maxStr, func(order int) bool { return order < 0 || (order == 0 && rightBracket == "]") })
 			}
 		}
 
@@ -297,9 +299,8 @@ func matchDecisionCell(cell any, val any) bool {
 		return fmt.Sprintf("%v", val) == clean
 
 	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64:
-		cNum, _ := toFloat(c)
-		vNum, ok := toFloat(val)
-		return ok && cNum == vNum
+		order, ok := compareNumeric(c, val)
+		return ok && order == 0
 
 	case bool:
 		vBool, ok := val.(bool)
@@ -328,7 +329,7 @@ func coerceDecisionCell(val any, colType string) any {
 
 	trimmed := strings.TrimSpace(str)
 	if isNumeric && decimalWireRegex.MatchString(trimmed) {
-		if n, err := strconv.ParseFloat(trimmed, 64); err == nil {
+		if n, ok := exactDecimal(trimmed); ok {
 			return n
 		}
 	}

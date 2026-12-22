@@ -142,6 +142,45 @@ export class UniqueConstraintError extends Error {
   }
 }
 
+/**
+ * A query or a write a store refused because it names a property the entity does not have.
+ *
+ * Property names come from requests, so a store that turns them into column names checks each one
+ * and throws this instead of building the statement. A caller answers with a client error.
+ */
+export class UnknownFieldError extends Error {
+  readonly code = "UNKNOWN_FIELD";
+  readonly entityName?: string;
+  readonly field?: string;
+
+  constructor(entityName?: string, field?: string, message?: string) {
+    const subject = entityName ? `${entityName} has no field` : "There is no field";
+    super(message ?? (field === undefined ? `${subject} of that name.` : `${subject} ${JSON.stringify(field)}.`));
+    this.name = "UnknownFieldError";
+    this.entityName = entityName;
+    this.field = field;
+  }
+}
+
+/**
+ * A decimal a store refused because it cannot keep every digit of it.
+ *
+ * A decimal has up to 28 digits (spec/semantics/numbers.md section 2.1). A database whose numbers
+ * are binary floats holds 15, and would hand back another amount without a word.
+ */
+export class DecimalPrecisionError extends Error {
+  readonly code = "DECIMAL_PRECISION";
+  readonly entityName: string;
+  readonly field: string;
+
+  constructor(entityName: string, field: string, digits: number) {
+    super(`${entityName}.${field} has more than ${digits} significant digits, which this store cannot keep exactly.`);
+    this.name = "DecimalPrecisionError";
+    this.entityName = entityName;
+    this.field = field;
+  }
+}
+
 export class VersionConflictError extends Error {
   readonly code = "VERSION_CONFLICT";
   readonly entityName?: string;

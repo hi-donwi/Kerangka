@@ -5,7 +5,7 @@
  * License: Apache-2.0
  */
 
-import { generateDDL, KIRDocument, toSnakeCase } from "@kerangka/compiler";
+import { generateDDL, KIRDocument, tenantColumn, toSnakeCase } from "@kerangka/compiler";
 import {
   OutboxMessage,
   QueryFilter,
@@ -16,6 +16,7 @@ import {
   StorePort,
   TimerEntry,
   UniqueConstraintError,
+  UnknownFieldError,
   VersionConflictError,
 } from "@kerangka/ports";
 import { calendarDate } from "./calendar-date.js";
@@ -30,6 +31,15 @@ export interface PostgresExecutor {
 const PG_FOREIGN_KEY_VIOLATION = "23503";
 /** The SQLSTATE PostgreSQL reports for a primary key or `UNIQUE` violation (`unique_violation`). */
 const PG_UNIQUE_VIOLATION = "23505";
+/** The SQLSTATE PostgreSQL reports for a column the table does not have (`undefined_column`). */
+const PG_UNDEFINED_COLUMN = "42703";
+
+/** An `UnknownFieldError` for a statement that named a column the table does not have. */
+function unknownField(entityName: string, err: unknown): UnknownFieldError | undefined {
+  if ((err as { code?: string } | null)?.code !== PG_UNDEFINED_COLUMN) return undefined;
+  const named = /^column "?([^"\s]+)"?/.exec(err instanceof Error ? err.message : "")?.[1];
+  return new UnknownFieldError(entityName, named);
+}
 
 export interface PostgresStoreOptions {
   executor: PostgresExecutor;
@@ -107,7 +117,9 @@ export class PostgresStore implements StorePort {
     const [dataRes, countRes] = await Promise.all([
       this.executor.query<Record<string, unknown>>(dataQuery.sql, dataQuery.values),
       this.executor.query<{ count: string | number }>(countQuery.sql, countQuery.values),
-    ]);
+    ]).catch((err: unknown) => {
+      throw unknownField(entityName, err) ?? err;
+    });
 
     const total = parseInt(String(countRes.rows[0]?.count ?? "0"), 10);
     const items = dataRes.rows.map((r) => this.deserializeRow(entityName, r) as T);
@@ -141,7 +153,7 @@ export class PostgresStore implements StorePort {
       if (code === PG_UNIQUE_VIOLATION) {
         throw new UniqueConstraintError(entityName, this.violatedProperty(entityName, err));
       }
-      throw err;
+      throw unknownField(entityName, err) ?? err;
     }
   }
 
@@ -206,8 +218,9 @@ export class PostgresStore implements StorePort {
     options?: { tenantId?: string; soft?: boolean; actor?: { id?: string } }
   ): Promise<boolean> {
     const q = this.builder.buildDelete(entityName, id, options);
-    await this.guardWrite("in-use", entityName, id, () => this.executor.query(q.sql, q.values));
-    return true;
+    // Nothing returned is an answer of its own: no such record, or not this tenant's.
+    const removed = await this.guardWrite("in-use", entityName, id, () => this.executor.query(q.sql, q.values));
+    return removed.rows.length > 0;
   }
 
   async transaction<R>(fn: (txStore: StorePort) => Promise<R>): Promise<R> {
@@ -279,7 +292,7 @@ export class PostgresStore implements StorePort {
 
   private deserializeRow(entityName: string, row: Record<string, unknown>): Record<string, unknown> {
     const entity = this.kir?.entities[entityName];
-    const tenantField = this.kir?.multitenancy?.field ?? "tenantId";
+    const tenantField = (tenantColumn(this.kir) ? this.kir?.multitenancy?.field : undefined) ?? "tenantId";
     const result: Record<string, unknown> = {};
 
     for (const [colName, val] of Object.entries(row)) {
