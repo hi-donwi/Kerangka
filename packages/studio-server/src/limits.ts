@@ -12,6 +12,7 @@ const projectLimits = {
   count: `The project has more than ${count(SOURCE_COUNT)} source files.`,
   total: `The source files are larger than ${mib(PROJECT_BYTES)} in total.`,
   response: `The project takes more than ${mib(PROJECT_BYTES)} to send to the browser.`,
+  request: `With this change, the project takes more than ${mib(PROJECT_BYTES)} to send to Studio.`,
   depth: `The project directory is nested more than ${count(DIRECTORY_DEPTH)} levels deep.`,
   entries: `The project directory holds more than ${count(DIRECTORY_ENTRIES)} files and directories.`,
 } as const;

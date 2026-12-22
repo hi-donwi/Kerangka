@@ -99,6 +99,20 @@ describe("bundle export and import", () => {
   });
 
   it.each([
+    { label: "another JSON file", body: { kerangka: "0.1", app: "synthetic", entities: {} } },
+    { label: "a bundle without its model file", body: { sources: {} } },
+    { label: "a path no project can have", body: { sources: { "app.kerangka.json": { format: "json", text: "{}" }, "../out.uidl.json": { format: "json", text: "{}" } } } },
+  ])("says that a file is not a bundle: $label", async ({ body }) => {
+    const envelope = "sources" in body ? { kind: "kerangka.studio.bundle", version: "0.1", entry: "app.kerangka.json" } : {};
+    const response = await importBundle(JSON.stringify({ ...envelope, ...body }));
+    expect(response.status).toBe(422);
+    expect(await response.json()).toMatchObject({
+      code: "STUDIO_DRAFT_REQUEST",
+      message: "This file is not a bundle that Studio exported.",
+    });
+  });
+
+  it.each([
     { label: "one character too long", entry: `${"a".repeat(241 - ".kerangka.json".length)}.kerangka.json` },
     { label: "outside the project", entry: "../app.kerangka.json" },
     { label: "empty", entry: "" },
@@ -117,6 +131,19 @@ describe("bundle export and import", () => {
     });
     // The host keeps serving after it.
     expect((await fetch(`${host.origin}/studio/api/project`, { headers: { authorization } })).status).toBe(200);
+  });
+
+  it("answers a draft over the project budget with the reason", async () => {
+    const response = await fetch(`${host.origin}/studio/api/draft`, {
+      method: "POST",
+      headers: { authorization, "content-type": "application/json" },
+      body: "x".repeat(PROJECT_BYTES + 1),
+    });
+    expect(response.status).toBe(422);
+    expect(await response.json()).toMatchObject({
+      code: "STUDIO_SOURCE_LIMIT",
+      message: expect.stringContaining("With this change, the project takes more than 4 MiB to send to Studio."),
+    });
   });
 
   it("takes a body of exactly the budget and refuses its content instead of its size", async () => {

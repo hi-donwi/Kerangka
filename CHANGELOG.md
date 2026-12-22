@@ -45,6 +45,12 @@ All notable changes to this project are documented here. The format follows
   invariant outside it applies to answers `501 UNSUPPORTED` and stores nothing, where it used to be
   accepted. The table in `sdk/go/README.md` says what is covered (ADR-0008).
 
+### Added
+- **Studio exports and imports a project as one file.** The toolbar has a button for each. Export
+  downloads the open sources, unsaved changes included. Import applies a bundle as one unsaved
+  change: Undo takes it back, only Save writes it, and files that are not in the bundle stay as they
+  are. A file that cannot be imported is refused with the reason.
+
 ### Changed
 - **A field an entity does not have is refused.** A create or an update that names one answers
   `422` with `UNKNOWN_FIELD`, and so does a filter or a sort with `400`. It used to be stored, or
@@ -124,6 +130,8 @@ All notable changes to this project are documented here. The format follows
 - **Studio says when a reload fails.** A reload that could not read the project showed nothing, and
   after a save conflict it reported the draft as discarded while the draft was still open. The
   message now gives the reason, says that the draft is still there, and offers Reload again.
+- **Studio answers a draft that is too large.** A change that took the project over 4 MiB closed the
+  connection, and the console said that Studio was not answering. The answer now names the limit.
 - **Studio names the limit a project is over.** Every size limit was answered with the same general
   text. The message now states the limit, and the model's own count or the file where there is one,
   and says what to do or what still works.

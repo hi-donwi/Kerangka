@@ -30,7 +30,7 @@ import { sourceRevision } from "./revision.js";
 import { saveSources } from "./save.js";
 import { runScenario } from "./scenario.js";
 import { exportBundle, parseImportedBundle } from "./export.js";
-import { projectLimit } from "./limits.js";
+import { fileLimit, projectLimit } from "./limits.js";
 import { EDITOR_BYTES, parseEditorPositions, readEditorState, saveEditorState } from "./editor-state.js";
 import { serveAsset } from "./assets.js";
 
@@ -56,25 +56,9 @@ function json(response: ServerResponse, status: number, value: unknown): void {
   response.end(body);
 }
 
-const DRAFT_BYTES = PROJECT_BYTES;
-const IMPORT_DISCARD_BYTES = 4 * PROJECT_BYTES;
+const DISCARD_BYTES = 4 * PROJECT_BYTES;
 const DRAFT_OPERATIONS = 32;
 const DRAFT_DEFINITION = 4096;
-
-async function readDraftBody(request: IncomingMessage): Promise<string> {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of request) {
-    const buffer = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
-    size += buffer.length;
-    if (size > DRAFT_BYTES) {
-      request.destroy();
-      throw new StudioError("STUDIO_DRAFT_REQUEST");
-    }
-    chunks.push(buffer);
-  }
-  return Buffer.concat(chunks).toString("utf8");
-}
 
 async function readScenarioBody(request: IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];
@@ -92,14 +76,14 @@ async function readScenarioBody(request: IncomingMessage): Promise<string> {
 }
 
 /**
- * Read an import body, capped at the project budget: an export is never larger than that, so
- * whatever this host exported it can also import.
+ * Read a body that carries sources, capped at the project budget: an export is never larger
+ * than that, so whatever this host exported it can also import.
  *
  * An oversized body is discarded rather than cut off. Closing the socket while the caller is
  * still sending would lose the answer, and the caller would see a network failure instead of
- * the reason. Past `IMPORT_DISCARD_BYTES` the connection is dropped after all.
+ * the reason. Past `DISCARD_BYTES` the connection is dropped after all.
  */
-async function readImportBody(request: IncomingMessage): Promise<string> {
+async function readSourcesBody(request: IncomingMessage, overBudget: StudioError): Promise<string> {
   let chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of request) {
@@ -107,12 +91,12 @@ async function readImportBody(request: IncomingMessage): Promise<string> {
     size += buffer.length;
     if (size <= PROJECT_BYTES) chunks.push(buffer);
     else chunks = [];
-    if (size > IMPORT_DISCARD_BYTES) {
+    if (size > DISCARD_BYTES) {
       request.destroy();
       break;
     }
   }
-  if (size > PROJECT_BYTES) throw new StudioError("STUDIO_IMPORT_LIMIT");
+  if (size > PROJECT_BYTES) throw overBudget;
   return Buffer.concat(chunks).toString("utf8");
 }
 
@@ -540,7 +524,8 @@ function parseTransition(entry: Record<string, unknown>): DraftOperation {
 function parseSourceMap(map: unknown, code: "STUDIO_DRAFT_REQUEST" | "STUDIO_SAVE_REQUEST"): Record<string, SourceText> {
   if (typeof map !== "object" || map === null || Array.isArray(map)) throw new StudioError(code);
   const entries = Object.entries(map as Record<string, unknown>);
-  if (entries.length < 1 || entries.length > SOURCE_COUNT) throw new StudioError(code);
+  if (entries.length < 1) throw new StudioError(code);
+  if (entries.length > SOURCE_COUNT) throw new StudioError(code, projectLimit("count").message);
   const sources: Record<string, SourceText> = Object.create(null) as Record<string, SourceText>;
   let total = 0;
   for (const [path, raw] of entries) {
@@ -548,9 +533,10 @@ function parseSourceMap(map: unknown, code: "STUDIO_DRAFT_REQUEST" | "STUDIO_SAV
     const source = raw as Record<string, unknown>;
     const { format, text } = source;
     if (format !== "json" && format !== "yaml") throw new StudioError(code);
-    if (typeof text !== "string" || Buffer.byteLength(text) > SOURCE_BYTES) throw new StudioError(code);
+    if (typeof text !== "string") throw new StudioError(code);
+    if (Buffer.byteLength(text) > SOURCE_BYTES) throw new StudioError(code, fileLimit(path).message);
     total += Buffer.byteLength(text);
-    if (total > PROJECT_BYTES) throw new StudioError(code);
+    if (total > PROJECT_BYTES) throw new StudioError(code, projectLimit("total").message);
     sources[path] = { format, text };
   }
   return sources;
@@ -707,7 +693,7 @@ export async function startStudio(options: StudioOptions): Promise<StudioHost> {
     return pending;
   };
   const handleDraft = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
-    const draftRequest = parseDraftRequest(await readDraftBody(request));
+    const draftRequest = parseDraftRequest(await readSourcesBody(request, projectLimit("request")));
     const snapshot = await project.read();
     if (draftRequest.expectedRevision !== snapshot.revision) {
       json(response, 409, {
@@ -831,9 +817,9 @@ export async function startStudio(options: StudioOptions): Promise<StudioHost> {
             json(response, 405, { code: "STUDIO_READ_ONLY", message: "Studio accepts POST for import only." });
             return;
           }
-          const body = await readImportBody(request);
+          const body = await readSourcesBody(request, new StudioError("STUDIO_IMPORT_LIMIT"));
           let value: unknown;
-          try { value = JSON.parse(body); } catch { throw new StudioError("STUDIO_DRAFT_REQUEST"); }
+          try { value = JSON.parse(body); } catch { value = undefined; }
           const imported = parseImportedBundle(value);
           json(response, 200, { entry: imported.entry, sources: imported.sources, imported: true });
           return;

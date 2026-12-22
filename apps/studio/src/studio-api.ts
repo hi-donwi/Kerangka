@@ -12,6 +12,12 @@ import type {
 
 export const studioBase = () => new URL(".", window.location.href).pathname;
 
+/** A request that got no answer, in words instead of the browser's own error. */
+const unanswered = (signal?: AbortSignal) => (error: unknown): never => {
+  if (signal?.aborted) throw error;
+  throw new Error("Studio is not answering. Check that the kerangka studio command is still running.");
+};
+
 async function post<T>(path: string, payload: unknown, token: string, signal?: AbortSignal): Promise<T> {
   const response = await fetch(`${studioBase()}${path}`, {
     method: "POST",
@@ -21,7 +27,7 @@ async function post<T>(path: string, payload: unknown, token: string, signal?: A
     credentials: "omit",
     cache: "no-store",
     referrerPolicy: "no-referrer",
-  });
+  }).catch(unanswered(signal));
   const body = await response.json().catch(() => null);
   if (!response.ok) {
     const message =
@@ -75,10 +81,7 @@ export async function readProject(token: string, signal: AbortSignal): Promise<S
     credentials: "omit",
     cache: "no-store",
     referrerPolicy: "no-referrer",
-  }).catch((error: unknown) => {
-    if (signal.aborted) throw error;
-    throw new Error("Studio is not answering. Check that the kerangka studio command is still running.");
-  });
+  }).catch(unanswered(signal));
   if (!response.ok) {
     const problem: unknown = await response.json();
     const message =
@@ -153,17 +156,7 @@ export function runScenarioRequest(
   return post<unknown>("api/scenario", payload, token, signal);
 }
 
-export async function exportBundleRequest(token: string): Promise<unknown> {
-  const response = await fetch(`${studioBase()}api/export`, {
-    headers: { Authorization: `Bearer ${token}` },
-    credentials: "omit",
-    cache: "no-store",
-    referrerPolicy: "no-referrer",
-  });
-  if (!response.ok) throw new Error("Export failed.");
-  return response.json();
-}
-
-export function importBundleRequest(token: string, bundle: unknown): Promise<unknown> {
-  return post<unknown>("api/import", bundle, token);
+/** Check a bundle file and read its sources. Nothing is written. */
+export function importBundleRequest(token: string, bundle: unknown): Promise<{ entry: string; sources: Record<string, SourceText> }> {
+  return post("api/import", bundle, token);
 }

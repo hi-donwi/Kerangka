@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import markUrl from "./mark.svg";
-import { AlertIcon, ApiIcon, BoltIcon, CloseIcon, DatabaseIcon, MapIcon, RedoIcon, SaveIcon, ScreenIcon, UndoIcon } from "./icons";
+import { AlertIcon, ApiIcon, BoltIcon, CloseIcon, DatabaseIcon, ExportIcon, ImportIcon, MapIcon, RedoIcon, SaveIcon, ScreenIcon, UndoIcon } from "./icons";
 import { readEndpoints } from "./model/endpoints";
 import { buildErd } from "./model/erd";
 import { readModel } from "./model/source";
+import { downloadBundle } from "./model/transfer";
 import { useLayout } from "./useLayout";
 import { useProject, type Notice, type Project } from "./useProject";
 import { LazyView } from "./lazy-part";
@@ -82,6 +83,7 @@ function Studio({ project }: { project: Project }) {
   const [tab, setTab] = useState<Tab>(FIRST_CANVAS);
   const [focus, setFocus] = useState<CanvasFocus>({});
   const [problemsOpen, setProblemsOpen] = useState(false);
+  const bundleInput = useRef<HTMLInputElement>(null);
 
   const entry = response.bundle.entry;
   const source = response.bundle.sources[entry];
@@ -190,6 +192,37 @@ function Studio({ project }: { project: Project }) {
             onClick={project.redo}
           >
             <RedoIcon />
+          </button>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="Import bundle"
+            title="Import a bundle as an unsaved change"
+            disabled={project.busy}
+            onClick={() => bundleInput.current?.click()}
+          >
+            <ImportIcon />
+          </button>
+          <input
+            ref={bundleInput}
+            type="file"
+            accept=".json,application/json"
+            hidden
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              // Cleared, or choosing the same file again would not be a change.
+              event.target.value = "";
+              if (file) void project.importBundle(file);
+            }}
+          />
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="Export bundle"
+            title="Download the open files as one bundle, unsaved changes included"
+            onClick={() => downloadBundle(response.bundle)}
+          >
+            <ExportIcon />
           </button>
           <button
             type="button"

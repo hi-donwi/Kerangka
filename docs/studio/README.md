@@ -27,6 +27,9 @@ The draft operations behind those edits are `addEntity`, `addEntityField`, `setE
 the compiler then checks the result; problems appear in the toolbar, and undo returns to
 the previous draft. Card positions are kept in the [editor layout](editor-layout.md).
 
+The toolbar also exports the open project as one bundle file, unsaved changes included, and imports
+such a file as an unsaved change. See [Studio local profile](read-only.md#source-and-inspection-boundaries).
+
 Known limits of this phase:
 
 - The test runner exercises transitions and actions only. The engine's scenario runner does
