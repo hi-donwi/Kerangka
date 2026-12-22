@@ -2,6 +2,7 @@
 package engine
 
 import (
+	"encoding"
 	"errors"
 	"fmt"
 	"math/big"
@@ -23,6 +24,8 @@ type ValidationError struct {
 	Field   string
 	Message string
 	Code    string
+	// ID is the rule or the invariant that the record does not hold to, and empty for a field.
+	ID string
 }
 
 // ExecutionResult holds state transition output.
@@ -366,7 +369,9 @@ func (e *ReferenceEngine) Compute(entityName string, record map[string]any) map[
 	return result
 }
 
-// Validate validates fields, rules, and invariants.
+// Validate validates fields, rules, and invariants, and reports every one that fails. A rule or an
+// invariant that this engine cannot evaluate is an error too, with the code RULE_UNSUPPORTED or
+// INVARIANT_UNSUPPORTED (see ValidationResult.Unsupported).
 func (e *ReferenceEngine) Validate(entityName string, record map[string]any) ValidationResult {
 	entity, ok := e.doc.Entities[entityName]
 	if !ok {
@@ -433,6 +438,20 @@ func (e *ReferenceEngine) Validate(entityName string, record map[string]any) Val
 			}
 		}
 	}
+
+	key := keyOf(entity)
+	switch record[key].(type) {
+	case bool, []any, map[string]any:
+		errs = append(errs, ValidationError{
+			Field:   key,
+			Message: fmt.Sprintf("Field '%s' is the key of the record and must be text or a number", key),
+			Code:    "TYPE_MISMATCH",
+		})
+	}
+
+	check := checker{engine: e, entityName: entityName, entity: entity, record: record}
+	errs = append(errs, check.rules(time.Now())...)
+	errs = append(errs, check.invariants()...)
 
 	return ValidationResult{Valid: len(errs) == 0, Errors: errs}
 }
@@ -796,11 +815,51 @@ func (e *ReferenceEngine) Transition(
 	}
 
 	finalRecord := e.Compute(entityName, nextRecord)
+
+	// The state a transition leads to holds to the invariants, or the record stays where it is.
+	broken := ValidationResult{Errors: checker{engine: e, entityName: entityName, entity: entity, record: finalRecord}.invariants()}
+	if len(broken.Errors) > 0 {
+		refusal := broken.Errors[0]
+		for _, err := range broken.Errors {
+			if err.Code == "INVARIANT_UNSUPPORTED" {
+				refusal = err
+				break
+			}
+		}
+		return ExecutionResult{OK: false, Error: refusal.Code, Message: refusal.Message}, nil
+	}
+
 	return ExecutionResult{
 		OK:     true,
 		Record: finalRecord,
 		Events: events,
 	}, nil
+}
+
+// keyOf is the property that holds the key of an entity's records.
+func keyOf(entity kir.Entity) string {
+	if entity.Key == "" {
+		return "id"
+	}
+	return entity.Key
+}
+
+// KeyText is the text a record is addressed by, given the value of its key: a string as it is, a
+// number in full, and what a driver has a type of its own for, such as a UUID, as it marshals. It
+// reports false for a value that cannot be a key.
+func KeyText(value any) (string, bool) {
+	switch v := value.(type) {
+	case string:
+		return v, true
+	case encoding.TextMarshaler:
+		text, err := v.MarshalText()
+		return string(text), err == nil
+	}
+	number, ok := toRat(value)
+	if !ok {
+		return "", false
+	}
+	return formatDecimal(number, -1), true
 }
 
 func toFloat(v any) (float64, bool) {
