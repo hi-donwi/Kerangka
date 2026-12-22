@@ -46,5 +46,6 @@ an empty model, a canvas with no cards, a selection with nothing to edit, and a 
 host each have explicit text. Draft state is always visible in the toolbar: the number of
 unsaved changes, undo and redo, the problem count, and a Save control that is disabled
 unless the host is writable and a draft exists. Leaving the page with unsaved changes asks
-first. A save that loses to an outside change opens a conflict panel that shows both
-versions and makes the author choose; nothing is overwritten silently.
+first, and so does Reload in the message about a file that changed on disk. A save that loses
+to an outside change opens a conflict panel that shows both versions and makes the author
+choose; nothing is overwritten silently.

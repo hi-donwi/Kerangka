@@ -5,7 +5,7 @@ import { readEndpoints } from "./model/endpoints";
 import { buildErd } from "./model/erd";
 import { readModel } from "./model/source";
 import { useLayout } from "./useLayout";
-import { useProject, type Project } from "./useProject";
+import { useProject, type Notice, type Project } from "./useProject";
 import { LazyView } from "./lazy-part";
 import { DiagnosticList, Tag } from "./ui";
 import { FIRST_CANVAS, canvases, type CanvasFocus } from "./views/canvases";
@@ -214,19 +214,7 @@ function Studio({ project }: { project: Project }) {
         </div>
       </header>
 
-      {project.notice ? (
-        <div className={`notice notice-${project.notice.tone}`} role={project.notice.tone === "error" ? "alert" : "status"}>
-          <span>{project.notice.text}</span>
-          {project.notice.tone === "error" && /Reload/.test(project.notice.text) ? (
-            <button type="button" className="button" onClick={project.reload}>
-              Reload
-            </button>
-          ) : null}
-          <button type="button" className="icon-button" aria-label="Dismiss" onClick={project.dismissNotice}>
-            <CloseIcon />
-          </button>
-        </div>
-      ) : null}
+      {project.notice ? <NoticeBar project={project} notice={project.notice} /> : null}
 
       {project.conflict ? <ConflictPanel project={project} /> : null}
 
@@ -251,6 +239,45 @@ function Studio({ project }: { project: Project }) {
           </aside>
         ) : null}
       </div>
+    </div>
+  );
+}
+
+function NoticeBar({ project, notice }: { project: Project; notice: NonNullable<Notice> }) {
+  const [question, setQuestion] = useState<"closed" | "open" | "declined">("closed");
+  const offersReload = notice.tone === "error" && /Reload/.test(notice.text);
+  // The draft exists only in this page, so a reload that would discard it asks first.
+  const asking = offersReload && question === "open" && project.pending > 0;
+  return (
+    <div className={`notice notice-${notice.tone}`} role={notice.tone === "error" ? "alert" : "status"}>
+      <span>{notice.text}</span>
+      {offersReload && !asking ? (
+        <button
+          type="button"
+          className="button"
+          autoFocus={question === "declined"}
+          onClick={() => (project.pending > 0 ? setQuestion("open") : project.reload())}
+        >
+          Reload
+        </button>
+      ) : null}
+      <button type="button" className="icon-button" aria-label="Dismiss" onClick={project.dismissNotice}>
+        <CloseIcon />
+      </button>
+      {asking ? (
+        <div className="notice-question" role="group" aria-label="Discard the draft?">
+          <p>
+            Reloading discards {project.pending} unsaved change{project.pending === 1 ? "" : "s"}.
+            {project.writable ? " Save instead to compare the draft with the file on disk." : ""}
+          </p>
+          <button type="button" className="button" autoFocus onClick={() => setQuestion("declined")}>
+            Keep my draft
+          </button>
+          <button type="button" className="button" onClick={project.reload}>
+            Discard and reload
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }

@@ -40,6 +40,20 @@ async function draftColumn(page: Page, name: string) {
   await expect(page.getByText("1 unsaved change", { exact: true })).toBeVisible();
 }
 
+async function addColumn(page: Page, name: string) {
+  const details = page.getByRole("complementary", { name: "Data details" });
+  const form = page.getByRole("form", { name: "Add a column to Request" });
+  if (!(await form.isVisible())) await details.getByRole("button", { name: "Add column" }).first().click();
+  await form.getByLabel("Column name").fill(name);
+  await form.getByRole("button", { name: "Add column" }).click();
+}
+
+async function changeOnDisk() {
+  const external = JSON.parse(model);
+  external.entities.Request.fields.external = "string";
+  await writeFile(join(root, "app.kerangka.json"), JSON.stringify(external, null, 2));
+}
+
 test("saves a drafted column to disk and starts a new history", async ({ page }) => {
   await draftColumn(page, "note");
   await page.getByRole("button", { name: "Save" }).click();
@@ -146,4 +160,60 @@ test("asks before a reload discards the draft, and stops asking once it is saved
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();
   expect(asked).toHaveLength(3);
   expect((await onDisk()).entities.Request.fields).not.toHaveProperty("other");
+});
+
+test("asks before Reload discards the draft after an outside change", async ({ page }) => {
+  await draftColumn(page, "note");
+  await changeOnDisk();
+  await addColumn(page, "other");
+  const notice = page.getByRole("alert").filter({ hasText: "The file changed on disk since it was opened." });
+  await expect(notice).toBeVisible();
+
+  let reads = 0;
+  page.on("request", (request) => {
+    if (request.url().endsWith("/api/project")) reads++;
+  });
+  const question = notice.getByRole("group", { name: "Discard the draft?" });
+  await notice.getByRole("button", { name: "Reload", exact: true }).click();
+  await expect(question).toContainText("Reloading discards 1 unsaved change.");
+  // A second click or Enter right after the first must not be the one that discards.
+  await expect(question.getByRole("button", { name: "Keep my draft" })).toBeFocused();
+  await question.getByRole("button", { name: "Keep my draft" }).click();
+  await expect(question).toHaveCount(0);
+  await expect(notice.getByRole("button", { name: "Reload", exact: true })).toBeFocused();
+  await expect(page.getByText("1 unsaved change", { exact: true })).toBeVisible();
+  expect(reads).toBe(0);
+
+  await notice.getByRole("button", { name: "Reload", exact: true }).click();
+  const reloaded = page.waitForResponse((response) => response.url().endsWith("/api/project"));
+  await question.getByRole("button", { name: "Discard and reload" }).click();
+  await reloaded;
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await expect(page.getByTestId("data-canvas").getByRole("button", { name: "Column external" })).toBeVisible();
+  await expect(page.getByTestId("data-canvas").getByRole("button", { name: "Column note" })).toHaveCount(0);
+});
+
+test("offers Save instead of Reload to compare the draft with the file on disk", async ({ page }) => {
+  await draftColumn(page, "note");
+  await changeOnDisk();
+  await addColumn(page, "other");
+  await page.getByRole("alert").getByRole("button", { name: "Reload", exact: true }).click();
+  await expect(page.getByRole("group", { name: "Discard the draft?" })).toContainText("Save instead to compare the draft with the file on disk.");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  const panel = page.getByRole("alertdialog", { name: "Revision conflict" });
+  await expect(panel).toContainText("Your draft");
+  await expect(panel).toContainText("File on disk");
+});
+
+test("reloads at once when there is no draft to lose", async ({ page }) => {
+  await page.goto(host.url);
+  await page.getByRole("navigation", { name: "Canvases" }).getByRole("button", { name: "Data" }).click();
+  await page.getByRole("list", { name: "Tables" }).getByRole("button", { name: "Table Request" }).click();
+  await changeOnDisk();
+  await addColumn(page, "note");
+  const reloaded = page.waitForResponse((response) => response.url().endsWith("/api/project"));
+  await page.getByRole("alert").getByRole("button", { name: "Reload", exact: true }).click();
+  await reloaded;
+  await expect(page.getByRole("group", { name: "Discard the draft?" })).toHaveCount(0);
+  await expect(page.getByTestId("data-canvas").getByRole("button", { name: "Column external" })).toBeVisible();
 });

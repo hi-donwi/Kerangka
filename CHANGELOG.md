@@ -89,6 +89,9 @@ All notable changes to this project are documented here. The format follows
 - **Studio asks before a reload discards unsaved changes.** A draft exists only in the open page,
   and reloading or closing it dropped the changes without a word. The browser now asks first
   while there are unsaved changes.
+- **Reload in Studio asks before it discards the draft.** When the file changed on disk during an
+  edit, the Reload button beside the message dropped the unsaved changes at once. It now says how
+  many it would discard and lets the author keep them. Without a draft it reloads as before.
 - **Studio names the right flag on a read-only session.** The Save button said to start Studio
   with `--writable`, which the CLI refuses. It now says `--studio-writable`.
 - **Studio imports every bundle it exports.** `POST /api/import` took at most 64 KiB and closed
