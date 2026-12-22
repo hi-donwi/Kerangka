@@ -2,20 +2,33 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"log"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/hi-donwi/kerangka/sdk/go/pkg/engine"
 	"github.com/hi-donwi/kerangka/sdk/go/pkg/kir"
 	"github.com/hi-donwi/kerangka/sdk/go/pkg/ports"
 )
 
+// DefaultMaxBodyBytes is the largest request body a server reads unless MaxBodyBytes says otherwise.
+const DefaultMaxBodyBytes = 1 << 20
+
 // Server is the HTTP server adapter running Kerangka engine and store.
 type Server struct {
+	// MaxBodyBytes is the largest request body the server reads; a larger one answers 413. Set it
+	// before the server takes requests. Zero is DefaultMaxBodyBytes.
+	MaxBodyBytes int64
+
 	doc    *kir.Document
 	engine *engine.ReferenceEngine
 	store  ports.StorePort
@@ -61,174 +74,146 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
-	entity := r.PathValue("entity")
-	if _, ok := s.doc.Entities[entity]; !ok {
-		writeProblem(w, http.StatusNotFound, "Entity Not Found", fmt.Sprintf("Unknown entity '%s'", entity))
-		return
-	}
-	if !s.authorizeRead(w, r, entity) {
+	entity, actor, ok := s.open(w, r)
+	if !ok || !s.authorizeRead(w, entity, actor) {
 		return
 	}
 
-	tenantID := r.Header.Get("X-Tenant-ID")
 	result, err := s.store.Find(r.Context(), entity, nil, ports.QueryOptions{
-		TenantID: tenantID,
+		TenantID: actor.TenantID,
 		Limit:    100,
 	})
 	if err != nil {
-		writeProblem(w, http.StatusInternalServerError, "Storage Error", err.Error())
+		fail(w, r, err)
 		return
 	}
 
 	for i, item := range result.Items {
+		// The page and the total of a store that does not keep tenants apart count records of
+		// others, so leaving those out would still not be the answer.
+		if !s.inTenant(entity, item, actor.TenantID) {
+			fail(w, r, errOtherTenant)
+			return
+		}
 		result.Items[i] = s.engine.EncodeRecord(entity, item)
 	}
 	writeJSON(w, http.StatusOK, result)
 }
 
 func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
-	entity := r.PathValue("entity")
-	id := r.PathValue("id")
-	if _, ok := s.doc.Entities[entity]; !ok {
-		writeProblem(w, http.StatusNotFound, "Entity Not Found", fmt.Sprintf("Unknown entity '%s'", entity))
+	entity, actor, ok := s.open(w, r)
+	if !ok || !s.authorizeRead(w, entity, actor) {
 		return
 	}
-	if !s.authorizeRead(w, r, entity) {
+	record, ok := s.load(w, r, entity, actor)
+	if !ok {
 		return
 	}
-
-	tenantID := r.Header.Get("X-Tenant-ID")
-	record, err := s.store.Get(r.Context(), entity, id, tenantID)
-	if err != nil || record == nil {
-		writeProblem(w, http.StatusNotFound, "Not Found", fmt.Sprintf("Record '%s' not found in entity '%s'", id, entity))
-		return
-	}
-
 	writeJSON(w, http.StatusOK, s.engine.EncodeRecord(entity, record))
 }
 
 func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
-	entity := r.PathValue("entity")
-	if _, ok := s.doc.Entities[entity]; !ok {
-		writeProblem(w, http.StatusNotFound, "Entity Not Found", fmt.Sprintf("Unknown entity '%s'", entity))
+	entity, actor, ok := s.open(w, r)
+	if !ok || !s.authorize(w, entity, "create", actor) {
 		return
 	}
-	if !s.authorize(w, r, entity, "create") {
-		return
-	}
-
-	var payload map[string]any
-	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
-		writeProblem(w, http.StatusBadRequest, "Invalid JSON", err.Error())
+	body, ok := s.readBody(w, r)
+	if !ok {
 		return
 	}
 
-	// Validate against invariants and rules
-	if valRes := s.engine.Validate(entity, payload); !valRes.Valid {
-		writeValidationProblem(w, valRes)
+	accepted := s.engine.AcceptWrite(entity, body, engine.WriteContext{TenantID: actor.TenantID})
+	if !accepted.OK {
+		writeRefusal(w, accepted)
+		return
+	}
+	if s.engine.IsTenantScoped(entity) {
+		accepted.Values[s.engine.TenantField(entity)] = actor.TenantID
+	}
+	record, ok := s.complete(w, entity, accepted.Values, actor, true)
+	if !ok {
 		return
 	}
 
-	// Compute defaults and derived fields
-	computed := s.engine.Compute(entity, payload)
-
-	tenantID := r.Header.Get("X-Tenant-ID")
-	created, err := s.store.Create(r.Context(), entity, computed, tenantID)
+	created, err := s.store.Create(r.Context(), entity, record, actor.TenantID)
+	if errors.Is(err, ports.ErrNotUnique) {
+		key := s.doc.Entities[entity].Key
+		if key == "" {
+			key = "id"
+		}
+		detail := fmt.Sprintf("Another record of '%s' already has this key", entity)
+		writeProblem(w, http.StatusConflict, "NOT_UNIQUE", "Not Unique", detail,
+			engine.ValidationError{Field: key, Code: "NOT_UNIQUE", Message: detail})
+		return
+	}
 	if err != nil {
-		writeProblem(w, http.StatusInternalServerError, "Storage Error", err.Error())
+		fail(w, r, err)
 		return
 	}
-
 	writeJSON(w, http.StatusCreated, s.engine.EncodeRecord(entity, created))
 }
 
 func (s *Server) handleUpdate(w http.ResponseWriter, r *http.Request) {
-	entity := r.PathValue("entity")
-	id := r.PathValue("id")
-	if _, ok := s.doc.Entities[entity]; !ok {
-		writeProblem(w, http.StatusNotFound, "Entity Not Found", fmt.Sprintf("Unknown entity '%s'", entity))
+	entity, actor, ok := s.open(w, r)
+	if !ok || !s.authorize(w, entity, "update", actor) {
+		return
+	}
+	body, ok := s.readBody(w, r)
+	if !ok {
+		return
+	}
+	existing, ok := s.load(w, r, entity, actor)
+	if !ok {
 		return
 	}
 
-	if !s.authorize(w, r, entity, "update") {
-		return
-	}
-
-	var patch map[string]any
-	if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
-		writeProblem(w, http.StatusBadRequest, "Invalid JSON", err.Error())
-		return
-	}
-
-	tenantID := r.Header.Get("X-Tenant-ID")
-	existing, err := s.store.Get(r.Context(), entity, id, tenantID)
-	if err != nil || existing == nil {
-		writeProblem(w, http.StatusNotFound, "Not Found", fmt.Sprintf("Record '%s' not found in entity '%s'", id, entity))
+	accepted := s.engine.AcceptWrite(entity, body, engine.WriteContext{Existing: existing, TenantID: actor.TenantID})
+	if !accepted.OK {
+		writeRefusal(w, accepted)
 		return
 	}
 
 	// The record as it will be stored is held to the same rules as a created one; an update
 	// used to be written without any validation.
-	merged := make(map[string]any, len(existing)+len(patch))
-	for k, v := range existing {
-		merged[k] = v
+	merged := cloneMap(existing)
+	for name, value := range accepted.Values {
+		merged[name] = value
 	}
-	for k, v := range patch {
-		merged[k] = v
-	}
-	if valRes := s.engine.Validate(entity, merged); !valRes.Valid {
-		writeValidationProblem(w, valRes)
+	record, ok := s.complete(w, entity, merged, actor, false)
+	if !ok {
 		return
 	}
-
-	updated, err := s.store.Update(r.Context(), entity, id, patch, tenantID)
-	if err != nil {
-		writeProblem(w, http.StatusNotFound, "Not Found", err.Error())
-		return
+	if updated, ok := s.save(w, r, entity, existing, record, actor); ok {
+		writeJSON(w, http.StatusOK, s.engine.EncodeRecord(entity, updated))
 	}
-
-	computed := s.engine.Compute(entity, updated)
-	writeJSON(w, http.StatusOK, s.engine.EncodeRecord(entity, computed))
 }
 
 func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
-	entity := r.PathValue("entity")
-	id := r.PathValue("id")
-	if _, ok := s.doc.Entities[entity]; !ok {
-		writeProblem(w, http.StatusNotFound, "Entity Not Found", fmt.Sprintf("Unknown entity '%s'", entity))
+	entity, actor, ok := s.open(w, r)
+	if !ok || !s.authorize(w, entity, "delete", actor) {
 		return
 	}
-	if !s.authorize(w, r, entity, "delete") {
+	if _, ok := s.load(w, r, entity, actor); !ok {
 		return
 	}
-
-	tenantID := r.Header.Get("X-Tenant-ID")
-	if err := s.store.Delete(r.Context(), entity, id, tenantID); err != nil {
-		writeProblem(w, http.StatusNotFound, "Not Found", err.Error())
+	if err := s.store.Delete(r.Context(), entity, r.PathValue("id"), actor.TenantID); err != nil {
+		failOrNotFound(w, r, err)
 		return
 	}
-
 	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) handleTransition(w http.ResponseWriter, r *http.Request) {
-	entity := r.PathValue("entity")
-	id := r.PathValue("id")
-	transition := r.PathValue("transition")
-
-	if _, ok := s.doc.Entities[entity]; !ok {
-		writeProblem(w, http.StatusNotFound, "Entity Not Found", fmt.Sprintf("Unknown entity '%s'", entity))
+	entity, actor, ok := s.open(w, r)
+	if !ok {
+		return
+	}
+	existing, ok := s.load(w, r, entity, actor)
+	if !ok {
 		return
 	}
 
-	tenantID := r.Header.Get("X-Tenant-ID")
-	existing, err := s.store.Get(r.Context(), entity, id, tenantID)
-	if err != nil || existing == nil {
-		writeProblem(w, http.StatusNotFound, "Not Found", fmt.Sprintf("Record '%s' not found", id))
-		return
-	}
-
-	result, err := s.engine.Transition(entity, existing, transition, actorRoles(r))
+	result, err := s.engine.Transition(entity, existing, r.PathValue("transition"), actor.Roles)
 	if err != nil || !result.OK {
 		status := http.StatusUnprocessableEntity
 		switch result.Error {
@@ -237,20 +222,129 @@ func (s *Server) handleTransition(w http.ResponseWriter, r *http.Request) {
 		case "GUARD_UNSUPPORTED":
 			status = http.StatusNotImplemented
 		}
-		writeProblem(w, status, "Transition Failed", result.Message)
+		detail := result.Message
+		if detail == "" && err != nil {
+			detail = err.Error()
+		}
+		writeProblem(w, status, result.Error, "Transition Failed", detail)
 		return
 	}
 
-	// Persist the transitioned state
-	if _, err := s.store.Update(r.Context(), entity, id, result.Record, tenantID); err != nil {
-		writeProblem(w, http.StatusInternalServerError, "Storage Error", err.Error())
-		return
+	record := s.engine.KeepSystemFields(entity, result.Record, actor, time.Now(), false)
+	if updated, ok := s.save(w, r, entity, existing, record, actor); ok {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"record": s.engine.EncodeRecord(entity, updated),
+			"events": result.Events,
+		})
 	}
+}
 
-	writeJSON(w, http.StatusOK, map[string]any{
-		"record": s.engine.EncodeRecord(entity, result.Record),
-		"events": result.Events,
-	})
+// open reads who asks for what. It writes the refusal and returns false for an entity the model
+// does not have, and for one that belongs to tenants when the request names none: without a tenant
+// to narrow by, it would reach the records of all of them.
+func (s *Server) open(w http.ResponseWriter, r *http.Request) (string, *engine.ActorContext, bool) {
+	entity := r.PathValue("entity")
+	if _, ok := s.doc.Entities[entity]; !ok {
+		writeProblem(w, http.StatusNotFound, "UNKNOWN_ENTITY", "Entity Not Found", fmt.Sprintf("Unknown entity '%s'", entity))
+		return "", nil, false
+	}
+	actor := &engine.ActorContext{
+		ID:       r.Header.Get("X-Actor-Id"),
+		TenantID: r.Header.Get("X-Tenant-ID"),
+		Roles:    actorRoles(r),
+	}
+	if actor.TenantID == "" && s.engine.IsTenantScoped(entity) {
+		writeProblem(w, http.StatusForbidden, "TENANT_REQUIRED", "Forbidden",
+			fmt.Sprintf("'%s' is tenant-scoped and the request established no tenant", entity))
+		return "", nil, false
+	}
+	return entity, actor, true
+}
+
+// readBody reads the request body as one JSON object, or writes the refusal and returns false.
+func (s *Server) readBody(w http.ResponseWriter, r *http.Request) (map[string]any, bool) {
+	limit := s.MaxBodyBytes
+	if limit <= 0 {
+		limit = DefaultMaxBodyBytes
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		writeProblem(w, http.StatusRequestEntityTooLarge, "PAYLOAD_TOO_LARGE", "Payload Too Large",
+			fmt.Sprintf("The request body is larger than %d bytes.", limit))
+		return nil, false
+	}
+	if err != nil {
+		writeProblem(w, http.StatusBadRequest, "INVALID_BODY", "Bad Request", "The request body could not be read.")
+		return nil, false
+	}
+	var value any
+	if err := json.Unmarshal(raw, &value); err != nil {
+		writeProblem(w, http.StatusBadRequest, "INVALID_JSON", "Bad Request", "The request body is not valid JSON.")
+		return nil, false
+	}
+	body, ok := value.(map[string]any)
+	if !ok {
+		writeProblem(w, http.StatusBadRequest, "INVALID_BODY", "Bad Request", "The request body must be a JSON object.")
+	}
+	return body, ok
+}
+
+// load is the record of the request's path, when it exists in the caller's tenant.
+func (s *Server) load(w http.ResponseWriter, r *http.Request, entity string, actor *engine.ActorContext) (map[string]any, bool) {
+	record, err := s.store.Get(r.Context(), entity, r.PathValue("id"), actor.TenantID)
+	if err != nil {
+		failOrNotFound(w, r, err)
+		return nil, false
+	}
+	if record != nil && !s.inTenant(entity, record, actor.TenantID) {
+		logFailure(r, errOtherTenant)
+		record = nil
+	}
+	if record == nil {
+		writeNotFound(w, r)
+		return nil, false
+	}
+	return record, true
+}
+
+var errOtherTenant = errors.New("the store returned a record that does not carry the tenant it was asked for (see ports.StorePort)")
+
+// inTenant checks the store: a record of a tenant-scoped entity that does not carry the caller's
+// tenant is not answered, whatever the store made of the tenant it was given.
+func (s *Server) inTenant(entity string, record map[string]any, tenantID string) bool {
+	if !s.engine.IsTenantScoped(entity) {
+		return true
+	}
+	owner := record[s.engine.TenantField(entity)]
+	return owner != nil && fmt.Sprint(owner) == tenantID
+}
+
+// complete adds what the server sets itself to a record, and checks the record as it will be
+// stored. It writes the refusal and returns false when the record is not valid.
+func (s *Server) complete(w http.ResponseWriter, entity string, record map[string]any, actor *engine.ActorContext, creating bool) (map[string]any, bool) {
+	record = s.engine.Compute(entity, s.engine.KeepSystemFields(entity, record, actor, time.Now(), creating))
+	if result := s.engine.Validate(entity, record); !result.Valid {
+		writeProblem(w, http.StatusUnprocessableEntity, "INPUT_INVALID", "Validation Failed",
+			"One or more validation constraints were violated", result.Errors...)
+		return nil, false
+	}
+	return record, true
+}
+
+// save writes what differs between the record as it was read and as it is to be, so that it does
+// not undo what another request, such as a transition, stored in between.
+func (s *Server) save(w http.ResponseWriter, r *http.Request, entity string, existing, record map[string]any, actor *engine.ActorContext) (map[string]any, bool) {
+	changes := s.engine.Changes(entity, existing, record)
+	if len(changes) == 0 {
+		return existing, true
+	}
+	updated, err := s.store.Update(r.Context(), entity, r.PathValue("id"), changes, actor.TenantID)
+	if err != nil {
+		failOrNotFound(w, r, err)
+		return nil, false
+	}
+	return updated, true
 }
 
 // actorRoles reads the caller's roles from X-Actor-Roles, as the TypeScript adapter does.
@@ -268,49 +362,64 @@ func actorRoles(r *http.Request) []string {
 
 // authorize writes the refusal and returns false when the caller may not perform the
 // operation: 403 when it is denied, 501 when deciding needs what this engine cannot do yet.
-func (s *Server) authorize(w http.ResponseWriter, r *http.Request, entity, operation string) bool {
-	decision := s.engine.Authorize(entity, operation, actorRoles(r))
+func (s *Server) authorize(w http.ResponseWriter, entity, operation string, actor *engine.ActorContext) bool {
+	decision := s.engine.Authorize(entity, operation, actor.Roles)
 	if decision.Allowed {
 		return true
 	}
 	if decision.Code == "UNSUPPORTED" {
-		writeProblem(w, http.StatusNotImplemented, "Not Supported By This Engine", decision.Reason)
+		writeProblem(w, http.StatusNotImplemented, "UNSUPPORTED", "Not Supported By This Engine", decision.Reason)
 		return false
 	}
-	writeProblem(w, http.StatusForbidden, "Permission Denied", decision.Reason)
+	writeProblem(w, http.StatusForbidden, "PERMISSION_DENIED", "Permission Denied", decision.Reason)
 	return false
 }
 
 // authorizeRead adds the read filter to the read permission: a filter this engine cannot apply
 // refuses the read, because skipping it would return every row (ADR-0040).
-func (s *Server) authorizeRead(w http.ResponseWriter, r *http.Request, entity string) bool {
-	if !s.authorize(w, r, entity, "read") {
+func (s *Server) authorizeRead(w http.ResponseWriter, entity string, actor *engine.ActorContext) bool {
+	if !s.authorize(w, entity, "read", actor) {
 		return false
 	}
 	if s.engine.HasReadFilter(entity) {
-		writeProblem(w, http.StatusNotImplemented, "Not Supported By This Engine",
+		writeProblem(w, http.StatusNotImplemented, "UNSUPPORTED", "Not Supported By This Engine",
 			fmt.Sprintf("'%s' declares a readFilter, which this engine cannot apply yet", entity))
 		return false
 	}
 	return true
 }
 
-func writeValidationProblem(w http.ResponseWriter, valRes engine.ValidationResult) {
-	invalidParams := make([]map[string]any, len(valRes.Errors))
-	for i, e := range valRes.Errors {
-		invalidParams[i] = map[string]any{
-			"name":   e.Field,
-			"reason": e.Message,
-			"code":   e.Code,
-		}
+// writeRefusal answers a write that sets what its caller cannot set (ADR-0056).
+func writeRefusal(w http.ResponseWriter, refusal engine.WriteDecision) {
+	if refusal.Code == "PERMISSION_DENIED" {
+		writeProblem(w, http.StatusForbidden, refusal.Code, "Permission Denied", refusal.Reason)
+		return
 	}
-	writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
-		"type":           "https://kerangka.dev/errors/validation-error",
-		"title":          "Validation Failed",
-		"status":         http.StatusUnprocessableEntity,
-		"detail":         "One or more validation constraints were violated",
-		"invalid-params": invalidParams,
-	})
+	writeProblem(w, http.StatusUnprocessableEntity, refusal.Code, "Validation Failed", refusal.Reason, refusal.Errors...)
+}
+
+func writeNotFound(w http.ResponseWriter, r *http.Request) {
+	writeProblem(w, http.StatusNotFound, "NOT_FOUND", "Not Found",
+		fmt.Sprintf("Record '%s' not found in entity '%s'", r.PathValue("id"), r.PathValue("entity")))
+}
+
+// fail answers a failure of the store. Its message may hold a connection string, a path, or a
+// fragment of SQL: the operator is told, the caller is not.
+func fail(w http.ResponseWriter, r *http.Request, err error) {
+	logFailure(r, err)
+	writeProblem(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Internal Server Error", "The request could not be completed.")
+}
+
+func failOrNotFound(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, ports.ErrNotFound) {
+		writeNotFound(w, r)
+		return
+	}
+	fail(w, r, err)
+}
+
+func logFailure(r *http.Request, err error) {
+	log.Printf("[ERROR] %s %q: %v", r.Method, r.URL.Path, err)
 }
 
 func writeJSON(w http.ResponseWriter, status int, data any) {
@@ -319,53 +428,85 @@ func writeJSON(w http.ResponseWriter, status int, data any) {
 	_ = json.NewEncoder(w).Encode(data)
 }
 
-func writeProblem(w http.ResponseWriter, status int, title, detail string) {
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"type":   "https://kerangka.dev/errors/problem",
+// writeProblem answers with an RFC 9457 problem that carries a code of spec/semantics/errors.md,
+// and one entry in `errors` for each field that is at fault, in the order that document asks for.
+func writeProblem(w http.ResponseWriter, status int, code, title, detail string, errs ...engine.ValidationError) {
+	problem := map[string]any{
+		"type":   "https://kerangka.dev/errors/" + code,
 		"title":  title,
 		"status": status,
 		"detail": detail,
-	})
+		"code":   code,
+	}
+	if len(errs) > 0 {
+		errs = slices.Clone(errs)
+		slices.SortFunc(errs, func(a, b engine.ValidationError) int {
+			return cmp.Or(cmp.Compare(a.Field, b.Field), cmp.Compare(a.Code, b.Code))
+		})
+		fields := make([]map[string]any, len(errs))
+		// The same list under the names this server gave it before it had `errors`.
+		params := make([]map[string]any, len(errs))
+		for i, e := range errs {
+			fields[i] = map[string]any{"field": e.Field, "code": e.Code, "message": e.Message}
+			params[i] = map[string]any{"name": e.Field, "code": e.Code, "reason": e.Message}
+		}
+		problem["errors"] = fields
+		problem["invalid-params"] = params
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(problem)
 }
 
-// MemoryStore is an in-memory thread-safe implementation of ports.StorePort.
+// MemoryStore is an in-memory thread-safe implementation of ports.StorePort. A record created with
+// a tenant is found, changed and deleted only in that tenant, or by a call that names none; one
+// created without a tenant belongs to no one, and every call reaches it.
 type MemoryStore struct {
 	mu   sync.RWMutex
-	data map[string]map[string]map[string]any // entity -> id -> record
+	data map[string]map[string]storedRecord // entity -> id -> record
+	// generated is the last number handed out as a key, by entity, so that the key of a deleted
+	// record is not handed out again.
+	generated map[string]int
+}
+
+type storedRecord struct {
+	tenantID string
+	values   map[string]any
+}
+
+func (r storedRecord) reachableFrom(tenantID string) bool {
+	return r.tenantID == "" || tenantID == "" || r.tenantID == tenantID
 }
 
 // NewMemoryStore creates a thread-safe in-memory store.
 func NewMemoryStore() *MemoryStore {
 	return &MemoryStore{
-		data: make(map[string]map[string]map[string]any),
+		data:      make(map[string]map[string]storedRecord),
+		generated: make(map[string]int),
 	}
 }
 
+// Get implements ports.StorePort.
 func (m *MemoryStore) Get(ctx context.Context, entityName string, id string, tenantID string) (map[string]any, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	entityData, ok := m.data[entityName]
-	if !ok {
+	record, ok := m.data[entityName][id]
+	if !ok || !record.reachableFrom(tenantID) {
 		return nil, nil
 	}
-	record, ok := entityData[id]
-	if !ok {
-		return nil, nil
-	}
-	return cloneMap(record), nil
+	return cloneMap(record.values), nil
 }
 
+// Find implements ports.StorePort.
 func (m *MemoryStore) Find(ctx context.Context, entityName string, filter map[string]any, opts ports.QueryOptions) (*ports.QueryResult[map[string]any], error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
 	var items []map[string]any
-	if entityData, ok := m.data[entityName]; ok {
-		for _, rec := range entityData {
-			items = append(items, cloneMap(rec))
+	for _, record := range m.data[entityName] {
+		if record.reachableFrom(opts.TenantID) {
+			items = append(items, cloneMap(record.values))
 		}
 	}
 	return &ports.QueryResult[map[string]any]{
@@ -375,54 +516,71 @@ func (m *MemoryStore) Find(ctx context.Context, entityName string, filter map[st
 	}, nil
 }
 
+// Create implements ports.StorePort.
 func (m *MemoryStore) Create(ctx context.Context, entityName string, record map[string]any, tenantID string) (map[string]any, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	if _, ok := m.data[entityName]; !ok {
-		m.data[entityName] = make(map[string]map[string]any)
+	records, ok := m.data[entityName]
+	if !ok {
+		records = make(map[string]storedRecord)
+		m.data[entityName] = records
 	}
 
-	id, _ := record["id"].(string)
+	values := cloneMap(record)
+	id, _ := values["id"].(string)
 	if id == "" {
-		id = fmt.Sprintf("rec-%d", len(m.data[entityName])+1)
-		record["id"] = id
+		id = m.nextID(entityName)
+		values["id"] = id
+	}
+	if _, taken := records[id]; taken {
+		return nil, ports.ErrNotUnique
 	}
 
-	m.data[entityName][id] = cloneMap(record)
-	return cloneMap(record), nil
+	records[id] = storedRecord{tenantID: tenantID, values: values}
+	return cloneMap(values), nil
 }
 
+// nextID is the first key after every one handed out before that no record has.
+func (m *MemoryStore) nextID(entityName string) string {
+	for {
+		m.generated[entityName]++
+		id := fmt.Sprintf("rec-%d", m.generated[entityName])
+		if _, taken := m.data[entityName][id]; !taken {
+			return id
+		}
+	}
+}
+
+// Update implements ports.StorePort.
 func (m *MemoryStore) Update(ctx context.Context, entityName string, id string, patch map[string]any, tenantID string) (map[string]any, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	entityData, ok := m.data[entityName]
-	if !ok {
-		return nil, fmt.Errorf("entity '%s' not found", entityName)
+	record, ok := m.data[entityName][id]
+	if !ok || !record.reachableFrom(tenantID) {
+		return nil, ports.ErrNotFound
 	}
-	record, ok := entityData[id]
-	if !ok {
-		return nil, fmt.Errorf("record '%s' not found", id)
-	}
-
 	for k, v := range patch {
-		record[k] = v
+		record.values[k] = v
 	}
-	entityData[id] = record
-	return cloneMap(record), nil
+	return cloneMap(record.values), nil
 }
 
+// Delete implements ports.StorePort.
 func (m *MemoryStore) Delete(ctx context.Context, entityName string, id string, tenantID string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	if entityData, ok := m.data[entityName]; ok {
-		delete(entityData, id)
+	record, ok := m.data[entityName][id]
+	if !ok || !record.reachableFrom(tenantID) {
+		return ports.ErrNotFound
 	}
+	delete(m.data[entityName], id)
 	return nil
 }
 
+// Transaction implements ports.StorePort.
 func (m *MemoryStore) Transaction(ctx context.Context, fn func(txStore ports.StorePort) error) error {
 	return fn(m)
 }

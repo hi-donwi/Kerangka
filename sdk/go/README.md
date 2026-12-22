@@ -28,8 +28,17 @@ subset is refused rather than skipped, because skipping would grant what the mod
 | A transition guard outside that subset (`today()`, `sum`, a call) | `GUARD_UNSUPPORTED`; the server answers 501 |
 | A role-map permission with a condition (`"billing": "status == 'draft'"`) | 501 for that caller; roles mapped to `true` and role lists are enforced |
 | A `readFilter` | Reads of that entity answer 501 |
+| A computed field with an expression it does not compute | Left empty; a value the caller sends for it is ignored |
 
 Run models that need the rest through the reference engine (`kerangka serve`) until it lands.
+
+## Tenants and custom stores
+
+A tenant-scoped entity is served only in the tenant of `X-Tenant-ID`; without one the answer is
+`403 TENANT_REQUIRED`. A custom `ports.StorePort` receives that tenant with every call and must keep
+tenants apart. The server checks it: a record that does not carry the caller's tenant is not served.
+Return `ports.ErrNotFound` and `ports.ErrNotUnique` where they apply; any other error is logged and
+answered as `500` without its text.
 
 ## Usage
 
