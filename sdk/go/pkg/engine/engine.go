@@ -4,6 +4,7 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"math/big"
 	"strconv"
 	"strings"
 	"time"
@@ -52,7 +53,8 @@ func New(doc *kir.Document) *ReferenceEngine {
 	return &ReferenceEngine{doc: doc}
 }
 
-// DecodeRecord decodes decimal wire strings to float64 recursively by declared field types.
+// DecodeRecord decodes decimal wire strings recursively by declared field types: to a float64 where
+// that holds the value exactly, and to a Decimal, which marshals as its wire string, where it does not.
 func (e *ReferenceEngine) DecodeRecord(entityName string, record map[string]any) map[string]any {
 	if record == nil {
 		return nil
@@ -108,7 +110,7 @@ func (e *ReferenceEngine) decodeValue(def any, val any, depth int) any {
 		if s, ok := val.(string); ok {
 			trimmed := strings.TrimSpace(s)
 			if decimalWireRegex.MatchString(trimmed) {
-				if num, err := strconv.ParseFloat(trimmed, 64); err == nil {
+				if num, ok := exactDecimal(trimmed); ok {
 					return num
 				}
 			}
@@ -189,7 +191,7 @@ func (e *ReferenceEngine) encodeValue(def any, val any, depth int) any {
 	if typeName == "decimal" {
 		// A number becomes its wire string at the declared scale; a value that is already a
 		// wire string (or anything Validate would refuse) is left exactly as it is.
-		if num, ok := toFloat(val); ok {
+		if num, ok := toRat(val); ok {
 			return formatDecimal(num, decimalScale(def))
 		}
 		return val
@@ -254,12 +256,6 @@ func decimalScale(def any) int {
 	return scale
 }
 
-func formatDecimal(num float64, scale int) string {
-	if scale < 0 {
-		return strconv.FormatFloat(num, 'f', -1, 64)
-	}
-	return strconv.FormatFloat(num, 'f', scale, 64)
-}
 func (e *ReferenceEngine) Compute(entityName string, record map[string]any) map[string]any {
 	record = e.DecodeRecord(entityName, record)
 	result := make(map[string]any, len(record))
@@ -330,15 +326,17 @@ func (e *ReferenceEngine) Compute(entityName string, record map[string]any) map[
 						if refArg, ok := args[0].(map[string]any); ok && refArg["type"] == "ref" {
 							collectionKey, _ := refArg["name"].(string)
 							if lines, ok := result[collectionKey].([]any); ok {
-								var total float64
+								total := new(big.Rat)
 								for _, line := range lines {
 									if lineMap, ok := line.(map[string]any); ok {
-										qty, _ := toFloat(lineMap["qty"])
-										price, _ := toFloat(lineMap["unitPrice"])
-										total += qty * price
+										qty, okQty := toRat(lineMap["qty"])
+										price, okPrice := toRat(lineMap["unitPrice"])
+										if okQty && okPrice {
+											total.Add(total, new(big.Rat).Mul(qty, price))
+										}
 									}
 								}
-								result[fieldName] = total
+								result[fieldName] = fromRat(total)
 							}
 						}
 					}
@@ -404,7 +402,7 @@ func (e *ReferenceEngine) Validate(entityName string, record map[string]any) Val
 
 		tName := strings.ToLower(fieldTypeName(rawDef))
 		if tName == "decimal" && val != nil {
-			if _, ok := toFloat(val); !ok {
+			if _, ok := toRat(val); !ok {
 				errs = append(errs, ValidationError{
 					Field:   fieldName,
 					Message: fmt.Sprintf("Field '%s' must be a decimal number, such as \"12.50\"", fieldName),

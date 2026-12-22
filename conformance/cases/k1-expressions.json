@@ -634,6 +634,36 @@
         "context": { "closedStatuses": ["paid", "void", "refunded"] }
       },
       "expect": { "value": true }
+    },
+    {
+      "id": "expr-exact-decimal-multiply",
+      "description": "A product with more digits than a binary float holds keeps every digit, and is given here as its wire string",
+      "input": { "expr": "123456789012345.67 * 3" },
+      "expect": { "value": "370370367037037.01" }
+    },
+    {
+      "id": "expr-round-half-even-down",
+      "description": "A value halfway between two rounds to the even one, here the lower",
+      "input": { "expr": "round(1.50 * 0.35, 2)" },
+      "expect": { "value": 0.52 }
+    },
+    {
+      "id": "expr-round-half-even-up",
+      "description": "A value halfway between two rounds to the even one, here the higher",
+      "input": { "expr": "round(0.535, 2)" },
+      "expect": { "value": 0.54 }
+    },
+    {
+      "id": "expr-round-half-even-negative",
+      "description": "A negative value halfway between two rounds to the even one as well",
+      "input": { "expr": "round(-2.5, 0)" },
+      "expect": { "value": -2 }
+    },
+    {
+      "id": "expr-exact-decimal-compare",
+      "description": "Two decimals that a binary float would make equal are not equal",
+      "input": { "expr": "9007199254740992 + 1.01 > 9007199254740992 + 1" },
+      "expect": { "value": true }
     }
   ]
 }

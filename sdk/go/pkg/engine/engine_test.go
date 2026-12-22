@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/hi-donwi/kerangka/sdk/go/pkg/kir"
@@ -611,5 +612,72 @@ func TestBuiltInFunctions(t *testing.T) {
 	}
 	if eval([]any{"coalesce", nil, nil, "first"}) != "first" {
 		t.Fatalf("coalesce failed")
+	}
+}
+
+// Decimals are exact and round HALF_EVEN (spec/semantics/numbers.md, ADR-0057).
+func TestDecimalsAreExact(t *testing.T) {
+	eng := New(&kir.Document{Entities: map[string]kir.Entity{"Order": {Fields: map[string]any{
+		"limit": map[string]any{"type": "decimal", "precision": float64(20), "scale": float64(2)},
+		"lines": map[string]any{"type": "list", "element": map[string]any{"type": "json"}},
+		"total": map[string]any{
+			"type": "decimal", "scale": float64(2),
+			"compute": map[string]any{"type": "call", "func": "sum", "args": []any{map[string]any{"type": "ref", "name": "lines"}}},
+		},
+	}}}})
+
+	decoded := eng.DecodeRecord("Order", map[string]any{"limit": "9007199254740993.01"})
+	if decoded["limit"] != Decimal("9007199254740993.01") {
+		t.Fatalf("expected every digit, got %v", decoded["limit"])
+	}
+	if text, _ := json.Marshal(decoded); string(text) != `{"limit":"9007199254740993.01"}` {
+		t.Fatalf("expected the wire string, got %s", text)
+	}
+	if eng.DecodeRecord("Order", map[string]any{"limit": "150.00"})["limit"] != 150.0 {
+		t.Fatalf("a decimal a float64 holds is a float64")
+	}
+	if eng.Validate("Order", map[string]any{"limit": "12345678901234567890123456789.01"}).Valid {
+		t.Fatalf("more than 28 digits is no decimal")
+	}
+
+	for wire, expected := range map[any]string{0.525: "0.52", 0.165: "0.16", 0.005: "0.00", 2.675: "2.68", -0.001: "0.00", Decimal("9007199254740993.015"): "9007199254740993.02"} {
+		if got := eng.EncodeRecord("Order", map[string]any{"limit": wire})["limit"]; got != expected {
+			t.Errorf("%v at scale 2: expected %s, got %v", wire, expected, got)
+		}
+	}
+
+	lines := []any{}
+	for i := 0; i < 1000; i++ {
+		lines = append(lines, map[string]any{"qty": 1.0, "unitPrice": 0.1})
+	}
+	if total := eng.Compute("Order", map[string]any{"lines": lines})["total"]; total != 100.0 {
+		t.Errorf("expected a thousand tenths to be 100, got %v", total)
+	}
+
+	record := map[string]any{"a": Decimal("9007199254740993.01"), "b": Decimal("-9007199254740993.02")}
+	get := func(name string) []any { return []any{"get", name} }
+	for _, tc := range []struct {
+		expression []any
+		expected   any
+	}{
+		{[]any{"round", 2.5, 0.0}, 2.0},
+		{[]any{"round", 2.565, 2.0}, 2.56},
+		{[]any{"round", -3.5}, -4.0},
+		{[]any{"round", 1350.0, -2.0}, 1400.0},
+		{[]any{"round", get("a"), 1.0}, Decimal("9007199254740993")},
+		{[]any{"round", get("a"), 400000000.0}, Decimal("9007199254740993.01")},
+		{[]any{"round", get("a"), -400000000.0}, 0.0},
+		{[]any{"abs", get("b")}, Decimal("9007199254740993.02")},
+		{[]any{"ceil", get("a")}, 9007199254740994.0},
+		{[]any{"floor", get("b")}, -9007199254740994.0},
+		{[]any{"ceil", -1.5}, -1.0},
+		{[]any{"max", get("a"), 5.0}, Decimal("9007199254740993.01")},
+		{[]any{">", get("a"), 9007199254740992.0}, true},
+		{[]any{"==", get("a"), get("b")}, false},
+	} {
+		outcome := evalNode(tc.expression, record, nil)
+		if !outcome.Supported || outcome.Value != tc.expected {
+			t.Errorf("%v: expected %v, got %v", tc.expression, tc.expected, outcome.Value)
+		}
 	}
 }

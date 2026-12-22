@@ -68,7 +68,7 @@ describe("pushing a comparison into SQL", () => {
   });
 
   it("pushes equality only through the declared field type", () => {
-    expect(clauses(["==", get("price"), 9007199254740992])).toEqual(["price::double precision = $1"]);
+    expect(clauses(["==", get("price"), 9007199254740992])).toEqual(["price = $1"]);
     expect(clauses(["==", get("label"), "exact"])).toEqual(['label COLLATE "C" = $1']);
     expect(clauses(["==", get("active"), false])).toEqual(["active = $1"]);
     expect(clauses(["==", get("price"), "20.00"])).toEqual([]);
@@ -76,7 +76,7 @@ describe("pushing a comparison into SQL", () => {
   });
 
   it("pushes decimal, float, and boolean comparisons in their typed value domains", () => {
-    expect(clauses([">", get("price"), 20])).toEqual(["price::double precision > $1"]);
+    expect(clauses([">", get("price"), 20])).toEqual(["price > $1"]);
     expect(clauses(["<=", get("ratio"), 0.5])).toEqual(["ratio <= $1"]);
     expect(clauses([">=", get("active"), false])).toEqual(["active >= $1"]);
     expect(clauses(["!=", get("active"), true])).toEqual(["active <> $1"]);
@@ -231,7 +231,7 @@ describe("a denied equality and a literal list push down (ADR-0041)", () => {
   });
 
   it("pushes decimal and float membership with numeric literals", () => {
-    expect(clauses(["in", get("price"), [20, 100]])).toEqual(["price::double precision IN ($1, $2)"]);
+    expect(clauses(["in", get("price"), [20, 100]])).toEqual(["price IN ($1, $2)"]);
     expect(clauses(["in", get("ratio"), [0.25, 0.5]])).toEqual(["ratio IN ($1, $2)"]);
   });
 

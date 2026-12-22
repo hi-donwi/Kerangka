@@ -1,4 +1,4 @@
-import 'dart:math' as math;
+import 'decimal.dart';
 
 /// Subset of the K1 evaluator (spec/semantics/expressions.md, ADR-0008, ADR-0040, ADR-0044).
 ///
@@ -106,8 +106,9 @@ EvalOutcome evalCall(
     final res = evalNode(args[0], record, actor);
     if (!res.supported) return res;
     if (res.value == null) return const EvalOutcome.supported(null);
-    if (res.value is num) return EvalOutcome.supported((res.value as num).abs());
-    return const EvalOutcome.unsupported();
+    final number = Decimal.of(res.value);
+    if (number == null) return const EvalOutcome.unsupported();
+    return EvalOutcome.supported(number.abs().held);
   }
 
   if (op == 'round') {
@@ -115,15 +116,15 @@ EvalOutcome evalCall(
     final res = evalNode(args[0], record, actor);
     if (!res.supported) return res;
     if (res.value == null) return const EvalOutcome.supported(null);
-    if (res.value is! num) return const EvalOutcome.unsupported();
+    final number = Decimal.of(res.value);
+    if (number == null) return const EvalOutcome.unsupported();
     var decimals = 0;
     if (args.length == 2) {
       final decRes = evalNode(args[1], record, actor);
       if (!decRes.supported) return decRes;
       if (decRes.value is num) decimals = (decRes.value as num).toInt();
     }
-    final factor = math.pow(10, decimals);
-    return EvalOutcome.supported(((res.value as num) * factor).round() / factor);
+    return EvalOutcome.supported(number.round(decimals).held);
   }
 
   if (op == 'ceil' || op == 'floor') {
@@ -131,11 +132,9 @@ EvalOutcome evalCall(
     final res = evalNode(args[0], record, actor);
     if (!res.supported) return res;
     if (res.value == null) return const EvalOutcome.supported(null);
-    if (res.value is num) {
-      final n = res.value as num;
-      return EvalOutcome.supported(op == 'ceil' ? n.ceil() : n.floor());
-    }
-    return const EvalOutcome.unsupported();
+    final number = Decimal.of(res.value);
+    if (number == null) return const EvalOutcome.unsupported();
+    return EvalOutcome.supported((op == 'ceil' ? number.ceil() : number.floor()).held);
   }
 
   if (op == 'min' || op == 'max') {
@@ -145,12 +144,9 @@ EvalOutcome evalCall(
     final b = evalNode(args[1], record, actor);
     if (!b.supported) return b;
     if (a.value == null || b.value == null) return const EvalOutcome.supported(null);
-    if (a.value is num && b.value is num) {
-      final aNum = a.value as num;
-      final bNum = b.value as num;
-      return EvalOutcome.supported(op == 'min' ? math.min(aNum, bNum) : math.max(aNum, bNum));
-    }
-    return const EvalOutcome.unsupported();
+    final order = compareNumeric(a.value, b.value);
+    if (order == null) return const EvalOutcome.unsupported();
+    return (op == 'min' ? order <= 0 : order >= 0) ? a : b;
   }
 
   if (op == 'lower' || op == 'upper' || op == 'trim') {
@@ -224,7 +220,9 @@ EvalOutcome evalCall(
     final list = evalNode(args[1], record, actor);
     if (!list.supported) return list;
     if (item.value == null || list.value == null) return const EvalOutcome.supported(false);
-    if (list.value is List) return EvalOutcome.supported((list.value as List).contains(item.value));
+    if (list.value is List) {
+      return EvalOutcome.supported((list.value as List).any((entry) => sameValue(entry, item.value)));
+    }
     return const EvalOutcome.supported(false);
   }
 
@@ -349,22 +347,16 @@ bool compare(String op, Object? left, Object? right) {
   if (op == '==' || op == 'eq') {
     if (left == null && right == null) return true;
     if (left == null || right == null) return false;
-    final ln = asNum(left);
-    final rn = asNum(right);
-    if (ln != null && rn != null) return ln == rn;
-    return left == right;
+    return sameValue(left, right);
   }
   if (op == '!=' || op == 'neq') {
     if (left == null && right == null) return false;
     if (left == null || right == null) return true;
-    final ln = asNum(left);
-    final rn = asNum(right);
-    if (ln != null && rn != null) return ln != rn;
-    return left != right;
+    return !sameValue(left, right);
   }
   if (left == null || right == null) return false;
-  final ln = asNum(left);
-  final rn = asNum(right);
+  final ln = Decimal.of(left);
+  final rn = Decimal.of(right);
   if (ln != null && rn != null) return order(op, ln, rn);
   if (left is String && right is String) return order(op, left, right);
   return false;

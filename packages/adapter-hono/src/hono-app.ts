@@ -6,6 +6,7 @@
  */
 
 import { Hono, Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import {
   generateGraphQL,
   generateMcpTools,
@@ -25,6 +26,8 @@ import {
   ReferenceConstraintError,
   StorePort,
   UniqueConstraintError,
+  DecimalPrecisionError,
+  UnknownFieldError,
   VersionConflictError,
   SchedulerPort,
   StoreScheduler,
@@ -39,12 +42,15 @@ import {
   QueryEvaluationError,
 } from "./query-eval.js";
 import {
-  CachedResponse,
+  beginIdempotent,
+  completeIdempotent,
   computeRequestFingerprint,
   IdempotencyStore,
   MemoryIdempotencyStore,
+  scopedIdempotencyKey,
 } from "./idempotency.js";
 import { buildNextCursor, decodeCursor, parseSortParam } from "./cursor.js";
+import { assertQueryFields, BadRequestError, DEFAULT_MAX_BODY_BYTES, pageNumber, payloadTooLarge } from "./query-params.js";
 
 function parseWhereParam(value: string | undefined): unknown {
   if (!value) return undefined;
@@ -56,21 +62,6 @@ function parseWhereParam(value: string | undefined): unknown {
 }
 
 /** Whom a screen is projected for: the actor's roles, which filter its navigation (ADR-0052). */
-/**
- * A request the caller sent wrongly before any rule of the model applies: a body that is not JSON,
- * or JSON that is not an object. It is answered 400, not 500 or 422, because nothing failed on
- * the server and no rule of the model was broken.
- */
-class BadRequestError extends Error {
-  readonly code: string;
-
-  constructor(message: string, code: string) {
-    super(message);
-    this.name = "BadRequestError";
-    this.code = code;
-  }
-}
-
 export interface ScreenViewer {
   roles: readonly string[];
 }
@@ -103,6 +94,8 @@ export interface KerangkaHonoOptions {
   screens?: ScreensProjectorLike;
   /** Resolve a verified principal for each request. A null result never falls back to headers. */
   resolveContext?: (request: Request) => Promise<ActorContext | null>;
+  /** The largest request body read, in bytes. Default: 1 MiB. */
+  maxBodyBytes?: number;
   /** Trust self-asserted context headers/query scope. Development or trusted proxies only. */
   trustContextHeaders?: boolean;
 }
@@ -133,7 +126,13 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
   // dangling import ended up described to the client as a malformed request.
   app.onError((err, c) => {
     if (err instanceof BadRequestError) {
+      return sendProblem(c, err.status, err.code, err.message);
+    }
+    if (err instanceof UnknownFieldError) {
       return sendProblem(c, 400, err.code, err.message);
+    }
+    if (err instanceof DecimalPrecisionError) {
+      return sendProblem(c, 422, err.code, err.message, [{ field: err.field, code: err.code, message: err.message }]);
     }
     // A store that enforces references refuses a write that points at nothing, and a delete of a
     // record others point to. Both are the caller's request, not an internal fault, and the
@@ -165,6 +164,15 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
   const graphqlSchema = generateGraphQL(kir);
   const mcpTools: McpToolDefinition[] = generateMcpTools(kir);
   const uidlDocs: Record<string, UIDLDocument> = generateUIDL(kir);
+
+  const maxBodyBytes = options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
+  const limitBody = bodyLimit({
+    maxSize: maxBodyBytes,
+    onError: (c) => {
+      const refusal = payloadTooLarge(maxBodyBytes);
+      return sendProblem(c, refusal.status, refusal.code, refusal.message);
+    },
+  });
 
   // ---------------------------------------------------------------------------
   // CORS & Global Headers
@@ -216,6 +224,8 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     return await next();
   });
 
+  app.use("*", limitBody);
+
   // ---------------------------------------------------------------------------
   // Helper functions
   // ---------------------------------------------------------------------------
@@ -248,22 +258,49 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     return c.get("actor") ?? { roles: [] };
   }
 
-  function scopeRecord(c: Context<KerangkaHonoEnv>, record: Record<string, unknown>): Record<string, unknown> | Response {
+  function scopeRecord(
+    c: Context<KerangkaHonoEnv>,
+    entityName: string,
+    record: Record<string, unknown>
+  ): Record<string, unknown> | Response {
     const tenantId = getTenantId(c);
     if (!tenantId) return record;
-    const field = kir.multitenancy?.field ?? "tenantId";
+    const field = engine.tenantField(entityName);
     if (record[field] !== undefined && record[field] !== tenantId) {
       return sendProblem(c, 403, "PERMISSION_DENIED", "A record cannot change its tenant scope.");
     }
     return { ...record, [field]: tenantId };
   }
 
+  /**
+   * Refuses a write to a tenant's records that names no tenant, as a read already is. Without one
+   * the store has nothing to narrow by, so the write would reach every tenant's records.
+   */
+  function refuseUnscopedWrite(c: Context<KerangkaHonoEnv>, entityName: string): Response | null {
+    if (getTenantId(c) || !engine.isTenantScoped(entityName)) return null;
+    return sendProblem(c, 403, "TENANT_REQUIRED", `'${entityName}' is tenant-scoped and the request established no tenant.`);
+  }
+
+  /**
+   * What of a create or an update the caller may write, with the tenant of the request on it, or
+   * the refusal to answer (ADR-0056).
+   */
+  function acceptWrite(
+    c: Context<KerangkaHonoEnv>,
+    entityName: string,
+    body: Record<string, unknown>,
+    existing?: Record<string, unknown>
+  ): Record<string, unknown> | Response {
+    const decision = engine.acceptWrite(entityName, body, { existing, tenantId: getTenantId(c) });
+    if (decision.ok) return scopeRecord(c, entityName, decision.values);
+    return decision.code === "PERMISSION_DENIED"
+      ? sendProblem(c, 403, decision.code, decision.reason)
+      : sendProblem(c, 422, decision.code, decision.reason, decision.errors);
+  }
+
   function idempotencyKey(c: Context<KerangkaHonoEnv>): string | undefined {
     const key = c.req.header("Idempotency-Key");
-    if (!key) return undefined;
-    const actor = getActorContext(c);
-    const scope = computeRequestFingerprint("CONTEXT", kir.app, { ...actor, roles: [...(actor.roles ?? [])].sort() });
-    return JSON.stringify([scope, key]);
+    return key ? scopedIdempotencyKey(kir.app, getActorContext(c), key) : undefined;
   }
 
   function resolveEntityName(entityParam: string): string | null {
@@ -319,19 +356,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     if (!key) return null;
 
     const fingerprint = computeRequestFingerprint(method, c.req.path, await readJsonBody(c));
-    const begin = idempotencyStore.begin?.bind(idempotencyStore);
-
-    if (!begin) {
-      // Store without begin(): replay completed responses only.
-      const cached = await idempotencyStore.get(key);
-      if (cached) {
-        c.header("X-Cache-Lookup", "HIT");
-        return c.json(cached.body, cached.status as 200, cached.headers);
-      }
-      return null;
-    }
-
-    const outcome = await begin(key, fingerprint);
+    const outcome = await beginIdempotent(idempotencyStore, key, fingerprint);
     switch (outcome.kind) {
       case "replay": {
         c.header("X-Cache-Lookup", "HIT");
@@ -363,18 +388,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     body: unknown
   ): Promise<void> {
     const key = idempotencyKey(c);
-    if (!key) return;
-    const cached: CachedResponse = {
-      status,
-      headers: { "X-Idempotent-Replayed": "true" },
-      body,
-      timestamp: Date.now(),
-    };
-    if (idempotencyStore.complete) {
-      await idempotencyStore.complete(key, cached);
-    } else {
-      await idempotencyStore.set(key, cached);
-    }
+    if (key) await completeIdempotent(idempotencyStore, key, status, body);
   }
 
   async function failIdempotentRequest(c: Context<KerangkaHonoEnv>): Promise<void> {
@@ -417,11 +431,11 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     const actor = getActorContext(c);
 
     try {
-      const record = scopeRecord(c, toolArgs?.record as Record<string, unknown> ?? {});
+      const record = scopeRecord(c, entityName, toolArgs?.record as Record<string, unknown> ?? {});
       if (record instanceof Response) return record;
       const result = engine.run(entityName, opName, record, toolArgs ?? {}, actor);
       if (result.record) {
-        const scoped = scopeRecord(c, result.record);
+        const scoped = scopeRecord(c, entityName, result.record);
         if (scoped instanceof Response) return scoped;
         result.record = scoped;
       }
@@ -592,7 +606,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
       return sendProblem(c, 403, readScope.code ?? "PERMISSION_DENIED", readScope.reason);
     }
 
-    const limit = c.req.query("limit") ? parseInt(c.req.query("limit")!, 10) : 50;
+    const limit = pageNumber(c.req.query("limit"), "limit", 50);
     const sort = parseSortParam(c.req.query("sort"));
     const search = c.req.query("search")?.trim() || undefined;
     const requestedWhere = parseWhereParam(c.req.query("where"));
@@ -602,7 +616,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     const cursor = decodeCursor(c.req.query("cursor"));
 
     // A cursor carries the offset and echoes the sort contract it was minted under.
-    const offset = cursor ? cursor.offset : c.req.query("offset") ? parseInt(c.req.query("offset")!, 10) : 0;
+    const offset = pageNumber(cursor ? cursor.offset : c.req.query("offset"), "offset", 0);
     const effectiveSort = cursor?.sort ?? sort;
 
     const queryParams = c.req.query();
@@ -611,9 +625,11 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
       if (["limit", "offset", "sort", "cursor", "tenantId", "where", "search"].includes(k)) continue;
       filter[k] = v;
     }
+    // A cursor is opaque to an honest client and plain JSON to any other, so its sort is checked too.
+    assertQueryFields(engine, entityName, filter, effectiveSort);
 
+    // The tenant goes in the options: each store knows which column holds it.
     const pushdown: Record<string, unknown> = { ...filter };
-    if (tenantId) pushdown.tenantId = tenantId;
 
     let records: Record<string, unknown>[];
     let total: number;
@@ -676,6 +692,8 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     if (!entityName) {
       return sendProblem(c, 404, "UNKNOWN_ENTITY", `Entity '${entityParam}' does not exist`);
     }
+    const unscoped = refuseUnscopedWrite(c, entityName);
+    if (unscoped) return unscoped;
 
     const actor = getActorContext(c);
     const canCreate = engine.canOperate(entityName, "create", actor);
@@ -689,7 +707,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
 
     try {
       const tenantId = getTenantId(c);
-      const body = scopeRecord(c, await readJsonBody(c));
+      const body = acceptWrite(c, entityName, await readJsonBody(c));
       if (body instanceof Response) {
         await failIdempotentRequest(c);
         return body;
@@ -708,6 +726,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
       const bodyWithDefaults = engine.applyDefaults(entityName, body, actor, new Date());
       const validation = engine.validate(entityName, bodyWithDefaults);
       if (!validation.valid) {
+        await failIdempotentRequest(c);
         return sendProblem(
           c,
           422,
@@ -718,7 +737,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
       }
 
       // Compute defaults & computed fields
-      const recordWithComputed = scopeRecord(c, engine.compute(entityName, bodyWithDefaults));
+      const recordWithComputed = scopeRecord(c, entityName, engine.compute(entityName, bodyWithDefaults));
       if (recordWithComputed instanceof Response) {
         await failIdempotentRequest(c);
         return recordWithComputed;
@@ -788,22 +807,16 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
       }
 
       // Plan paging: client limit/offset/cursor override the plan defaults.
-      const limit = c.req.query("limit") ? parseInt(c.req.query("limit")!, 10) : plan.limit ?? 20;
+      const limit = pageNumber(c.req.query("limit"), "limit", plan.limit ?? 20);
       const cursor = decodeCursor(c.req.query("cursor"));
-      const offset = cursor
-        ? cursor.offset
-        : c.req.query("offset")
-        ? parseInt(c.req.query("offset")!, 10)
-        : plan.offset ?? 0;
+      const offset = pageNumber(cursor ? cursor.offset : c.req.query("offset"), "offset", plan.offset ?? 0);
       const effectiveSort = cursor?.sort ?? parseSortParam(c.req.query("sort")) ?? toQueryOptionsSort(plan.orderBy);
 
       // 1. Pull the candidate set with only explicit filters and tenant scope. The predicate
       //    stays an AST so a typed store can narrow only the clauses it can prove safe.
       //    Plan orderBy is authoritative when present.
-      const pushdown: Record<string, unknown> = {};
-      if (tenantId) pushdown.tenantId = tenantId;
-
-      const found = await store.find(entityName, pushdown, {
+      assertQueryFields(engine, entityName, undefined, effectiveSort);
+      const found = await store.find(entityName, undefined, {
         sort: plan.orderBy?.length ? undefined : effectiveSort,
         tenantId,
         // The whole predicate, offered so a store can narrow the scan. Advisory only: step 2
@@ -921,6 +934,8 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     if (!entityName) {
       return sendProblem(c, 404, "UNKNOWN_ENTITY", `Entity '${entityParam}' does not exist`);
     }
+    const unscoped = refuseUnscopedWrite(c, entityName);
+    if (unscoped) return unscoped;
 
     const actor = getActorContext(c);
     const canUpdate = engine.canOperate(entityName, "update", actor);
@@ -936,6 +951,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
       const tenantId = getTenantId(c);
       const existing = await store.get<Record<string, unknown>>(entityName, id, { tenantId });
       if (!existing) {
+        await failIdempotentRequest(c);
         return sendProblem(c, 404, "NOT_FOUND", `${entityName} with id '${id}' not found`);
       }
 
@@ -949,7 +965,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
         }
       }
 
-      const body = scopeRecord(c, await readJsonBody(c));
+      const body = acceptWrite(c, entityName, await readJsonBody(c), existing);
       if (body instanceof Response) {
         await failIdempotentRequest(c);
         return body;
@@ -962,6 +978,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
       const merged = { ...existing, ...body };
       const validation = engine.validate(entityName, merged);
       if (!validation.valid) {
+        await failIdempotentRequest(c);
         return sendProblem(
           c,
           422,
@@ -971,7 +988,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
         );
       }
 
-      const computed = scopeRecord(c, engine.compute(entityName, merged));
+      const computed = scopeRecord(c, entityName, engine.compute(entityName, merged));
       if (computed instanceof Response) {
         await failIdempotentRequest(c);
         return computed;
@@ -989,6 +1006,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
         return c.json(updated);
       } catch (err: unknown) {
         if (err instanceof VersionConflictError) {
+          await failIdempotentRequest(c);
           return sendProblem(c, 409, "VERSION_CONFLICT", err.message);
         }
         throw err;
@@ -1006,6 +1024,8 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     if (!entityName) {
       return sendProblem(c, 404, "UNKNOWN_ENTITY", `Entity '${entityParam}' does not exist`);
     }
+    const unscoped = refuseUnscopedWrite(c, entityName);
+    if (unscoped) return unscoped;
 
     const actor = getActorContext(c);
     const canDelete = engine.canOperate(entityName, "delete", actor);
@@ -1158,6 +1178,8 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     if (!entityName) {
       return sendProblem(c, 404, "UNKNOWN_ENTITY", `Entity '${entityParam}' does not exist`);
     }
+    const unscoped = refuseUnscopedWrite(c, entityName);
+    if (unscoped) return unscoped;
 
     const entityDef = kir.entities[entityName];
     if (!entityDef?.actions?.[actionName]) {
@@ -1173,6 +1195,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
       const actor = getActorContext(c);
       const existing = await store.get<Record<string, unknown>>(entityName, id, { tenantId });
       if (!existing) {
+        await failIdempotentRequest(c);
         return sendProblem(c, 404, "NOT_FOUND", `${entityName} with id '${id}' not found`);
       }
 
@@ -1182,19 +1205,21 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
       const can = engine.can(entityName, actionName, existing, body, actor);
       if (!can.allowed) {
         const status = can.code === "PERMISSION_DENIED" || can.code === "FORBIDDEN" ? 403 : 422;
+        await failIdempotentRequest(c);
         return sendProblem(c, status, can.code ?? "GUARD_FAILED", can.reason);
       }
 
       // Execute action
       const runResult = engine.run(entityName, actionName, existing, body, actor);
       if (!runResult.ok) {
+        await failIdempotentRequest(c);
         return sendProblem(c, 422, runResult.error ?? "ACTION_FAILED", runResult.error);
       }
 
       // Persist mutation
       let updatedRecord = existing;
       if (runResult.record) {
-        const scoped = scopeRecord(c, runResult.record);
+        const scoped = scopeRecord(c, entityName, runResult.record);
         if (scoped instanceof Response) {
           await failIdempotentRequest(c);
           return scoped;
@@ -1237,6 +1262,8 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     if (!entityName) {
       return sendProblem(c, 404, "UNKNOWN_ENTITY", `Entity '${entityParam}' does not exist`);
     }
+    const unscoped = refuseUnscopedWrite(c, entityName);
+    if (unscoped) return unscoped;
 
     const entityDef = kir.entities[entityName];
     if (!entityDef?.workflow?.transitions?.[transitionName]) {
@@ -1257,6 +1284,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
       const actor = getActorContext(c);
       const existing = await store.get<Record<string, unknown>>(entityName, id, { tenantId });
       if (!existing) {
+        await failIdempotentRequest(c);
         return sendProblem(c, 404, "NOT_FOUND", `${entityName} with id '${id}' not found`);
       }
 
@@ -1269,6 +1297,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
             : can.code === "INVALID_STATE_TRANSITION"
             ? 409
             : 422;
+        await failIdempotentRequest(c);
         return sendProblem(c, status, can.code ?? "GUARD_FAILED", can.reason);
       }
 
@@ -1276,13 +1305,14 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
       const transResult = engine.transition(entityName, existing, transitionName, actor);
       if (!transResult.ok) {
         const status = transResult.error === "INVALID_TRANSITION" ? 409 : 422;
+        await failIdempotentRequest(c);
         return sendProblem(c, status, transResult.error ?? "TRANSITION_FAILED", transResult.error);
       }
 
       // Persist status change
       let updatedRecord = existing;
       if (transResult.record) {
-        const scoped = scopeRecord(c, transResult.record);
+        const scoped = scopeRecord(c, entityName, transResult.record);
         if (scoped instanceof Response) {
           await failIdempotentRequest(c);
           return scoped;

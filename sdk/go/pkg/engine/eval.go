@@ -3,7 +3,6 @@ package engine
 import (
 	"errors"
 	"fmt"
-	"math"
 	"strconv"
 	"strings"
 	"unicode"
@@ -122,8 +121,8 @@ func evalCall(op string, args []any, record map[string]any, actor *ActorContext)
 		if arg.Value == nil {
 			return EvalOutcome{Supported: true, Value: nil}
 		}
-		if n, ok := toFloat(arg.Value); ok {
-			return EvalOutcome{Supported: true, Value: math.Abs(n)}
+		if n, ok := toRat(arg.Value); ok {
+			return EvalOutcome{Supported: true, Value: fromRat(n.Abs(n))}
 		}
 		return EvalOutcome{}
 
@@ -138,7 +137,7 @@ func evalCall(op string, args []any, record map[string]any, actor *ActorContext)
 		if arg.Value == nil {
 			return EvalOutcome{Supported: true, Value: nil}
 		}
-		n, ok := toFloat(arg.Value)
+		n, ok := toRat(arg.Value)
 		if !ok {
 			return EvalOutcome{}
 		}
@@ -152,8 +151,7 @@ func evalCall(op string, args []any, record map[string]any, actor *ActorContext)
 				decimals = int(d)
 			}
 		}
-		factor := math.Pow(10, float64(decimals))
-		return EvalOutcome{Supported: true, Value: math.Round(n*factor) / factor}
+		return EvalOutcome{Supported: true, Value: fromRat(roundHalfEven(n, decimals))}
 
 	case "ceil":
 		if len(args) != 1 {
@@ -166,8 +164,8 @@ func evalCall(op string, args []any, record map[string]any, actor *ActorContext)
 		if arg.Value == nil {
 			return EvalOutcome{Supported: true, Value: nil}
 		}
-		if n, ok := toFloat(arg.Value); ok {
-			return EvalOutcome{Supported: true, Value: math.Ceil(n)}
+		if n, ok := toRat(arg.Value); ok {
+			return EvalOutcome{Supported: true, Value: fromRat(wholeToward(n, 1))}
 		}
 		return EvalOutcome{}
 
@@ -182,8 +180,8 @@ func evalCall(op string, args []any, record map[string]any, actor *ActorContext)
 		if arg.Value == nil {
 			return EvalOutcome{Supported: true, Value: nil}
 		}
-		if n, ok := toFloat(arg.Value); ok {
-			return EvalOutcome{Supported: true, Value: math.Floor(n)}
+		if n, ok := toRat(arg.Value); ok {
+			return EvalOutcome{Supported: true, Value: fromRat(wholeToward(n, -1))}
 		}
 		return EvalOutcome{}
 
@@ -202,12 +200,14 @@ func evalCall(op string, args []any, record map[string]any, actor *ActorContext)
 		if a.Value == nil || b.Value == nil {
 			return EvalOutcome{Supported: true, Value: nil}
 		}
-		aNum, okA := toFloat(a.Value)
-		bNum, okB := toFloat(b.Value)
-		if okA && okB {
-			return EvalOutcome{Supported: true, Value: math.Min(aNum, bNum)}
+		order, ok := compareNumeric(a.Value, b.Value)
+		if !ok {
+			return EvalOutcome{}
 		}
-		return EvalOutcome{}
+		if order > 0 {
+			return b
+		}
+		return a
 
 	case "max":
 		if len(args) != 2 {
@@ -224,12 +224,14 @@ func evalCall(op string, args []any, record map[string]any, actor *ActorContext)
 		if a.Value == nil || b.Value == nil {
 			return EvalOutcome{Supported: true, Value: nil}
 		}
-		aNum, okA := toFloat(a.Value)
-		bNum, okB := toFloat(b.Value)
-		if okA && okB {
-			return EvalOutcome{Supported: true, Value: math.Max(aNum, bNum)}
+		order, ok := compareNumeric(a.Value, b.Value)
+		if !ok {
+			return EvalOutcome{}
 		}
-		return EvalOutcome{}
+		if order < 0 {
+			return b
+		}
+		return a
 
 	case "lower":
 		if len(args) != 1 {
@@ -310,7 +312,7 @@ func evalCall(op string, args []any, record map[string]any, actor *ActorContext)
 			return EvalOutcome{Supported: true, Value: strings.Contains(h, fmt.Sprintf("%v", needle.Value))}
 		case []any:
 			for _, item := range h {
-				if item == needle.Value {
+				if sameValue(item, needle.Value) {
 					return EvalOutcome{Supported: true, Value: true}
 				}
 			}
@@ -379,7 +381,7 @@ func evalCall(op string, args []any, record map[string]any, actor *ActorContext)
 		}
 		if slice, ok := list.Value.([]any); ok {
 			for _, el := range slice {
-				if el == item.Value {
+				if sameValue(el, item.Value) {
 					return EvalOutcome{Supported: true, Value: true}
 				}
 			}
@@ -547,12 +549,7 @@ func compare(op string, left, right any) bool {
 		if left == nil || right == nil {
 			return false
 		}
-		lf, lok := toFloat(left)
-		rf, rok := toFloat(right)
-		if lok && rok {
-			return lf == rf
-		}
-		return left == right
+		return sameValue(left, right)
 	case "!=", "neq":
 		if left == nil && right == nil {
 			return false
@@ -560,28 +557,21 @@ func compare(op string, left, right any) bool {
 		if left == nil || right == nil {
 			return true
 		}
-		lf, lok := toFloat(left)
-		rf, rok := toFloat(right)
-		if lok && rok {
-			return lf != rf
-		}
-		return left != right
+		return !sameValue(left, right)
 	}
 	if left == nil || right == nil {
 		return false
 	}
-	lf, lok := toFloat(left)
-	rf, rok := toFloat(right)
-	if lok && rok {
+	if order, ok := compareNumeric(left, right); ok {
 		switch op {
 		case "<", "lt":
-			return lf < rf
+			return order < 0
 		case "<=", "lte":
-			return lf <= rf
+			return order <= 0
 		case ">", "gt":
-			return lf > rf
+			return order > 0
 		case ">=", "gte":
-			return lf >= rf
+			return order >= 0
 		}
 		return false
 	}

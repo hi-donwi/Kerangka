@@ -1,7 +1,9 @@
 import json
 import os
 import unittest
+from decimal import Decimal
 from kerangka.engine.engine import ReferenceEngine
+from kerangka.engine.eval import eval_node
 
 
 class TestPythonEngine(unittest.TestCase):
@@ -445,3 +447,63 @@ class TestBuiltInFunctions(unittest.TestCase):
 
 
 
+class TestExactDecimals(unittest.TestCase):
+    """Decimals are exact and round HALF_EVEN (spec/semantics/numbers.md, ADR-0057)."""
+
+    def setUp(self):
+        self.engine = ReferenceEngine({
+            "kir": "0.1",
+            "app": "exact",
+            "decisions": {
+                "tier": {
+                    "name": "tier",
+                    "inputs": [{"name": "amount", "type": "decimal"}],
+                    "outputs": [{"name": "tier", "type": "string"}],
+                    "rules": [
+                        {"inputs": ["> 9007199254740993.01"], "outputs": {"tier": "over"}},
+                        {"inputs": ["[0 .. 9007199254740993.01]"], "outputs": {"tier": "within"}},
+                    ],
+                },
+            },
+            "entities": {
+                "Order": {
+                    "fields": {
+                        "amount": {"type": "decimal", "precision": 20, "scale": 2},
+                        "lines": {"type": "list", "element": {"type": "json"}},
+                        "total": {"type": "decimal", "compute": {"type": "call", "func": "sum", "args": [{"type": "ref", "name": "lines"}]}},
+                        "tier": {"type": "string", "compute": "tier(amount)"},
+                    },
+                },
+            },
+        })
+
+    def test_keeps_every_digit_and_returns_plain_data(self):
+        wide = self.engine.compute("Order", {"amount": "9007199254740993.02", "lines": [{"qty": 3, "unitPrice": "123456789012345.67"}]})
+        self.assertEqual(wide["amount"], "9007199254740993.02")
+        self.assertEqual(wide["total"], "370370367037037.01")
+        self.assertEqual(wide["tier"], "over")
+        self.assertEqual(json.loads(json.dumps(wide)), wide)
+        self.assertEqual(self.engine.compute("Order", {"amount": "9007199254740993.01"})["tier"], "within")
+        self.assertEqual(self.engine.decode_record("Order", {"amount": "150.00"}), {"amount": 150.0})
+
+    def test_adds_tenths_exactly(self):
+        lines = [{"qty": 1, "unitPrice": 0.1}] * 1000
+        self.assertEqual(self.engine.compute("Order", {"lines": lines})["total"], 100.0)
+
+    def test_refuses_more_than_28_digits(self):
+        self.assertTrue(self.engine.validate("Order", {"amount": "9007199254740993.01"}).valid)
+        refused = self.engine.validate("Order", {"amount": "12345678901234567890123456789.01"})
+        self.assertEqual([error.code for error in refused.errors], ["INVALID_DECIMAL"])
+
+    def test_rounds_half_to_even_and_compares_exactly(self):
+        record = {"a": Decimal("9007199254740993.01"), "b": Decimal("-9007199254740993.02")}
+        for expression, expected in [
+            (["round", 2.5], 2.0), (["round", 2.545, 2], 2.54), (["round", 2.565, 2], 2.56), (["round", 2.675, 2], 2.68),
+            (["round", -3.5], -4.0), (["round", 1350, -2], 1400.0), (["round", 1250, -2], 1200.0),
+            (["round", ["get", "a"], 1], Decimal("9007199254740993")), (["round", 1.5, -400000000], 0.0),
+            (["round", 1.5, 400000000], 1.5), (["abs", ["get", "b"]], Decimal("9007199254740993.02")),
+            (["ceil", ["get", "a"]], 9007199254740994), (["floor", ["get", "b"]], -9007199254740994),
+            (["max", ["get", "a"], 5], Decimal("9007199254740993.01")), ([">", ["get", "a"], 9007199254740992], True),
+            (["==", ["get", "a"], ["get", "b"]], False), (["in", 0.5, ["literal", [0.5, 1]]], True),
+        ]:
+            self.assertEqual(eval_node(expression, record), (True, expected), expression)

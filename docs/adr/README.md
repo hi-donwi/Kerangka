@@ -59,3 +59,5 @@ This directory records all significant architectural, semantic, and structural d
 | [0053](0053-the-automations-canvas-is-a-read-only-projection.md) | The Automations Canvas Is a Read-Only Projection of What the Engine Runs | Accepted | 2026-12-03 |
 | [0054](0054-a-field-holds-a-value-of-its-declared-type.md) | A Field Holds a Value of Its Declared Type, and Its Bounds Measure What the Type Measures | Accepted | 2026-12-07 |
 | [0055](0055-read-filters-are-checked-in-process-after-advisory-pushdown.md) | Read Filters Are Checked in Process After Advisory Store Pushdown | Accepted | 2026-12-11 |
+| [0056](0056-a-caller-sets-only-the-fields-that-are-its-to-set.md) | A Caller Sets Only the Fields That Are Its to Set | Accepted | 2026-12-22 |
+| [0057](0057-decimals-are-exact-in-every-engine.md) | Decimals Are Exact in Every Engine | Accepted | 2026-12-22 |

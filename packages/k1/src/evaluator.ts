@@ -11,6 +11,7 @@ import {
   ExprNode,
   K1EvaluationError,
 } from "./types.js";
+import { DecimalMath, compareNumeric, isNumeric, sameScalar, type Numeric } from "./decimal.js";
 import {
   addDays,
   diffDays,
@@ -18,46 +19,6 @@ import {
   today as temporalToday,
   nowInstant,
 } from "./temporal.js";
-
-/**
- * Exact decimal arithmetic helpers to avoid binary float artifacts (ADR-0004).
- */
-export class DecimalMath {
-  static round(num: number, decimals = 0): number {
-    const factor = 10 ** decimals;
-    return Math.round((num + Number.EPSILON) * factor) / factor;
-  }
-
-  static add(a: number, b: number): number {
-    const res = a + b;
-    return DecimalMath.round(res, 10);
-  }
-
-  static sub(a: number, b: number): number {
-    const res = a - b;
-    return DecimalMath.round(res, 10);
-  }
-
-  static mul(a: number, b: number): number {
-    const res = a * b;
-    return DecimalMath.round(res, 10);
-  }
-
-  static div(a: number, b: number): number {
-    if (b === 0) {
-      throw new K1EvaluationError("Division by zero", "DIVISION_BY_ZERO");
-    }
-    const res = a / b;
-    return DecimalMath.round(res, 10);
-  }
-
-  static mod(a: number, b: number): number {
-    if (b === 0) {
-      throw new K1EvaluationError("Modulo by zero", "MODULO_BY_ZERO");
-    }
-    return a % b;
-  }
-}
 
 /**
  * Resolves a dot/bracket path against an evaluation context.
@@ -164,7 +125,7 @@ function evaluateCall(node: CallNode, ctx: EvalContext): unknown {
     if (op === "-" || op === "neg") {
       const val = evaluate(args[0]!, ctx);
       if (val === null || val === undefined) return null;
-      if (typeof val === "number") return -val;
+      if (isNumeric(val)) return DecimalMath.negate(val);
       throw new K1EvaluationError(`Cannot apply unary negation to non-number ${typeof val}`, "TYPE_ERROR");
     }
   }
@@ -200,13 +161,13 @@ function evaluateCall(node: CallNode, ctx: EvalContext): unknown {
   if (op === "==" || op === "eq") {
     if (left === null && right === null) return true;
     if (left === null || right === null) return false;
-    return left === right;
+    return sameScalar(left, right);
   }
 
   if (op === "!=" || op === "neq") {
     if (left === null && right === null) return false;
     if (left === null || right === null) return true;
-    return left !== right;
+    return !sameScalar(left, right);
   }
 
   // Null propagation in arithmetic: returns null if either operand is null
@@ -214,7 +175,7 @@ function evaluateCall(node: CallNode, ctx: EvalContext): unknown {
     if (left === null || right === null || left === undefined || right === undefined) {
       return null;
     }
-    if (typeof left !== "number" || typeof right !== "number") {
+    if (!isNumeric(left) || !isNumeric(right)) {
       // Date arithmetic: date + ISO duration (spec/semantics/temporal.md §4.2)
       if ((op === "+" || op === "add") && typeof left === "string" && typeof right === "string") {
         if (/^\d{4}-\d{2}-\d{2}/.test(left) && /^([+-])?P/i.test(right)) {
@@ -255,6 +216,22 @@ function evaluateCall(node: CallNode, ctx: EvalContext): unknown {
     if (left === null || right === null || left === undefined || right === undefined) {
       return false;
     }
+    if (isNumeric(left) && isNumeric(right)) {
+      const order = compareNumeric(left, right);
+      switch (op) {
+        case "<":
+        case "lt":
+          return order < 0;
+        case "<=":
+        case "lte":
+          return order <= 0;
+        case ">":
+        case "gt":
+          return order > 0;
+        default:
+          return order >= 0;
+      }
+    }
     if (typeof left !== typeof right) {
       return false;
     }
@@ -279,12 +256,12 @@ function evaluateCall(node: CallNode, ctx: EvalContext): unknown {
     // Mathematical
     case "abs": {
       if (left === null) return null;
-      if (typeof left === "number") return Math.abs(left);
+      if (isNumeric(left)) return DecimalMath.abs(left);
       throw new K1EvaluationError("abs() requires a number", "TYPE_ERROR");
     }
     case "round": {
       if (left === null) return null;
-      if (typeof left === "number") {
+      if (isNumeric(left)) {
         const decimals = typeof right === "number" ? right : 0;
         return DecimalMath.round(left, decimals);
       }
@@ -292,69 +269,69 @@ function evaluateCall(node: CallNode, ctx: EvalContext): unknown {
     }
     case "ceil": {
       if (left === null) return null;
-      if (typeof left === "number") return Math.ceil(left);
+      if (isNumeric(left)) return DecimalMath.ceil(left);
       throw new K1EvaluationError("ceil() requires a number", "TYPE_ERROR");
     }
     case "floor": {
       if (left === null) return null;
-      if (typeof left === "number") return Math.floor(left);
+      if (isNumeric(left)) return DecimalMath.floor(left);
       throw new K1EvaluationError("floor() requires a number", "TYPE_ERROR");
     }
     case "min": {
       if (left === null || right === null) return null;
-      if (typeof left === "number" && typeof right === "number") return Math.min(left, right);
+      if (isNumeric(left) && isNumeric(right)) return DecimalMath.min(left, right);
       throw new K1EvaluationError("min() requires numeric arguments", "TYPE_ERROR");
     }
     case "max": {
       if (left === null || right === null) return null;
-      if (typeof left === "number" && typeof right === "number") return Math.max(left, right);
+      if (isNumeric(left) && isNumeric(right)) return DecimalMath.max(left, right);
       throw new K1EvaluationError("max() requires numeric arguments", "TYPE_ERROR");
     }
     case "clamp": {
       if (left === null) return null;
       const minVal = args[1] !== undefined ? evaluate(args[1], ctx) : null;
       const maxVal = args[2] !== undefined ? evaluate(args[2], ctx) : null;
-      if (typeof left === "number" && typeof minVal === "number" && typeof maxVal === "number") {
-        return Math.min(Math.max(left, minVal), maxVal);
+      if (isNumeric(left) && isNumeric(minVal) && isNumeric(maxVal)) {
+        return DecimalMath.min(DecimalMath.max(left, minVal), maxVal);
       }
       throw new K1EvaluationError("clamp() requires numeric arguments (val, min, max)", "TYPE_ERROR");
     }
     case "pow":
     case "power": {
       if (left === null || right === null) return null;
-      if (typeof left === "number" && typeof right === "number") {
-        return DecimalMath.round(Math.pow(left, right), 10);
+      if (isNumeric(left) && isNumeric(right)) {
+        return DecimalMath.pow(left, right);
       }
       throw new K1EvaluationError("pow() requires numeric arguments", "TYPE_ERROR");
     }
     case "sqrt": {
       if (left === null) return null;
-      if (typeof left === "number") {
-        if (left < 0) throw new K1EvaluationError("sqrt() cannot take negative numbers", "DOMAIN_ERROR");
-        return DecimalMath.round(Math.sqrt(left), 10);
+      if (isNumeric(left)) {
+        if (compareNumeric(left, 0) < 0) throw new K1EvaluationError("sqrt() cannot take negative numbers", "DOMAIN_ERROR");
+        return DecimalMath.approximate(Math.sqrt(Number(left)));
       }
       throw new K1EvaluationError("sqrt() requires a number", "TYPE_ERROR");
     }
     case "exp": {
       if (left === null) return null;
-      if (typeof left === "number") {
-        return DecimalMath.round(Math.exp(left), 10);
+      if (isNumeric(left)) {
+        return DecimalMath.approximate(Math.exp(Number(left)));
       }
       throw new K1EvaluationError("exp() requires a number", "TYPE_ERROR");
     }
     case "log": {
       if (left === null) return null;
-      if (typeof left === "number") {
-        if (left <= 0) throw new K1EvaluationError("log() requires positive numbers", "DOMAIN_ERROR");
-        return DecimalMath.round(Math.log(left), 10);
+      if (isNumeric(left)) {
+        if (compareNumeric(left, 0) <= 0) throw new K1EvaluationError("log() requires positive numbers", "DOMAIN_ERROR");
+        return DecimalMath.approximate(Math.log(Number(left)));
       }
       throw new K1EvaluationError("log() requires a positive number", "TYPE_ERROR");
     }
     case "log10": {
       if (left === null) return null;
-      if (typeof left === "number") {
-        if (left <= 0) throw new K1EvaluationError("log10() requires positive numbers", "DOMAIN_ERROR");
-        return DecimalMath.round(Math.log10(left), 10);
+      if (isNumeric(left)) {
+        if (compareNumeric(left, 0) <= 0) throw new K1EvaluationError("log10() requires positive numbers", "DOMAIN_ERROR");
+        return DecimalMath.approximate(Math.log10(Number(left)));
       }
       throw new K1EvaluationError("log10() requires a positive number", "TYPE_ERROR");
     }
@@ -380,7 +357,7 @@ function evaluateCall(node: CallNode, ctx: EvalContext): unknown {
     case "contains": {
       if (left === null || right === null) return false;
       if (typeof left === "string") return left.includes(String(right));
-      if (Array.isArray(left)) return left.includes(right);
+      if (Array.isArray(left)) return left.some((entry) => sameScalar(entry, right));
       return false;
     }
     case "concat": {
@@ -400,7 +377,7 @@ function evaluateCall(node: CallNode, ctx: EvalContext): unknown {
     case "sum": {
       if (!Array.isArray(left)) return 0;
       const mapperNode = args[1];
-      let total = 0;
+      let total: Numeric = 0;
       for (const item of left) {
         let val: unknown = item;
         if (mapperNode) {
@@ -411,7 +388,7 @@ function evaluateCall(node: CallNode, ctx: EvalContext): unknown {
             val = evaluate(mapperNode, { ...ctx, ...itemScope });
           }
         }
-        if (typeof val === "number" && !isNaN(val)) {
+        if (isNumeric(val) && !Number.isNaN(val)) {
           total = DecimalMath.add(total, val);
         }
       }
@@ -419,7 +396,7 @@ function evaluateCall(node: CallNode, ctx: EvalContext): unknown {
     }
     case "avg": {
       if (!Array.isArray(left) || left.length === 0) return 0;
-      const total = evaluateCall({ $expr: "sum", args }, ctx) as number;
+      const total = evaluateCall({ $expr: "sum", args }, ctx) as Numeric;
       return DecimalMath.div(total, left.length);
     }
 
@@ -432,7 +409,7 @@ function evaluateCall(node: CallNode, ctx: EvalContext): unknown {
       if (ctx.initial && typeof ctx.initial === "object") {
         const initialVal = (ctx.initial as Record<string, unknown>)[fieldName];
         const currentVal = resolvePath(fieldName, ctx);
-        return initialVal === currentVal;
+        return sameScalar(initialVal, currentVal);
       }
       return true;
     }
@@ -449,7 +426,7 @@ function evaluateCall(node: CallNode, ctx: EvalContext): unknown {
     }
     case "in": {
       if (left === null || right === null) return false;
-      if (Array.isArray(right)) return right.includes(left);
+      if (Array.isArray(right)) return right.some((entry) => sameScalar(entry, left));
       return false;
     }
     case "today": {

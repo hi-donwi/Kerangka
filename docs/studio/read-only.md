@@ -146,13 +146,14 @@ can be tried again; the draft stays.
 
 | JavaScript the console fetches | Before the split | After | Budget |
 |---|---|---|---|
-| To open | 768.9 KiB | 249.2 KiB | 280 KiB |
+| To open | 768.9 KiB | 249.3 KiB | 280 KiB |
 | To show the Map, the first canvas | included above | 185.6 KiB | 210 KiB |
-| To open the preview | included above | 107.1 KiB | 125 KiB |
+| To open the preview | included above | 107.0 KiB | 125 KiB |
 
-Measured on 2026-12-22 with Vite 8.3.4. `apps/studio/src/bundle-budget.ts` holds the budgets.
-`npm run build` prints the current sizes and fails when a step is over its budget, or when the
-renderer, the schema library, or a canvas is loaded before it is needed.
+Measured on 2026-12-22, before the split with Vite 8.3.4 and after it with Vite 8.3.7.
+`apps/studio/src/bundle-budget.ts` holds the budgets. `npm run build` prints the current sizes
+and fails when a step is over its budget, or when the renderer, the schema library, or a canvas
+is loaded before it is needed.
 
 ## Verification and Remaining Gates
 

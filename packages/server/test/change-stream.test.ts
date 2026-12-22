@@ -118,7 +118,7 @@ describe("KerangkaServer change stream", () => {
       const updated = await fetch(`${baseUrl}/api/Invoice/INV-SSE-1`, {
         method: "PUT",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ...invoicePayload("INV-SSE-1"), number: "INV-SSE-1a" }),
+        body: JSON.stringify({ ...invoicePayload("INV-SSE-1"), customer: "cust-2" }),
       });
       expect(updated.status).toBe(200);
       await expect(sse.next()).resolves.toMatchObject({ entity: "Invoice", operation: "update", id: "INV-SSE-1" });

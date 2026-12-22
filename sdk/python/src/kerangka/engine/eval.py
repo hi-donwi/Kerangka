@@ -10,6 +10,8 @@ An operator or syntax outside that subset is unsupported: the caller must refuse
 import math
 from typing import Any, Dict, List, Optional, Tuple
 
+from .decimals import exact, held, round_half_even
+
 
 def eval_expr(node: Any, record: Optional[Dict[str, Any]] = None) -> Tuple[bool, Any]:
     return eval_node(node, record, None)
@@ -94,8 +96,9 @@ def _call(
             return False, None
         if val is None:
             return True, None
-        if isinstance(val, (int, float)) and not isinstance(val, bool):
-            return True, abs(val)
+        number = exact(val)
+        if number is not None:
+            return True, held(number.copy_abs())
         return False, None
 
     if op == "round":
@@ -106,7 +109,8 @@ def _call(
             return False, None
         if val is None:
             return True, None
-        if not (isinstance(val, (int, float)) and not isinstance(val, bool)):
+        number = exact(val)
+        if number is None:
             return False, None
         decimals = 0
         if len(args) == 2:
@@ -115,7 +119,7 @@ def _call(
                 return False, None
             if isinstance(dval, (int, float)) and not isinstance(dval, bool):
                 decimals = int(dval)
-        return True, round(val, decimals)
+        return True, held(round_half_even(number, decimals))
 
     if op in ("ceil", "floor"):
         if len(args) != 1:
@@ -125,8 +129,9 @@ def _call(
             return False, None
         if val is None:
             return True, None
-        if isinstance(val, (int, float)) and not isinstance(val, bool):
-            return True, math.ceil(val) if op == "ceil" else math.floor(val)
+        number = exact(val)
+        if number is not None:
+            return True, math.ceil(number) if op == "ceil" else math.floor(number)
         return False, None
 
     if op in ("min", "max"):
@@ -140,8 +145,8 @@ def _call(
             return False, None
         if a is None or b is None:
             return True, None
-        if isinstance(a, (int, float)) and not isinstance(a, bool) and isinstance(b, (int, float)) and not isinstance(b, bool):
-            return True, min(a, b) if op == "min" else max(a, b)
+        if exact(a) is not None and exact(b) is not None:
+            return True, min(a, b, key=exact) if op == "min" else max(a, b, key=exact)
         return False, None
 
     if op in ("lower", "upper", "trim"):
@@ -185,7 +190,7 @@ def _call(
         if isinstance(haystack, str):
             return True, str(needle) in haystack
         if isinstance(haystack, list):
-            return True, needle in haystack
+            return True, any(_compare("==", item, needle) for item in haystack)
         return True, False
 
     if op == "startsWith":
@@ -233,7 +238,7 @@ def _call(
         if item is None or lst is None:
             return True, False
         if isinstance(lst, list):
-            return True, item in lst
+            return True, any(_compare("==", entry, item) for entry in lst)
         return True, False
 
     if op == "isSet":
@@ -353,7 +358,7 @@ def _compare(op: str, left: Any, right: Any) -> bool:
             return True
         if left is None or right is None:
             return False
-        ln, rn = _as_float(left), _as_float(right)
+        ln, rn = exact(left), exact(right)
         if ln is not None and rn is not None:
             return ln == rn
         return left == right
@@ -363,7 +368,7 @@ def _compare(op: str, left: Any, right: Any) -> bool:
             return False
         if left is None or right is None:
             return True
-        ln, rn = _as_float(left), _as_float(right)
+        ln, rn = exact(left), exact(right)
         if ln is not None and rn is not None:
             return ln != rn
         return left != right
@@ -371,7 +376,7 @@ def _compare(op: str, left: Any, right: Any) -> bool:
     if left is None or right is None:
         return False
 
-    ln, rn = _as_float(left), _as_float(right)
+    ln, rn = exact(left), exact(right)
     if ln is not None and rn is not None:
         return _order(op, ln, rn)
 
@@ -412,12 +417,6 @@ def _truthy(value: Any) -> bool:
     if value == "" or value == 0:
         return False
     return True
-
-
-def _as_float(value: Any) -> Optional[float]:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    return float(value)
 
 
 def guard_allows(when: Any, record: Dict[str, Any]) -> Tuple[bool, str]:

@@ -5,14 +5,15 @@
  * License: Apache-2.0
  */
 
-import { KIRDocument, toSnakeCase } from "@kerangka/compiler";
+import { columnOf, KIRDocument, sqlIdentifier, tenantColumn, toSnakeCase } from "@kerangka/compiler";
 import { calendarDate } from "./calendar-date.js";
 import {
   OutboxMessage,
   QueryFilter,
   QueryOptions,
   QueryPredicate,
-  TimerEntry
+  TimerEntry,
+  UnknownFieldError
 } from "@kerangka/ports";
 
 export interface ParameterizedQuery {
@@ -24,9 +25,8 @@ export interface ParameterizedQuery {
 /**
  * Pushdown uses per-type and per-operator gates. The adapter must return a superset of the
  * engine's answer, so each emitted SQL comparison has to use the same value domain as the
- * evaluator. Decimal columns are cast to double precision because the engine and wire model
- * use JavaScript numbers; the cast and in-process evaluator therefore round to the same
- * IEEE-754 value. Text equality uses C collation so only exact strings compare equal.
+ * evaluator. A decimal column is compared as the `numeric` it is, because the engine compares
+ * decimals exactly (ADR-0057): the driver sends a number as the decimal it prints as. Text equality uses C collation so only exact strings compare equal.
  */
 const MAX_EXPANDED_MEMBERS = 1000;
 
@@ -72,9 +72,16 @@ function comparableValueMatches(type: string, operator: string, value: unknown):
     && typeof value === "string";
 }
 
+const SORT_DIRECTIONS: Readonly<Record<string, string>> = { asc: "ASC", desc: "DESC" };
+
+/** A page size or an offset. PostgreSQL would refuse anything else, with an error of its own. */
+function wholeNumber(value: number, name: string): number {
+  if (!Number.isSafeInteger(value)) throw new RangeError(`${name} must be a whole number.`);
+  return value;
+}
+
 function sqlColumn(field: string, type: string, operator: string): string {
-  const column = toSnakeCase(field);
-  if (type === "decimal") return `${column}::double precision`;
+  const column = sqlIdentifier(toSnakeCase(field));
   if (EXACT_TEXT_TYPES.has(type) && (EQUALITY_OPERATORS.has(operator) || operator === "==")) {
     return `${column} COLLATE "C"`;
   }
@@ -93,8 +100,8 @@ export class PostgresQueryBuilder {
     id: string | number,
     options?: { tenantId?: string; includeSoftDeleted?: boolean }
   ): ParameterizedQuery {
-    const tableName = toSnakeCase(entityName);
-    const pkCol = this.getPkColumn(entityName);
+    const tableName = sqlIdentifier(toSnakeCase(entityName));
+    const pkCol = sqlIdentifier(this.getPkColumn(entityName));
     const tenantCol = this.getTenantColumn();
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -119,7 +126,8 @@ export class PostgresQueryBuilder {
     filter?: QueryFilter,
     options?: QueryOptions
   ): { dataQuery: ParameterizedQuery; countQuery: ParameterizedQuery } {
-    const tableName = toSnakeCase(entityName);
+    const tableName = sqlIdentifier(toSnakeCase(entityName));
+    const pkCol = sqlIdentifier(this.getPkColumn(entityName));
     const tenantCol = this.getTenantColumn();
     const entity = this.kir?.entities[entityName];
 
@@ -139,7 +147,7 @@ export class PostgresQueryBuilder {
 
     if (filter) {
       for (const [k, v] of Object.entries(filter)) {
-        whereClauses.push(`${toSnakeCase(k)} = $${paramIndex++}`);
+        whereClauses.push(`${this.column(entityName, k)} = $${paramIndex++}`);
         values.push(v);
       }
     }
@@ -155,8 +163,8 @@ export class PostgresQueryBuilder {
     if (search) {
       const searchableFields = Object.entries(entity?.fields ?? {})
         .filter(([, field]) => ["string", "text", "enum", "ref"].includes(String((field as { type?: unknown }).type)))
-        .map(([field]) => toSnakeCase(field));
-      if (entity?.key && !searchableFields.includes(toSnakeCase(entity.key))) searchableFields.push(toSnakeCase(entity.key));
+        .map(([field]) => sqlIdentifier(toSnakeCase(field)));
+      if (entity?.key && !searchableFields.includes(pkCol)) searchableFields.push(pkCol);
       if (searchableFields.length > 0) {
         whereClauses.push(`(${searchableFields.map((field) => `${field} ILIKE $${paramIndex}`).join(" OR ")})`);
         values.push(`%${search}%`);
@@ -171,18 +179,20 @@ export class PostgresQueryBuilder {
     let sql = `SELECT * FROM ${tableName}${whereSql}`;
 
     if (options?.sort) {
-      const orderClauses = Object.entries(options.sort).map(
-        ([col, dir]) => `${toSnakeCase(col)} ${(dir as string).toUpperCase()}`
-      );
-      sql += ` ORDER BY ${orderClauses.join(", ")}`;
+      const orderClauses = Object.entries(options.sort).map(([col, dir]) => {
+        const direction = SORT_DIRECTIONS[String(dir).toLowerCase()];
+        if (!direction) throw new RangeError("A sort direction must be asc or desc.");
+        return `${this.column(entityName, col)} ${direction}`;
+      });
+      if (orderClauses.length > 0) sql += ` ORDER BY ${orderClauses.join(", ")}`;
     }
 
     if (options?.limit !== undefined) {
       sql += ` LIMIT $${paramIndex++}`;
-      values.push(options.limit);
+      values.push(wholeNumber(options.limit, "limit"));
       if (options.offset !== undefined) {
         sql += ` OFFSET $${paramIndex++}`;
-        values.push(options.offset);
+        values.push(wholeNumber(options.offset, "offset"));
       }
     }
 
@@ -197,12 +207,14 @@ export class PostgresQueryBuilder {
     record: Record<string, unknown>,
     options?: { tenantId?: string; actor?: { id?: string } }
   ): ParameterizedQuery {
-    const tableName = toSnakeCase(entityName);
+    const tableName = sqlIdentifier(toSnakeCase(entityName));
     const tenantCol = this.getTenantColumn();
 
     const data: Record<string, unknown> = { ...record };
-    if (tenantCol && options?.tenantId && !data[tenantCol] && !data.tenantId) {
-      data[tenantCol] = options.tenantId;
+    // A write made inside a tenant stays inside it, whatever the record says.
+    if (tenantCol && options?.tenantId) {
+      this.dropTenant(data);
+      data.tenantId = options.tenantId;
     }
 
     if (options?.actor?.id) {
@@ -217,8 +229,7 @@ export class PostgresQueryBuilder {
     let paramIndex = 1;
 
     for (const [k, v] of Object.entries(data)) {
-      const colName = toSnakeCase(k);
-      cols.push(colName);
+      cols.push(this.column(entityName, k));
       placeholders.push(`$${paramIndex++}`);
       values.push(this.serializeValue(entityName, k, v));
     }
@@ -233,8 +244,8 @@ export class PostgresQueryBuilder {
     patch: Record<string, unknown>,
     options?: { tenantId?: string; actor?: { id?: string }; expectedVersion?: number }
   ): ParameterizedQuery {
-    const tableName = toSnakeCase(entityName);
-    const pkCol = this.getPkColumn(entityName);
+    const tableName = sqlIdentifier(toSnakeCase(entityName));
+    const pkCol = sqlIdentifier(this.getPkColumn(entityName));
     const tenantCol = this.getTenantColumn();
 
     const sets: string[] = [];
@@ -249,8 +260,11 @@ export class PostgresQueryBuilder {
     if (options?.actor?.id) assigned.add("updated_by");
     if (options?.expectedVersion !== undefined) assigned.add("version");
 
-    for (const [k, v] of Object.entries(patch)) {
-      const colName = toSnakeCase(k);
+    const changes: Record<string, unknown> = { ...patch };
+    if (tenantCol && options?.tenantId) this.dropTenant(changes);
+
+    for (const [k, v] of Object.entries(changes)) {
+      const colName = this.column(entityName, k);
       if (colName === pkCol || assigned.has(colName)) continue;
       sets.push(`${colName} = $${paramIndex++}`);
       values.push(this.serializeValue(entityName, k, v));
@@ -292,8 +306,8 @@ export class PostgresQueryBuilder {
     id: string | number,
     options?: { tenantId?: string; soft?: boolean; actor?: { id?: string } }
   ): ParameterizedQuery {
-    const tableName = toSnakeCase(entityName);
-    const pkCol = this.getPkColumn(entityName);
+    const tableName = sqlIdentifier(toSnakeCase(entityName));
+    const pkCol = sqlIdentifier(this.getPkColumn(entityName));
     const tenantCol = this.getTenantColumn();
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -315,7 +329,7 @@ export class PostgresQueryBuilder {
         values.push(options.tenantId);
         sql += ` AND ${tenantCol} = ${tenantParam}`;
       }
-      return { sql, values };
+      return { sql: `${sql} RETURNING ${pkCol}`, values };
     }
 
     values.push(id);
@@ -326,7 +340,7 @@ export class PostgresQueryBuilder {
       sql += ` AND ${tenantCol} = $2`;
     }
 
-    return { sql, values };
+    return { sql: `${sql} RETURNING ${pkCol}`, values };
   }
 
   // ---------------------------------------------------------------------------
@@ -481,10 +495,26 @@ export class PostgresQueryBuilder {
   }
 
   private getTenantColumn(): string | null {
-    if (this.kir?.multitenancy?.strategy === "discriminator") {
-      return toSnakeCase(this.kir.multitenancy.field ?? "tenantId");
+    const column = tenantColumn(this.kir);
+    return column === null ? null : sqlIdentifier(column);
+  }
+
+  /**
+   * The column a property is written as in a statement. A name that cannot be a column is refused
+   * here; one that could be, and is not, is refused by the database (`42703`), which the store
+   * reports the same way.
+   */
+  private column(entityName: string, property: string): string {
+    const column = columnOf(this.kir, entityName, property);
+    if (column === undefined) throw new UnknownFieldError(entityName, property);
+    return sqlIdentifier(column);
+  }
+
+  private dropTenant(values: Record<string, unknown>): void {
+    const tenantCol = tenantColumn(this.kir);
+    for (const key of Object.keys(values)) {
+      if (key === "tenantId" || toSnakeCase(key) === tenantCol) delete values[key];
     }
-    return null;
   }
 
   private serializeValue(entityName: string, fieldProp: string, val: unknown): unknown {

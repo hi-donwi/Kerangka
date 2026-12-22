@@ -23,6 +23,8 @@ import {
   MemoryStore,
   ReferenceConstraintError,
   UniqueConstraintError,
+  DecimalPrecisionError,
+  UnknownFieldError,
   VersionConflictError,
   ConnectorsPort,
   DefaultConnectors,
@@ -30,8 +32,23 @@ import {
   StoreScheduler,
   ScheduledJob,
 } from "@kerangka/ports";
-import { CloudEvent, Effect, Engine, type ActorContext } from "@kerangka/engine-ts";
-import { evaluateWhereInMemory, fieldTypeLookup, resolveActorReferences } from "@kerangka/adapter-hono";
+import { CloudEvent, Effect, Engine, type ActorContext, type WriteDecision } from "@kerangka/engine-ts";
+import {
+  assertQueryFields,
+  BadRequestError,
+  beginIdempotent,
+  completeIdempotent,
+  computeRequestFingerprint,
+  DEFAULT_MAX_BODY_BYTES,
+  evaluateWhereInMemory,
+  fieldTypeLookup,
+  MemoryIdempotencyStore,
+  pageNumber,
+  payloadTooLarge,
+  resolveActorReferences,
+  scopedIdempotencyKey,
+  type IdempotencyStore,
+} from "@kerangka/adapter-hono";
 import { RecipeProjector, type KpiResult, type Viewer } from "@kerangka/uidl-projector";
 import { APP_CONTENT_SECURITY_POLICY, DEFAULT_APP_DIR, readAppAsset, readAppPage } from "./app-page.js";
 import { describePlayground, renderPlayground } from "./playground.js";
@@ -68,6 +85,13 @@ export interface ServerOptions {
   enableSchedulerRunner?: boolean;
   runnerPollIntervalMs?: number;
   quiet?: boolean;
+  /**
+   * Where the answers to requests with an `Idempotency-Key` are kept, so a retry is given the
+   * same one. Default: this process's memory. Several servers behind one address share a store.
+   */
+  idempotencyStore?: IdempotencyStore;
+  /** The largest request body read, in bytes. Default: 1 MiB. */
+  maxBodyBytes?: number;
   /**
    * The actor a request acts as when it carries none (`X-Actor-*` headers, MCP `roles`).
    *
@@ -169,6 +193,15 @@ interface ChangeSubscriber {
   res: http.ServerResponse;
   /** When set, the subscriber only receives changes committed under the same tenant. */
   tenantId?: string;
+  /** Who follows: a change to a record this actor may not read is not told to it. */
+  actor?: ActorContext;
+}
+
+/** What a request that changed something is answered with, and a retry of it is given again. */
+interface Answer {
+  status: number;
+  /** Absent for an answer with no content. */
+  body?: unknown;
 }
 
 /**
@@ -220,20 +253,6 @@ function generatedId(entityName: string): string {
   return `${entityName.toLowerCase()}_${randomUUID()}`;
 }
 
-/**
- * A request the caller sent wrongly before any rule of the model applies: a body that is not JSON,
- * or JSON that is not an object. It is answered 400, not 500, because nothing failed on the server.
- */
-class BadRequestError extends Error {
-  readonly code: string;
-
-  constructor(message: string, code: string) {
-    super(message);
-    this.name = "BadRequestError";
-    this.code = code;
-  }
-}
-
 export class KerangkaServer {
   readonly kir: KIRDocument;
   readonly port: number;
@@ -255,7 +274,10 @@ export class KerangkaServer {
   private httpServer: http.Server | null = null;
   private quiet: boolean;
   private enableSchedulerRunner: boolean;
-  private idempotencyCache = new Map<string, { status: number; body: unknown; headers?: Record<string, string> }>();
+  private readonly idempotencyStore: IdempotencyStore;
+  private readonly maxBodyBytes: number;
+  /** The body of a request being served, which is read once and asked for twice. */
+  private readonly bodies = new WeakMap<http.IncomingMessage, Promise<unknown>>();
 
   /**
    * Live change subscribers, keyed by lower-cased entity name; each entry is one open
@@ -283,6 +305,8 @@ export class KerangkaServer {
     this.port = options.port || 3000;
     this.host = options.host || "localhost";
     this.quiet = options.quiet ?? false;
+    this.idempotencyStore = options.idempotencyStore ?? new MemoryIdempotencyStore();
+    this.maxBodyBytes = options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
     this.enableSchedulerRunner = options.enableSchedulerRunner ?? false;
     this.store = options.store || new MemoryStore(undefined, declaredStoreRules(kir));
     this.connectors = options.connectors || new DefaultConnectors();
@@ -340,11 +364,27 @@ export class KerangkaServer {
             return;
           }
           if (err instanceof BadRequestError) {
+            this.sendProblem(res, err.status, err.status === 413 ? "Payload Too Large" : "Bad Request", err.message, err.code);
+            return;
+          }
+          if (err instanceof UnknownFieldError) {
             this.sendProblem(res, 400, "Bad Request", err.message, err.code);
             return;
           }
-          const message = err instanceof Error ? err.message : String(err);
-          this.sendProblem(res, 500, "Internal Server Error", message);
+          if (err instanceof DecimalPrecisionError) {
+            this.sendProblem(res, 422, "Unprocessable Entity", err.message, err.code, [
+              { field: err.field, code: err.code, message: err.message },
+            ]);
+            return;
+          }
+          // Its message may hold a connection string, a path, or a fragment of SQL. The operator
+          // is told; the caller is not.
+          if (!this.quiet) console.error(`[ERROR] ${req.method} ${req.url?.split("?")[0]}:`, err);
+          if (res.headersSent) {
+            res.end();
+            return;
+          }
+          this.sendProblem(res, 500, "Internal Server Error", "The request could not be completed.", "INTERNAL_ERROR");
         }
       });
 
@@ -460,21 +500,77 @@ export class KerangkaServer {
       return;
     }
 
-    // Idempotency check for mutating methods
-    const idempotencyKey = req.headers["idempotency-key"] as string | undefined;
-    if (idempotencyKey && (method === "POST" || method === "PUT" || method === "DELETE")) {
-      const cached = this.idempotencyCache.get(idempotencyKey);
-      if (cached) {
-        res.setHeader("X-Cache-Lookup", "HIT");
-        res.setHeader("X-Idempotent-Replayed", "true");
-        this.sendJson(res, cached.status, cached.body);
-        return;
-      }
-    }
-
     const tenantId = this.tenantOf(req, url);
     const actor = this.actorOf(req, url);
 
+    // A read that names no tenant is refused by its read scope. A write has none, and without a
+    // tenant to narrow by it would reach every tenant's records.
+    if (method !== "GET" && !tenantId && this.engine.isTenantScoped(entityName)) {
+      const detail = `'${entityName}' is tenant-scoped and the request established no tenant.`;
+      this.sendProblem(res, 403, "Forbidden", detail, "TENANT_REQUIRED");
+      return;
+    }
+
+    const serve = () => this.serveEntity(req, res, url, method, { entityName, parts, tenantId, actor });
+    const givenKey = req.headers["idempotency-key"];
+    if (typeof givenKey !== "string" || !givenKey || !["POST", "PUT", "DELETE"].includes(method)) {
+      const answer = await serve();
+      if (answer) this.sendAnswer(res, answer);
+      return;
+    }
+
+    const key = scopedIdempotencyKey(this.kir.app, actor, givenKey);
+    const body = method === "DELETE" ? null : await this.readJsonObject(req);
+    const claim = await beginIdempotent(
+      this.idempotencyStore,
+      key,
+      computeRequestFingerprint(method, `${url.pathname}${url.search}`, body)
+    );
+    if (claim.kind === "replay") {
+      res.setHeader("X-Cache-Lookup", "HIT");
+      res.setHeader("X-Idempotent-Replayed", "true");
+      this.sendAnswer(res, claim.res);
+      return;
+    }
+    if (claim.kind === "conflict") {
+      const detail = "Idempotency-Key was already used with a different request payload";
+      this.sendProblem(res, 422, "Idempotency Conflict", detail, "IDEMPOTENCY_CONFLICT");
+      return;
+    }
+    if (claim.kind === "in-flight") {
+      const detail = "A request with this Idempotency-Key is still being processed; retry after it completes";
+      this.sendProblem(res, 409, "Request In Progress", detail, "IDEMPOTENCY_IN_PROGRESS");
+      return;
+    }
+
+    let answer: Answer | undefined;
+    try {
+      answer = await serve();
+      // Stored before it is sent, so a client that retries at once is given it.
+      if (answer) await completeIdempotent(this.idempotencyStore, key, answer.status, answer.body);
+    } finally {
+      // A request that was refused, or failed, changed nothing: its key may be used again.
+      if (!answer) await this.idempotencyStore.fail?.(key);
+    }
+    if (answer) this.sendAnswer(res, answer);
+  }
+
+  /**
+   * Serves one request to an entity. A request that changed something returns its answer, which
+   * the caller sends; any other has been answered already.
+   */
+  private async serveEntity(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    url: URL,
+    method: string,
+    {
+      entityName,
+      parts,
+      tenantId,
+      actor,
+    }: { entityName: string; parts: string[]; tenantId: string | undefined; actor: ActorContext | undefined }
+  ): Promise<Answer | undefined> {
     // Collection endpoint: /api/{entity}
     if (parts.length === 1) {
       if (method === "GET") {
@@ -485,8 +581,8 @@ export class KerangkaServer {
           return;
         }
 
-        const limit = parseInt(url.searchParams.get("limit") || "50", 10);
-        const offset = parseInt(url.searchParams.get("offset") || "0", 10);
+        const limit = pageNumber(url.searchParams.get("limit"), "limit", 50);
+        const offset = pageNumber(url.searchParams.get("offset"), "offset", 0);
         const sort = parseSortParam(url.searchParams.get("sort"));
         const where = parseWhereParam(url.searchParams.get("where"));
         const search = url.searchParams.get("search") || undefined;
@@ -494,6 +590,7 @@ export class KerangkaServer {
         for (const [key, value] of url.searchParams.entries()) {
           if (!["limit", "offset", "sort", "tenantId", "where", "search"].includes(key)) filter[key] = value;
         }
+        assertQueryFields(this.engine, entityName, filter, sort);
 
         if (readScope.where) {
           // Resolve actor equalities into the ordinary filter, and offer the combined predicate
@@ -554,10 +651,17 @@ export class KerangkaServer {
 
       if (method === "POST") {
         const body = await this.readJsonObject(req);
-        if (!this.authorize(res, entityName, "create", actor, body)) return;
+        const accepted = this.engine.acceptWrite(entityName, body, { tenantId });
+        // A grant may depend on the record, which is what will be stored, not all that was sent.
+        const values = accepted.ok ? this.scopeRecord(entityName, accepted.values, tenantId) : body;
+        if (!this.authorize(res, entityName, "create", actor, values)) return;
+        if (!accepted.ok) {
+          this.sendWriteRefusal(res, accepted);
+          return;
+        }
 
         // Validation
-        const bodyWithDefaults = this.engine.applyDefaults(entityName, body, actor, new Date());
+        const bodyWithDefaults = this.engine.applyDefaults(entityName, values, actor, new Date());
         const validation = this.engine.validate(entityName, bodyWithDefaults);
         if (!validation.valid) {
           this.sendProblem(
@@ -573,7 +677,7 @@ export class KerangkaServer {
 
         const entityDef = this.kir.entities[entityName];
         const keyField = entityDef?.key || "id";
-        const id = body[keyField] || generatedId(entityName);
+        const id = String(values[keyField] || generatedId(entityName));
         const recordWithComputed = this.engine.compute(entityName, { ...bodyWithDefaults, [keyField]: id });
         const created = await this.store.create(entityName, recordWithComputed, {
           tenantId,
@@ -581,13 +685,8 @@ export class KerangkaServer {
         });
         const createdWire = this.engine.encodeRecord(entityName, created);
 
-        if (idempotencyKey) {
-          this.idempotencyCache.set(idempotencyKey, { status: 201, body: createdWire, headers: { "X-Idempotent-Replayed": "true" } });
-        }
-
-        this.broadcastChange(entityName, { operation: "create", id, version: versionOf(created), tenantId });
-        this.sendJson(res, 201, createdWire);
-        return;
+        this.broadcastChange(entityName, { operation: "create", id, version: versionOf(created), tenantId }, [created]);
+        return { status: 201, body: createdWire };
       }
     }
 
@@ -607,7 +706,14 @@ export class KerangkaServer {
         );
         return;
       }
-      this.handleChangeStream(req, res, entityName, tenantId);
+      // A stream follows a list, so it asks for what a list asks for.
+      if (!this.authorize(res, entityName, "read", actor, undefined, { listing: true })) return;
+      const scope = this.engine.authorizeRead(entityName, actor);
+      if (!scope.allowed) {
+        this.sendProblem(res, 403, "Forbidden", scope.reason ?? "Read denied.", scope.code ?? "PERMISSION_DENIED");
+        return;
+      }
+      this.handleChangeStream(req, res, entityName, tenantId, actor);
       return;
     }
 
@@ -639,7 +745,13 @@ export class KerangkaServer {
         const rawExpectedVersion = (req.headers["if-match"] as string) || (req.headers["x-expected-version"] as string);
         const expectedVersion = rawExpectedVersion ? parseInt(rawExpectedVersion.replace(/"/g, ""), 10) : undefined;
 
-        const merged = { ...existing, ...body };
+        const accepted = this.engine.acceptWrite(entityName, body, { existing, tenantId });
+        if (!accepted.ok) {
+          this.sendWriteRefusal(res, accepted);
+          return;
+        }
+
+        const merged = { ...existing, ...accepted.values };
         const validation = this.engine.validate(entityName, merged);
         if (!validation.valid) {
           this.sendProblem(
@@ -663,13 +775,8 @@ export class KerangkaServer {
           });
           const updatedWire = this.engine.encodeRecord(entityName, updated);
 
-          if (idempotencyKey) {
-            this.idempotencyCache.set(idempotencyKey, { status: 200, body: updatedWire, headers: { "X-Idempotent-Replayed": "true" } });
-          }
-
-          this.broadcastChange(entityName, { operation: "update", id, version: versionOf(updated), tenantId });
-          this.sendJson(res, 200, updatedWire);
-          return;
+          this.broadcastChange(entityName, { operation: "update", id, version: versionOf(updated), tenantId }, [existing, updated]);
+          return { status: 200, body: updatedWire };
         } catch (err: unknown) {
           if (err instanceof VersionConflictError) {
             this.sendProblem(res, 409, "Version Conflict", err.message, "VERSION_CONFLICT");
@@ -692,10 +799,8 @@ export class KerangkaServer {
           soft,
           actor: actor?.id ? { id: actor.id } : undefined,
         });
-        this.broadcastChange(entityName, { operation: "delete", id, tenantId });
-        res.statusCode = 204;
-        res.end();
-        return;
+        this.broadcastChange(entityName, { operation: "delete", id, tenantId }, [existing]);
+        return { status: 204 };
       }
     }
 
@@ -769,23 +874,17 @@ export class KerangkaServer {
         };
         if (effectsFailed.length > 0) resPayload.effectsFailed = effectsFailed;
 
-        if (idempotencyKey) {
-          this.idempotencyCache.set(idempotencyKey, { status: 200, body: resPayload, headers: { "X-Idempotent-Replayed": "true" } });
-        }
-
-        this.broadcastChange(entityName, {
-          operation: "action",
-          id,
-          action: actionName,
-          version: versionOf(updatedState),
-          tenantId,
-        });
-        this.sendJson(res, 200, resPayload);
-        return;
+        this.broadcastChange(
+          entityName,
+          { operation: "action", id, action: actionName, version: versionOf(updatedState), tenantId },
+          [existing, updatedState]
+        );
+        return { status: 200, body: resPayload };
       }
     }
 
-    this.sendProblem(res, 404, "Not Found", `No matching route for ${pathname}`, "NOT_FOUND");
+    this.sendProblem(res, 404, "Not Found", `No matching route for ${url.pathname}`, "NOT_FOUND");
+    return;
   }
 
   private tenantOf(req: http.IncomingMessage, url: URL): string | undefined {
@@ -825,6 +924,20 @@ export class KerangkaServer {
     if (decision.allowed) return true;
     this.sendProblem(res, 403, "Forbidden", decision.reason, decision.code);
     return false;
+  }
+
+  /** The record with the tenant of the request on it, under the property the model keeps it in. */
+  private scopeRecord(entityName: string, record: Record<string, unknown>, tenantId: string | undefined): Record<string, unknown> {
+    return tenantId ? { ...record, [this.engine.tenantField(entityName)]: tenantId } : record;
+  }
+
+  /** Answers a create or an update that sets what its caller cannot set (ADR-0056). */
+  private sendWriteRefusal(res: http.ServerResponse, refusal: Extract<WriteDecision, { ok: false }>): void {
+    if (refusal.code === "PERMISSION_DENIED") {
+      this.sendProblem(res, 403, "Forbidden", refusal.reason, refusal.code);
+      return;
+    }
+    this.sendProblem(res, 422, "Validation Failed", refusal.reason, refusal.code, refusal.errors);
   }
 
   /** The authorization decision itself, shared by REST and MCP. */
@@ -892,6 +1005,29 @@ export class KerangkaServer {
     if (!decision.allowed) throw new Error(`${decision.code}: ${decision.reason}`);
   }
 
+  /** What an MCP call may write, held to the boundary a REST request is held to (ADR-0056). */
+  private mcpAccept(
+    entityName: string,
+    input: Record<string, unknown>,
+    actor: ActorContext | undefined,
+    existing?: Record<string, unknown>
+  ): Record<string, unknown> {
+    const accepted = this.engine.acceptWrite(entityName, input, { existing, tenantId: actor?.tenantId });
+    if (accepted.ok) return this.scopeRecord(entityName, accepted.values, actor?.tenantId);
+    const detail = accepted.errors.map((e) => e.message).join("; ") || accepted.reason;
+    throw new Error(`${accepted.code}: ${detail}`);
+  }
+
+  /** The store options of a write made for `actor`: its tenant, and whom to record as the writer. */
+  private writtenBy(actor: ActorContext | undefined): { tenantId?: string; actor?: { id: string } } {
+    return { tenantId: actor?.tenantId, actor: actor?.id ? { id: actor.id } : undefined };
+  }
+
+  private mcpRequireTenant(entityName: string, actor: ActorContext | undefined): void {
+    if (actor?.tenantId || !this.engine.isTenantScoped(entityName)) return;
+    throw new Error(`TENANT_REQUIRED: '${entityName}' is tenant-scoped and the call named no tenant.`);
+  }
+
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   private async handleMcpCall(body: any): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
     const { name, arguments: args = {} } = body;
@@ -906,8 +1042,9 @@ export class KerangkaServer {
         const scope = this.engine.authorizeRead(entityName, actor);
         if (!scope.allowed) throw new Error(`${scope.code ?? "PERMISSION_DENIED"}: ${scope.reason ?? "Read denied."}`);
 
-        const limit = args.limit || 50;
-        const offset = args.offset || 0;
+        const limit = pageNumber(args.limit, "limit", 50);
+        const offset = pageNumber(args.offset, "offset", 0);
+        assertQueryFields(this.engine, entityName, args.filter);
         let items: unknown[];
         if (scope.where) {
           const pushdown = { ...(args.filter ?? {}) };
@@ -950,16 +1087,18 @@ export class KerangkaServer {
         const entityDef = this.kir.entities[entityName];
         const keyField = entityDef?.key || "id";
         const { roles: _roles, actorId: _actorId, tenantId: _tenantId, ...data } = args;
-        const id = data[keyField] || generatedId(entityName);
+        const id = String(data[keyField] || generatedId(entityName));
+        this.mcpRequireTenant(entityName, actor);
         this.mcpRequire(this.permit(entityName, "create", actor, { ...data, [keyField]: id }));
         // Held to the same rules as a REST create; this path used to store whatever it was given.
-        const withDefaults = this.engine.applyDefaults(entityName, { ...data, [keyField]: id }, actor, new Date());
+        const values = this.mcpAccept(entityName, { ...data, [keyField]: id }, actor);
+        const withDefaults = this.engine.applyDefaults(entityName, values, actor, new Date());
         const validation = this.engine.validate(entityName, withDefaults);
         if (!validation.valid) {
           throw new Error(`INPUT_INVALID: ${validation.errors.map((e) => `${e.field ?? ""} ${e.message}`.trim()).join("; ")}`);
         }
         const record = this.engine.compute(entityName, withDefaults);
-        const created = await this.store.create(entityName, record, { tenantId: actor?.tenantId });
+        const created = await this.store.create(entityName, record, this.writtenBy(actor));
         return {
           content: [
             {
@@ -975,17 +1114,18 @@ export class KerangkaServer {
         const entityName = Object.keys(this.kir.entities).find((k) => k.toLowerCase() === entityKey);
         if (!entityName) throw new Error(`Unknown entity for update tool: ${entityKey}`);
 
+        this.mcpRequireTenant(entityName, actor);
         const existing = await this.store.get<Record<string, unknown>>(entityName, args.id, { tenantId: actor?.tenantId });
         if (!existing) throw new Error(`${entityName} with id '${args.id}' not found.`);
         this.mcpRequire(this.permit(entityName, "update", actor, existing));
 
-        const merged = { ...existing, ...(args.patch || {}) };
+        const merged = { ...existing, ...this.mcpAccept(entityName, args.patch || {}, actor, existing) };
         const validation = this.engine.validate(entityName, merged);
         if (!validation.valid) {
           throw new Error(`INPUT_INVALID: ${validation.errors.map((e) => `${e.field ?? ""} ${e.message}`.trim()).join("; ")}`);
         }
         const updatedWithCompute = this.engine.compute(entityName, merged);
-        const updated = await this.store.update(entityName, args.id, updatedWithCompute, { tenantId: actor?.tenantId });
+        const updated = await this.store.update(entityName, args.id, updatedWithCompute, this.writtenBy(actor));
         return {
           content: [
             {
@@ -1003,7 +1143,8 @@ export class KerangkaServer {
         const entityName = Object.keys(this.kir.entities).find((k) => k.toLowerCase() === entityKey);
         if (!entityName) throw new Error(`Unknown entity for action tool: ${entityKey}`);
 
-        const item = await this.store.get(entityName, args.id);
+        this.mcpRequireTenant(entityName, actor);
+        const item = await this.store.get(entityName, args.id, { tenantId: actor?.tenantId });
         if (!item) throw new Error(`${entityName} with id '${args.id}' not found.`);
 
         const { id: _id, roles: _r, actorId: _a, tenantId: _t, ...input } = args;
@@ -1016,7 +1157,7 @@ export class KerangkaServer {
         }
 
         const updatedState = result.record || item;
-        await this.store.update(entityName, args.id, updatedState as Record<string, unknown>);
+        await this.store.update(entityName, args.id, updatedState as Record<string, unknown>, this.writtenBy(actor));
 
         return {
           content: [
@@ -1039,7 +1180,8 @@ export class KerangkaServer {
         const entityName = Object.keys(this.kir.entities).find((k) => k.toLowerCase() === entityKey);
         if (!entityName) throw new Error(`Unknown entity for transition tool: ${entityKey}`);
 
-        const item = await this.store.get(entityName, args.id);
+        this.mcpRequireTenant(entityName, actor);
+        const item = await this.store.get(entityName, args.id, { tenantId: actor?.tenantId });
         if (!item) throw new Error(`${entityName} with id '${args.id}' not found.`);
 
         // The caller supplies the actor's roles, as the HTTP path does with the request
@@ -1063,14 +1205,15 @@ export class KerangkaServer {
         }
 
         const updatedState = result.record || item;
-        await this.store.update(entityName, args.id, updatedState as Record<string, unknown>);
+        await this.store.update(entityName, args.id, updatedState as Record<string, unknown>, this.writtenBy(actor));
         // Queued and settled like the HTTP path. A tool call that emits an event used to
         // drop it: the effects were dispatched and nothing recorded what the run promised.
         const effectsFailed = await this.runWithDelivery(
           entityName,
           String(args.id),
           result.events,
-          result.effects
+          result.effects,
+          actor?.tenantId
         );
 
         return {
@@ -1399,7 +1542,8 @@ export class KerangkaServer {
     req: http.IncomingMessage,
     res: http.ServerResponse,
     entityName: string,
-    tenantId?: string
+    tenantId?: string,
+    actor?: ActorContext
   ): void {
     res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
     res.setHeader("Cache-Control", "no-cache, no-transform");
@@ -1415,7 +1559,7 @@ export class KerangkaServer {
       subscribers = new Set<ChangeSubscriber>();
       this.changeStreams.set(key, subscribers);
     }
-    const subscriber: ChangeSubscriber = { res, tenantId };
+    const subscriber: ChangeSubscriber = { res, tenantId, actor };
     subscribers.add(subscriber);
 
     res.write(`: connected to ${entityName} change stream\n\n`);
@@ -1442,12 +1586,15 @@ export class KerangkaServer {
    *
    * `operation` is the committed act, not the record: a subscribed list re-queries on any of
    * them rather than guessing what to patch, so it stays correct under filtering, sorting and
-   * pagination the payload cannot describe. `tenantId` scopes delivery — a subscriber bound to a
-   * tenant never sees another tenant's change.
+   * pagination the payload cannot describe. `tenantId` scopes delivery: a subscriber bound to a
+   * tenant never sees another tenant's change. `records` are the record before and after: one a
+   * subscriber may read in neither is not its business, and one it could read before has left its
+   * list, which it must be told.
    */
   private broadcastChange(
     entityName: string,
-    change: { operation: ChangeEvent["operation"]; id: string; version?: number; action?: string; tenantId?: string }
+    change: { operation: ChangeEvent["operation"]; id: string; version?: number; action?: string; tenantId?: string },
+    records: unknown[]
   ): void {
     const subscribers = this.changeStreams.get(entityName.toLowerCase());
     if (!subscribers || subscribers.size === 0) return;
@@ -1465,6 +1612,10 @@ export class KerangkaServer {
     for (const subscriber of subscribers) {
       if (subscriber.tenantId !== undefined && subscriber.tenantId !== change.tenantId) continue;
       if (subscriber.res.writableEnded) continue;
+      const readable = records.some(
+        (record) => this.canReadRecord(entityName, subscriber.actor, record as Record<string, unknown>).allowed
+      );
+      if (!readable) continue;
       subscriber.res.write(frame);
     }
   }
@@ -1473,6 +1624,15 @@ export class KerangkaServer {
     res.setHeader("Content-Type", "application/json; charset=utf-8");
     res.statusCode = status;
     res.end(JSON.stringify(data, null, 2));
+  }
+
+  private sendAnswer(res: http.ServerResponse, answer: Answer): void {
+    if (answer.body !== undefined && answer.body !== null) {
+      this.sendJson(res, answer.status, answer.body);
+      return;
+    }
+    res.statusCode = answer.status;
+    res.end();
   }
 
   private redirect(res: http.ServerResponse, status: number, location: string): void {
@@ -1524,22 +1684,49 @@ export class KerangkaServer {
   }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  private async readJsonBody(req: http.IncomingMessage): Promise<any> {
-    return new Promise((resolve, reject) => {
-      let data = "";
-      req.on("data", (chunk) => {
-        data += chunk;
-      });
-      req.on("end", () => {
-        if (!data.trim()) return resolve({});
-        try {
-          resolve(JSON.parse(data));
-        } catch {
-          reject(new BadRequestError("The request body is not valid JSON.", "INVALID_JSON"));
+  private readJsonBody(req: http.IncomingMessage): Promise<any> {
+    let body = this.bodies.get(req);
+    if (!body) {
+      body = this.receiveJsonBody(req);
+      this.bodies.set(req, body);
+    }
+    return body;
+  }
+
+  private async receiveJsonBody(req: http.IncomingMessage): Promise<unknown> {
+    const bytes = await new Promise<Buffer>((resolve, reject) => {
+      const chunks: Buffer[] = [];
+      let size = 0;
+      const refuse = () => {
+        // The rest is read and dropped for a moment, so the client is sent the answer rather than
+        // a reset connection, then the connection is closed on one that keeps sending.
+        req.off("data", receive);
+        req.resume();
+        if (!req.complete) {
+          const deadline = setTimeout(() => req.destroy(), 2000);
+          deadline.unref();
+          req.once("close", () => clearTimeout(deadline));
         }
-      });
+        reject(payloadTooLarge(this.maxBodyBytes));
+      };
+      const receive = (chunk: Buffer) => {
+        size += chunk.length;
+        if (size > this.maxBodyBytes) refuse();
+        else chunks.push(chunk);
+      };
       req.on("error", reject);
+      req.on("end", () => resolve(Buffer.concat(chunks)));
+      if (Number(req.headers["content-length"]) > this.maxBodyBytes) refuse();
+      else req.on("data", receive);
     });
+    // Decoded whole: a character may arrive in two chunks.
+    const text = bytes.toString("utf8");
+    if (!text.trim()) return {};
+    try {
+      return JSON.parse(text);
+    } catch {
+      throw new BadRequestError("The request body is not valid JSON.", "INVALID_JSON");
+    }
   }
 
   /** The body as an object: what every route that reads fields from it needs. */

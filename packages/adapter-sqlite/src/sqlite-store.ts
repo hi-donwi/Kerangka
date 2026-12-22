@@ -7,7 +7,15 @@
 
 import { randomUUID } from "node:crypto";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
-import { generateDDL, KIRDocument, toSnakeCase } from "@kerangka/compiler";
+import {
+  columnOf,
+  generateDDL,
+  isDeclaredProperty,
+  KIRDocument,
+  quoteIdentifier,
+  tenantColumn,
+  toSnakeCase,
+} from "@kerangka/compiler";
 import {
   OutboxMessage,
   QueryFilter,
@@ -18,6 +26,8 @@ import {
   StorePort,
   TimerEntry,
   UniqueConstraintError,
+  DecimalPrecisionError,
+  UnknownFieldError,
   VersionConflictError,
 } from "@kerangka/ports";
 
@@ -28,10 +38,27 @@ const SQLITE_CONSTRAINT_PRIMARYKEY = 1555;
 /** SQLITE_CONSTRAINT_UNIQUE: a second record with the same value in a column declared `UNIQUE`. */
 const SQLITE_CONSTRAINT_UNIQUE = 2067;
 
+/** The significant digits of a decimal that survive in SQLite, which stores it as a binary float. */
+const REAL_DIGITS = 15;
+
+const SORT_DIRECTIONS: Readonly<Record<string, string>> = { asc: "ASC", desc: "DESC" };
+
+/** A page size or an offset, which a statement holds as a number and nothing else. */
+function wholeNumber(value: number, name: string): number {
+  if (!Number.isSafeInteger(value)) throw new RangeError(`${name} must be a whole number.`);
+  return value;
+}
+
 export interface SqliteStoreOptions {
   dbPath?: string;
   database?: DatabaseSync;
   kir?: KIRDocument;
+}
+
+/** The type of a column built from a value rather than from the model. */
+function columnType(value: unknown): string {
+  if (typeof value === "number") return Number.isInteger(value) ? "INTEGER" : "REAL";
+  return typeof value === "boolean" ? "INTEGER" : "TEXT";
 }
 
 export class SqliteStore implements StorePort {
@@ -91,10 +118,7 @@ export class SqliteStore implements StorePort {
       ];
       for (const [columnName, definition] of systemColumns) {
         if (!this.hasColumn(tableName, columnName)) {
-          this.db.exec(
-            "ALTER TABLE \"" + tableName + "\" ADD COLUMN \"" +
-              columnName + "\" " + definition + ";"
-          );
+          this.db.exec(`ALTER TABLE ${quoteIdentifier(tableName)} ADD COLUMN ${quoteIdentifier(columnName)} ${definition};`);
         }
       }
     }
@@ -111,12 +135,12 @@ export class SqliteStore implements StorePort {
     const pkCol = this.getPkColumn(entityName);
     const tenantCol = this.getTenantColumn();
 
-    let sql = `SELECT * FROM "${tableName}" WHERE "${pkCol}" = ?`;
+    let sql = `SELECT * FROM ${quoteIdentifier(tableName)} WHERE ${quoteIdentifier(pkCol)} = ?`;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const params: any[] = [id];
 
     if (tenantCol && options?.tenantId && this.hasColumn(tableName, tenantCol)) {
-      sql += ` AND "${tenantCol}" = ?`;
+      sql += ` AND ${quoteIdentifier(tenantCol)} = ?`;
       params.push(options.tenantId);
     }
 
@@ -147,7 +171,7 @@ export class SqliteStore implements StorePort {
     const params: any[] = [];
 
     if (tenantCol && options?.tenantId && this.hasColumn(tableName, tenantCol)) {
-      whereClauses.push(`"${tenantCol}" = ?`);
+      whereClauses.push(`${quoteIdentifier(tenantCol)} = ?`);
       params.push(options.tenantId);
     }
 
@@ -156,9 +180,15 @@ export class SqliteStore implements StorePort {
     }
 
     if (filter) {
+      const columns = this.columnNames(tableName);
       for (const [k, v] of Object.entries(filter)) {
-        whereClauses.push(`"${toSnakeCase(k)}" = ?`);
-        params.push(v);
+        const column = this.readColumn(entityName, k, columns);
+        if (column === undefined) {
+          whereClauses.push("1 = 0");
+          continue;
+        }
+        whereClauses.push(`${column} = ?`);
+        params.push(this.serializeValue(v));
       }
     }
 
@@ -174,31 +204,36 @@ export class SqliteStore implements StorePort {
       if (entity?.key && !searchableFields.includes(entity.key)) searchableFields.push(entity.key);
       if (searchableFields.length > 0) {
         params.push(`%${search}%`);
-        whereClauses.push(`(${searchableFields.map((field) => `LOWER(CAST("${toSnakeCase(field)}" AS TEXT)) LIKE LOWER(?)`).join(" OR ")})`);
+        whereClauses.push(`(${searchableFields.map((field) => `LOWER(CAST(${quoteIdentifier(toSnakeCase(field))} AS TEXT)) LIKE LOWER(?)`).join(" OR ")})`);
       }
     }
 
     const whereSql = whereClauses.length > 0 ? ` WHERE ${whereClauses.join(" AND ")}` : "";
 
     // Count total
-    const countStmt = this.db.prepare(`SELECT COUNT(*) as count FROM "${tableName}"${whereSql}`);
+    const countStmt = this.db.prepare(`SELECT COUNT(*) as count FROM ${quoteIdentifier(tableName)}${whereSql}`);
     const countRow = countStmt.get(...params) as { count: number };
     const total = countRow?.count ?? 0;
 
     // Fetch items
-    let querySql = `SELECT * FROM "${tableName}"${whereSql}`;
+    let querySql = `SELECT * FROM ${quoteIdentifier(tableName)}${whereSql}`;
 
     if (options?.sort) {
-      const orderClauses = Object.entries(options.sort).map(
-        ([col, dir]) => `"${toSnakeCase(col)}" ${(dir as string).toUpperCase()}`
-      );
-      querySql += ` ORDER BY ${orderClauses.join(", ")}`;
+      const columns = this.columnNames(tableName);
+      const orderClauses: string[] = [];
+      for (const [k, dir] of Object.entries(options.sort)) {
+        const direction = SORT_DIRECTIONS[String(dir).toLowerCase()];
+        if (!direction) throw new RangeError("A sort direction must be asc or desc.");
+        const column = this.readColumn(entityName, k, columns);
+        if (column !== undefined) orderClauses.push(`${column} ${direction}`);
+      }
+      if (orderClauses.length > 0) querySql += ` ORDER BY ${orderClauses.join(", ")}`;
     }
 
     if (options?.limit !== undefined) {
-      querySql += ` LIMIT ${options.limit}`;
+      querySql += ` LIMIT ${wholeNumber(options.limit, "limit")}`;
       if (options.offset !== undefined) {
-        querySql += ` OFFSET ${options.offset}`;
+        querySql += ` OFFSET ${wholeNumber(options.offset, "offset")}`;
       }
     }
 
@@ -256,7 +291,7 @@ export class SqliteStore implements StorePort {
     if (!entity || (field !== entity.key && !(field in entity.fields)) || !this.hasColumn(tableName, toSnakeCase(field))) {
       return undefined;
     }
-    const column = `"${toSnakeCase(field)}"`;
+    const column = quoteIdentifier(toSnakeCase(field));
     const value = args[1];
     if (Array.isArray(value) && operator === "in") {
       if (value.length === 0) return "1 = 0";
@@ -339,9 +374,9 @@ export class SqliteStore implements StorePort {
       const bound = this.serializeValue(value) as SQLInputValue;
       const taken =
         selfId === undefined
-          ? this.db.prepare(`SELECT 1 FROM "${tableName}" WHERE "${col}" = ? LIMIT 1`).get(bound)
+          ? this.db.prepare(`SELECT 1 FROM ${quoteIdentifier(tableName)} WHERE ${quoteIdentifier(col)} = ? LIMIT 1`).get(bound)
           : this.db
-              .prepare(`SELECT 1 FROM "${tableName}" WHERE "${col}" = ? AND "${pkCol}" != ? LIMIT 1`)
+              .prepare(`SELECT 1 FROM ${quoteIdentifier(tableName)} WHERE ${quoteIdentifier(col)} = ? AND ${quoteIdentifier(pkCol)} != ? LIMIT 1`)
               .get(bound, selfId);
       if (taken) throw new UniqueConstraintError(entityName, field);
     }
@@ -360,9 +395,10 @@ export class SqliteStore implements StorePort {
       data[pkProp] = randomUUID();
     }
 
-    const tenantCol = this.getTenantColumn();
-    if (tenantCol && options?.tenantId && !data[tenantCol] && !data.tenantId) {
-      data[tenantCol] = options.tenantId;
+    // A write made inside a tenant stays inside it, whatever the record says.
+    if (options?.tenantId) {
+      this.dropTenant(data);
+      data[this.getTenantColumn()] = options.tenantId;
     }
 
     if (data.version === undefined) {
@@ -382,14 +418,18 @@ export class SqliteStore implements StorePort {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const values: any[] = [];
 
+    const taken = new Set<string>();
     for (const [k, v] of Object.entries(data)) {
-      const colName = toSnakeCase(k);
-      cols.push(`"${colName}"`);
+      const colName = this.writeColumn(entityName, k);
+      // A record read back holds one property under two names when a column was read untranslated.
+      if (taken.has(colName)) continue;
+      taken.add(colName);
+      cols.push(quoteIdentifier(colName));
       placeholders.push("?");
-      values.push(this.serializeValue(v));
+      values.push(this.serializeField(entityName, k, v));
     }
 
-    const sql = `INSERT INTO "${tableName}" (${cols.join(", ")}) VALUES (${placeholders.join(", ")})`;
+    const sql = `INSERT INTO ${quoteIdentifier(tableName)} (${cols.join(", ")}) VALUES (${placeholders.join(", ")})`;
     const id = (data[pkProp] ?? data[pkCol] ?? data.id) as string | number;
     const stmt = this.db.prepare(sql);
     this.assertUnique(entityName, data);
@@ -431,26 +471,17 @@ export class SqliteStore implements StorePort {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const values: any[] = [];
 
-    // Ensure columns exist for patch keys
-    const existingCols = (this.db.prepare(`PRAGMA table_info("${tableName}")`).all() as { name: string }[]).map(
-      (c) => c.name
-    );
-    for (const [k, v] of Object.entries(patch)) {
-      const col = toSnakeCase(k);
-      if (!existingCols.includes(col)) {
-        let colType = "TEXT";
-        if (typeof v === "number") colType = Number.isInteger(v) ? "INTEGER" : "REAL";
-        if (typeof v === "boolean") colType = "INTEGER";
-        this.db.exec(`ALTER TABLE "${tableName}" ADD COLUMN "${col}" ${colType};`);
-        existingCols.push(col);
-      }
-    }
+    const changes: Record<string, unknown> = { ...patch };
+    // A write made inside a tenant stays inside it, whatever the patch says.
+    if (options?.tenantId) this.dropTenant(changes);
 
-    for (const [k, v] of Object.entries(patch)) {
-      const colName = toSnakeCase(k);
+    this.addMissingColumns(entityName, tableName, changes);
+
+    for (const [k, v] of Object.entries(changes)) {
+      const colName = this.writeColumn(entityName, k);
       if (colName === pkCol) continue;
-      sets.push(`"${colName}" = ?`);
-      values.push(this.serializeValue(v));
+      sets.push(`${quoteIdentifier(colName)} = ?`);
+      values.push(this.serializeField(entityName, k, v));
     }
 
     if (this.hasColumn(tableName, "updated_at")) {
@@ -467,11 +498,11 @@ export class SqliteStore implements StorePort {
       values.push(nextVersion);
     }
 
-    let sql = `UPDATE "${tableName}" SET ${sets.join(", ")} WHERE "${pkCol}" = ?`;
+    let sql = `UPDATE ${quoteIdentifier(tableName)} SET ${sets.join(", ")} WHERE ${quoteIdentifier(pkCol)} = ?`;
     values.push(id);
 
     if (tenantCol && options?.tenantId && this.hasColumn(tableName, tenantCol)) {
-      sql += ` AND "${tenantCol}" = ?`;
+      sql += ` AND ${quoteIdentifier(tenantCol)} = ?`;
       values.push(options.tenantId);
     }
 
@@ -499,10 +530,10 @@ export class SqliteStore implements StorePort {
 
     if (options?.soft) {
       if (!this.hasColumn(tableName, "deleted")) {
-        this.db.exec(`ALTER TABLE "${tableName}" ADD COLUMN "deleted" INTEGER DEFAULT 0;`);
+        this.db.exec(`ALTER TABLE ${quoteIdentifier(tableName)} ADD COLUMN "deleted" INTEGER DEFAULT 0;`);
       }
       if (!this.hasColumn(tableName, "deleted_at")) {
-        this.db.exec(`ALTER TABLE "${tableName}" ADD COLUMN "deleted_at" TEXT;`);
+        this.db.exec(`ALTER TABLE ${quoteIdentifier(tableName)} ADD COLUMN "deleted_at" TEXT;`);
       }
 
       const sets = [`"deleted" = 1`, `"deleted_at" = datetime('now')`];
@@ -514,29 +545,31 @@ export class SqliteStore implements StorePort {
       }
       params.push(id);
 
-      let sql = `UPDATE "${tableName}" SET ${sets.join(", ")} WHERE "${pkCol}" = ?`;
+      let sql = `UPDATE ${quoteIdentifier(tableName)} SET ${sets.join(", ")} WHERE ${quoteIdentifier(pkCol)} = ?`;
       if (tenantCol && options.tenantId && this.hasColumn(tableName, tenantCol)) {
-        sql += ` AND "${tenantCol}" = ?`;
+        sql += ` AND ${quoteIdentifier(tenantCol)} = ?`;
         params.push(options.tenantId);
       }
 
-      const stmt = this.db.prepare(sql);
-      stmt.run(...params);
-      return true;
+      return this.db.prepare(sql).run(...params).changes > 0;
     }
 
-    let sql = `DELETE FROM "${tableName}" WHERE "${pkCol}" = ?`;
+    let sql = `DELETE FROM ${quoteIdentifier(tableName)} WHERE ${quoteIdentifier(pkCol)} = ?`;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const params: any[] = [id];
 
     if (tenantCol && options?.tenantId && this.hasColumn(tableName, tenantCol)) {
-      sql += ` AND "${tenantCol}" = ?`;
+      sql += ` AND ${quoteIdentifier(tenantCol)} = ?`;
       params.push(options.tenantId);
     }
 
+    // Nothing removed is an answer of its own: no such record, or not this tenant's.
     const stmt = this.db.prepare(sql);
-    this.guardWrite("in-use", entityName, id, () => stmt.run(...params));
-    return true;
+    let removed = 0;
+    this.guardWrite("in-use", entityName, id, () => {
+      removed = Number(stmt.run(...params).changes);
+    });
+    return removed > 0;
   }
 
   async transaction<R>(fn: (txStore: StorePort) => Promise<R>): Promise<R> {
@@ -650,58 +683,103 @@ export class SqliteStore implements StorePort {
   }
 
   private hasColumn(tableName: string, colName: string): boolean {
-    try {
-      const cols = this.db.prepare(`PRAGMA table_info("${tableName}")`).all() as { name: string }[];
-      return cols.some((c) => c.name === colName);
-    } catch {
-      return false;
+    return this.columnNames(tableName).has(colName);
+  }
+
+  private columnNames(tableName: string): Set<string> {
+    const rows = this.db.prepare(`PRAGMA table_info(${quoteIdentifier(tableName)})`).all() as { name: string }[];
+    return new Set(rows.map((c) => c.name));
+  }
+
+  /**
+   * The quoted column a filter or a sort reads. A name that is no column of the table is refused,
+   * unless the model declares it: a table built from data has no column for a property no record
+   * has had yet, which is undefined here and means no record has a value there.
+   */
+  private readColumn(entityName: string, property: string, columns: ReadonlySet<string>): string | undefined {
+    const column = columnOf(this.kir, entityName, property);
+    if (column !== undefined && columns.has(column)) return quoteIdentifier(column);
+    if (column !== undefined && isDeclaredProperty(this.kir, entityName, property)) return undefined;
+    throw new UnknownFieldError(entityName, property);
+  }
+
+  /** The column a write stores a property in. A name that cannot be a column is refused. */
+  private writeColumn(entityName: string, property: string): string {
+    const column = columnOf(this.kir, entityName, property);
+    if (column === undefined) throw new UnknownFieldError(entityName, property);
+    return column;
+  }
+
+  private dropTenant(values: Record<string, unknown>): void {
+    const tenantCol = this.getTenantColumn();
+    for (const key of Object.keys(values)) {
+      if (key === "tenantId" || toSnakeCase(key) === tenantCol) delete values[key];
+    }
+  }
+
+  /**
+   * Gives a table the columns a write needs. For an entity of the model those are its own
+   * properties and what the store keeps itself: a write naming any other is refused, since the
+   * name came from outside and a column, once added, stays. A store without a model takes its
+   * columns from the data, so there any ordinary name becomes one.
+   */
+  private addMissingColumns(entityName: string, tableName: string, values: Record<string, unknown>): void {
+    const columns = this.columnNames(tableName);
+    const missing: string[] = [];
+    for (const [property, value] of Object.entries(values)) {
+      const column = this.writeColumn(entityName, property);
+      if (columns.has(column)) continue;
+      if (this.kir?.entities[entityName] && !isDeclaredProperty(this.kir, entityName, property)) {
+        throw new UnknownFieldError(entityName, property);
+      }
+      columns.add(column);
+      missing.push(`${quoteIdentifier(column)} ${columnType(value)}`);
+    }
+    for (const definition of missing) {
+      this.db.exec(`ALTER TABLE ${quoteIdentifier(tableName)} ADD COLUMN ${definition};`);
     }
   }
 
   private ensureTable(entityName: string, record: Record<string, unknown>): void {
     const tableName = toSnakeCase(entityName);
-    const pkCol = this.getPkColumn(entityName);
 
     if (!this.tableExists(tableName)) {
-      const colDefs: string[] = [`"${pkCol}" TEXT PRIMARY KEY`];
-      for (const [k, v] of Object.entries(record)) {
-        const col = toSnakeCase(k);
-        if (col === pkCol) continue;
-        let colType = "TEXT";
-        if (typeof v === "number") colType = Number.isInteger(v) ? "INTEGER" : "REAL";
-        if (typeof v === "boolean") colType = "INTEGER";
-        colDefs.push(`"${col}" ${colType}`);
-      }
-      if (!record.tenantId && !record.tenant_id) colDefs.push(`"tenant_id" TEXT`);
-      if (!record.deleted) colDefs.push(`"deleted" INTEGER DEFAULT 0`);
-      if (!record.deleted_at) colDefs.push(`"deleted_at" TEXT`);
-      if (!record.created_at) colDefs.push(`"created_at" TEXT DEFAULT (datetime('now'))`);
-      if (!record.updated_at) colDefs.push(`"updated_at" TEXT DEFAULT (datetime('now'))`);
-      if (!record.version) colDefs.push(`"version" INTEGER DEFAULT 1`);
-
-      this.db.exec(`CREATE TABLE IF NOT EXISTS "${tableName}" (${colDefs.join(", ")});`);
-    } else {
-      const existingCols = (this.db.prepare(`PRAGMA table_info("${tableName}")`).all() as { name: string }[]).map(
-        (c) => c.name
-      );
-      for (const [k, v] of Object.entries(record)) {
-        const col = toSnakeCase(k);
-        if (!existingCols.includes(col)) {
-          let colType = "TEXT";
-          if (typeof v === "number") colType = Number.isInteger(v) ? "INTEGER" : "REAL";
-          if (typeof v === "boolean") colType = "INTEGER";
-          this.db.exec(`ALTER TABLE "${tableName}" ADD COLUMN "${col}" ${colType};`);
-          existingCols.push(col);
+      const pkCol = this.getPkColumn(entityName);
+      // Every name is checked before the table exists, so a refused record leaves nothing behind.
+      const columns = new Map<string, string>([[pkCol, "TEXT PRIMARY KEY"]]);
+      for (const [property, value] of Object.entries(record)) {
+        const column = this.writeColumn(entityName, property);
+        if (this.kir?.entities[entityName] && !isDeclaredProperty(this.kir, entityName, property)) {
+          throw new UnknownFieldError(entityName, property);
         }
+        if (!columns.has(column)) columns.set(column, columnType(value));
       }
-      if (!existingCols.includes("deleted")) {
-        this.db.exec(`ALTER TABLE "${tableName}" ADD COLUMN "deleted" INTEGER DEFAULT 0;`);
+      const runtimeColumns: Array<[string, string]> = [
+        [this.getTenantColumn(), "TEXT"],
+        ["deleted", "INTEGER DEFAULT 0"],
+        ["deleted_at", "TEXT"],
+        ["created_at", "TEXT DEFAULT (datetime('now'))"],
+        ["updated_at", "TEXT DEFAULT (datetime('now'))"],
+        ["version", "INTEGER DEFAULT 1"],
+      ];
+      for (const [column, definition] of runtimeColumns) {
+        if (!columns.has(column)) columns.set(column, definition);
       }
-      if (!existingCols.includes("deleted_at")) {
-        this.db.exec(`ALTER TABLE "${tableName}" ADD COLUMN "deleted_at" TEXT;`);
-      }
-      if (!existingCols.includes("version")) {
-        this.db.exec(`ALTER TABLE "${tableName}" ADD COLUMN "version" INTEGER DEFAULT 1;`);
+
+      const definitions = [...columns].map(([column, definition]) => `${quoteIdentifier(column)} ${definition}`);
+      this.db.exec(`CREATE TABLE IF NOT EXISTS ${quoteIdentifier(tableName)} (${definitions.join(", ")});`);
+      return;
+    }
+
+    this.addMissingColumns(entityName, tableName, record);
+    const columns = this.columnNames(tableName);
+    for (const [column, definition] of [
+      ["deleted", "INTEGER DEFAULT 0"],
+      ["deleted_at", "TEXT"],
+      ["version", "INTEGER DEFAULT 1"],
+    ] as const) {
+      if (!columns.has(column)) {
+        this.db.exec(`ALTER TABLE ${quoteIdentifier(tableName)} ADD COLUMN ${quoteIdentifier(column)} ${definition};`);
       }
     }
   }
@@ -711,11 +789,19 @@ export class SqliteStore implements StorePort {
     return toSnakeCase(prop);
   }
 
-  private getTenantColumn(): string | null {
-    if (this.kir?.multitenancy?.strategy === "discriminator") {
-      return toSnakeCase(this.kir.multitenancy.field ?? "tenantId");
+  /** Kept for a model without multitenancy too: a caller may scope any store by tenant. */
+  private getTenantColumn(): string {
+    return tenantColumn(this.kir) ?? "tenant_id";
+  }
+
+  /** A field's value as it is bound, or a refusal when the column would round it. */
+  private serializeField(entityName: string, property: string, value: unknown): unknown {
+    if (typeof value === "string" && this.kir?.entities[entityName]?.fields[property]?.type === "decimal") {
+      const [, whole = "", fraction = ""] = /^-?(\d+)(?:\.(\d+))?$/.exec(value.trim()) ?? [];
+      const digits = `${whole}${fraction}`.replace(/^0+|0+$/g, "");
+      if (digits.length > REAL_DIGITS) throw new DecimalPrecisionError(entityName, property, REAL_DIGITS);
     }
-    return "tenant_id";
+    return this.serializeValue(value);
   }
 
   private serializeValue(val: unknown): unknown {
@@ -727,12 +813,16 @@ export class SqliteStore implements StorePort {
 
   private deserializeRow(entityName: string, row: Record<string, unknown>): Record<string, unknown> {
     const entity = this.kir?.entities[entityName];
+    const tenantField = (tenantColumn(this.kir) ? this.kir?.multitenancy?.field : undefined) ?? "tenantId";
+    const tenantCol = this.getTenantColumn();
     const result: Record<string, unknown> = {};
 
     for (const [colName, val] of Object.entries(row)) {
-      const fieldProp = entity?.fields
-        ? Object.keys(entity.fields).find((p) => toSnakeCase(p) === colName) ?? colName
-        : colName;
+      // The tenant is read back under the name the engine's read filter looks for. Left as its
+      // column, every record of a multitenant model was refused to the tenant that owns it.
+      const fieldProp =
+        Object.keys(entity?.fields ?? {}).find((p) => toSnakeCase(p) === colName) ??
+        (colName === tenantCol ? tenantField : colName);
 
       const fieldDef = entity?.fields?.[fieldProp];
 

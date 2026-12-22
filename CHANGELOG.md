@@ -6,7 +6,44 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+- **A field name from a request can no longer change a statement.** The SQLite and PostgreSQL
+  adapters wrote the names of filters, sorts and body keys into SQL as they came, so a crafted
+  query parameter could read the records of another tenant and a crafted body key could run DDL.
+  On SQLite an undeclared property also added a column. Every identifier is now resolved through
+  the model and quoted, and a name that is neither declared nor an ordinary identifier answers
+  `400 UNKNOWN_FIELD`. Upgrade any server that a caller you do not trust can reach (ADR-0056).
+- **A caller sets only the fields that are its to set.** Writing the workflow state through a
+  `PUT` or a `POST` skipped the transition, its roles and its guard, and on the Node server a body
+  could move a record to another tenant. A create now starts in a starting state, and an update of
+  the state or the key answers `422` with `READ_ONLY_FIELD`; another tenant answers `403`. What a
+  store or a trait keeps, such as `version` and `createdBy`, is ignored. The same holds for MCP
+  (ADR-0056).
+- **An idempotent answer is replayed only to the caller that earned it.** The Node server kept
+  answers under the `Idempotency-Key` alone, so another tenant or actor that sent the same key was
+  given the record. The key is now kept per caller, a reused key with another payload answers
+  `422 IDEMPOTENCY_CONFLICT`, and one still in progress `409 IDEMPOTENCY_IN_PROGRESS`, as the Hono
+  adapter does.
+- **The change stream of the Node server checks who is listening.** `GET /api/{entity}/events`
+  answered anyone. It needs the permission to read, and sends only the events of the caller's
+  tenant that pass the read filter.
+- **An unexpected failure no longer shows its message.** Both servers answer `500` with a general
+  text in place of the message of the database or the driver.
+
 ### Changed
+- **A field an entity does not have is refused.** A create or an update that names one answers
+  `422` with `UNKNOWN_FIELD`, and so does a filter or a sort with `400`. It used to be stored, or
+  to fail in the database.
+- **A tenant-scoped entity needs a tenant to be written.** Without one the Node server answers
+  `403 TENANT_REQUIRED`, as a read did.
+- **Rounding is `HALF_EVEN`, as the specification says.** `round(0.525, 2)` is `0.52`; it was
+  `0.53`. This changes the last digit of a value that is exactly halfway, in the reference engine
+  and in the Go, Python and Dart SDKs (ADR-0057).
+- **SQLite refuses a decimal it cannot keep.** A declared decimal of more than 15 digits answers
+  `422 DECIMAL_PRECISION` in place of being stored rounded. PostgreSQL and the in-memory store keep
+  up to 28 digits.
+- **A request body is limited to 1 MiB.** A larger one answers `413 PAYLOAD_TOO_LARGE`. Set
+  `maxBodyBytes` on `KerangkaServer` or `createKerangkaHonoApp` to change it.
 - **A key or a `unique` field cannot be taken twice, on every store, and the answer is
   `409 NOT_UNIQUE`.** A second record with the key of one that exists, or a value another record
   already holds in a `unique` field, now answers `409` with the code `NOT_UNIQUE` and the field
@@ -45,6 +82,20 @@ All notable changes to this project are documented here. The format follows
 - **Studio imports every bundle it exports.** `POST /api/import` took at most 64 KiB and closed
   the connection on anything larger, while an export may be up to 4 MiB. The import now takes the
   same 4 MiB, and a larger bundle is answered with `422 STUDIO_IMPORT_LIMIT`.
+- **Decimals are exact.** `123456789012345.67 * 3` is `370370367037037.01`, and
+  `9007199254740993.01` keeps its last digits through a read, a guard, a computed field, a filter
+  and a sort. The engine computed with binary floating point, which the specification forbids. A
+  value that a number holds is still a number in a record; a longer one is its wire string. A
+  decimal of more than 28 digits is `INVALID_DECIMAL`. The Go, Python and Dart SDKs follow
+  (ADR-0057).
+- **SQLite works with a model that declares `multitenancy`.** A record came back with
+  its tenant under the name of the column, so it was refused to the tenant that owns it. A model
+  that calls the field anything but `tenantId` failed the same way on every store.
+- **A delete that removed nothing answers `404`.** The SQLite and PostgreSQL stores reported
+  success for a record of another tenant, or one already gone. Nothing was deleted then either.
+- **The Node server reads a body in any language whole.** A character of several bytes that fell on
+  the edge of two chunks was corrupted.
+- **`limit`, `offset` and the sort direction are checked.** `limit=abc` reached the store as `NaN`.
 - **Creating a record no longer replaces another.** On the in-memory store a second create with
   an `id` that existed replaced the record and answered `201`, and an id the store generated came
   from the number of records, so after a delete it repeated the id of a record that was still
@@ -116,6 +167,17 @@ All notable changes to this project are documented here. The format follows
   (`"string! unique"`) stands in for `id` now; otherwise the key is `id`. For a model this
   affects, the generated schema changes: add the `id` column to an existing table and move the
   primary key to it, or declare `"key": "<field>"` and make the field required to keep it.
+
+### Security
+- **Vite is upgraded for GHSA-p4f5-76q4-ffq7 (CVE-2026-140097).** A request to a Vite development
+  server that is exposed to the network could run code on the machine behind it. The workspace,
+  the docs site and the canvas spike now resolve Vite 8.3.7, and the kitchen sink 6.4.6. No
+  published package depends on Vite: it builds Studio, the `/app` host, the docs site and the
+  kitchen sink, and runs the tests. The `dev` scripts of the docs site and the kitchen sink do
+  start its development server, which listens on the local machine unless it is given a host. Run
+  `npm ci` in the root of an existing checkout and in each of those folders to get the fix.
+- **The docs site resolves `parse5` 8.1.1**, which fixes GHSA-wp8c-jm64-5g84, a denial of service
+  that `npm audit` reports at high severity in the toolchain that builds the site.
 
 ## [0.1.11] - 2026-12-07
 

@@ -55,9 +55,10 @@ describe("a deployed server (no devActor)", () => {
 
   beforeAll(async () => {
     await server.start();
-    for (const [id, status] of [["inv-draft", "draft"], ["inv-sent", "sent"]]) {
-      expect((await call("POST", "/api/Invoice", "admin", { id, number: id, status })).status).toBe(201);
+    for (const id of ["inv-draft", "inv-sent"]) {
+      expect((await call("POST", "/api/Invoice", "admin", { id, number: id })).status).toBe(201);
     }
+    expect((await call("POST", "/api/Invoice/inv-sent/actions/send", "billing", {})).status).toBe(200);
     for (const [id, ownerId] of [["n-1", "u-1"], ["n-2", "u-2"]]) {
       expect((await call("POST", "/api/Note", "admin", { id, text: id, ownerId }, ownerId)).status).toBe(201);
     }

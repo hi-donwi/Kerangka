@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { compile } from "@kerangka/compiler";
 import { Client } from "pg";
+import { UnknownFieldError } from "@kerangka/ports";
 import { PostgresStore } from "../src/index.js";
 
 const connectionString = process.env.KERANGKA_POSTGRES_URL;
@@ -25,6 +26,8 @@ describePostgres("PostgreSQL Store integration", () => {
           key: "id",
           fields: { id: "string!", price: "decimal(12,2)!", label: "string!" },
         },
+        // An SQL word, as a table and as a column.
+        Order: { key: "id", fields: { id: "string!", user: "string!", qty: "int = 1" } },
       },
     }),
   );
@@ -34,7 +37,7 @@ describePostgres("PostgreSQL Store integration", () => {
   beforeAll(async () => {
     client = new Client({ connectionString });
     await client.connect();
-    await client.query("DROP TABLE IF EXISTS item, price_item CASCADE");
+    await client.query("DROP TABLE IF EXISTS item, price_item, \"order\" CASCADE");
     store = new PostgresStore({
       kir,
       executor: {
@@ -46,7 +49,7 @@ describePostgres("PostgreSQL Store integration", () => {
   });
 
   afterAll(async () => {
-    await client.query("DROP TABLE IF EXISTS item, price_item CASCADE");
+    await client.query("DROP TABLE IF EXISTS item, price_item, \"order\" CASCADE");
     await client.end();
   });
 
@@ -79,5 +82,54 @@ describePostgres("PostgreSQL Store integration", () => {
       where: [">", ["get", "price"], 20] as never,
     });
     expect(result.items.map((item) => item.id)).toEqual(["p-3"]);
+  });
+
+  it("keeps and compares a decimal that no JavaScript number holds", async () => {
+    const wide = { id: "w-1", price: "9999999999.99", label: "wide" };
+    await store.create("PriceItem", wide, { tenantId: "tenant-w" });
+    await client.query("ALTER TABLE price_item ALTER COLUMN price TYPE NUMERIC(28, 2)");
+    await store.create("PriceItem", { id: "w-2", price: "9007199254740992.50", label: "wider" }, { tenantId: "tenant-w" });
+    const found = await store.find<Record<string, unknown>>("PriceItem", undefined, {
+      tenantId: "tenant-w",
+      where: [">", ["get", "price"], 9007199254740992] as never,
+    });
+    expect(found.items.map((item) => [item.id, item.price])).toEqual([["w-2", "9007199254740992.50"]]);
+  });
+
+  it("refuses a name that is no column, whether or not it could be one, and runs none of it", async () => {
+    await store.create("Order", { id: "o-1", user: "ana" }, { tenantId: "tenant-a" });
+    const names = ["1=1)or(id", "id = id or id", "(select/**/1)", "nope", 'id" = "id'];
+    for (const name of names) {
+      const attempts = [
+        () => store.find("Order", { [name]: "x" }, { tenantId: "tenant-b" }),
+        () => store.find("Order", undefined, { tenantId: "tenant-b", sort: { [name]: "asc" } }),
+        () => store.create("Order", { id: "o-x", user: "x", [name]: "x" }, { tenantId: "tenant-b" }),
+        () => store.update("Order", "o-1", { [name]: "x" }, { tenantId: "tenant-a" }),
+      ];
+      for (const attempt of attempts) {
+        expect(await attempt().catch((error: unknown) => error), name).toBeInstanceOf(UnknownFieldError);
+      }
+    }
+    expect(await store.get("Order", "o-x", { tenantId: "tenant-b" })).toBeNull();
+  });
+
+  it("keeps a write inside its tenant, and says when a delete removed nothing", async () => {
+    await store.create("Order", { id: "o-2", user: "budi", tenantId: "tenant-b" }, { tenantId: "tenant-a" });
+    expect(await store.get("Order", "o-2", { tenantId: "tenant-b" })).toBeNull();
+    const read = (await store.get<Record<string, unknown>>("Order", "o-2", { tenantId: "tenant-a" }))!;
+    expect(read).toMatchObject({ user: "budi", tenantId: "tenant-a" });
+
+    const updated = await store.update("Order", "o-2", { ...read, qty: 7, tenantId: "tenant-b" }, { tenantId: "tenant-a" });
+    expect(updated).toMatchObject({ qty: 7, tenantId: "tenant-a" });
+
+    expect(await store.delete("Order", "o-2", { tenantId: "tenant-b" })).toBe(false);
+    expect(await store.delete("Order", "o-2", { tenantId: "tenant-b", soft: true })).toBe(false);
+    expect(await store.delete("Order", "o-2", { tenantId: "tenant-a" })).toBe(true);
+    expect(await store.delete("Order", "o-2", { tenantId: "tenant-a" })).toBe(false);
+  });
+
+  it("sorts and filters by what the store keeps itself", async () => {
+    const found = await store.find("Order", { version: 1 }, { tenantId: "tenant-a", sort: { createdAt: "desc" }, limit: 5 });
+    expect(found.items.length).toBeGreaterThan(0);
   });
 });
