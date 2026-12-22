@@ -360,6 +360,7 @@ textarea {
 
 .notice {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   padding: 8px 16px;
@@ -369,6 +370,18 @@ textarea {
 .notice > span {
   flex: 1;
   min-width: 0;
+}
+
+.notice-question {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.notice-question p {
+  margin: 0 4px 0 0;
 }
 
 .notice-ok {
