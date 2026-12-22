@@ -8,7 +8,8 @@ import type {
 import { StudioConflict, StudioSaveRefused, readProject, saveProject, submitDraft } from "./studio-api";
 import { canRedo, canUndo, current, openHistory, pendingEdits, push, rebase, redo, undo, type History } from "./model/history";
 
-export type Notice = { tone: "ok" | "warn" | "error"; text: string } | null;
+/** `reload` offers to read the project again beside the text. */
+export type Notice = { tone: "ok" | "warn" | "error"; text: string; reload?: boolean } | null;
 
 /** A save that lost to a change on disk: both versions are kept until the author picks one. */
 export interface SaveConflict {
@@ -54,7 +55,8 @@ export function useProject(): Project {
   const [notice, setNotice] = useState<Notice>(null);
   const [saveProblems, setSaveProblems] = useState<StudioDiagnostic[]>([]);
   const [conflict, setConflict] = useState<SaveConflict | null>(null);
-  const [refresh, setRefresh] = useState(0);
+  // Each new object reads the project again; its notice is shown once that read has succeeded.
+  const [refresh, setRefresh] = useState<{ done: Notice }>({ done: null });
   const historyRef = useRef<History | null>(null);
   historyRef.current = history;
 
@@ -68,11 +70,18 @@ export function useProject(): Project {
         if (controller.signal.aborted) return;
         setHistory(openHistory(response));
         setLoading(false);
+        if (refresh.done) setNotice(refresh.done);
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
-        setLoadError(errorText(error, "The project could not be read."));
+        const reason = errorText(error, "The project could not be read.");
+        setLoadError(reason);
         setLoading(false);
+        // With a project on screen nobody sees the load error, and nothing was replaced.
+        const open = historyRef.current;
+        if (!open) return;
+        const kept = pendingEdits(open) > 0 ? "Your draft is still here." : "Studio still shows the version it read before.";
+        setNotice({ tone: "error", text: `Reloading failed. ${reason} ${kept}`, reload: true });
       });
     return () => controller.abort();
   }, [token, refresh]);
@@ -105,7 +114,7 @@ export function useProject(): Project {
         return true;
       } catch (error) {
         if (error instanceof StudioConflict) {
-          setNotice({ tone: "error", text: "The file changed on disk since it was opened. Reload to continue." });
+          setNotice({ tone: "error", text: "The file changed on disk since it was opened. Reload to continue.", reload: true });
         } else {
           setNotice({ tone: "error", text: errorText(error, "The change could not be applied.") });
         }
@@ -143,17 +152,19 @@ export function useProject(): Project {
     }
   }, [busy, token]);
 
-  const reload = useCallback(() => {
+  const readAgain = useCallback((done: Notice) => {
     setConflict(null);
     setNotice(null);
     setSaveProblems([]);
-    setRefresh((value) => value + 1);
+    setRefresh({ done });
   }, []);
 
-  const keepDisk = useCallback(() => {
-    reload();
-    setNotice({ tone: "ok", text: "The file on disk was kept. Your draft was discarded." });
-  }, [reload]);
+  const reload = useCallback(() => readAgain(null), [readAgain]);
+
+  const keepDisk = useCallback(
+    () => readAgain({ tone: "ok", text: "The file on disk was kept. Your draft was discarded." }),
+    [readAgain],
+  );
 
   // Keep the draft and take the disk revision as the new base: the next save then
   // replaces the file on disk, which is what the author chose.

@@ -326,7 +326,7 @@ export const PROJECT_BYTES = 4 * 1024 * 1024;
 export const SOURCE_COUNT = 128;
 
 const messages = {
-  STUDIO_PROJECT_UNAVAILABLE: "The selected project cannot be read. Check the local source and refresh.",
+  STUDIO_PROJECT_UNAVAILABLE: "The selected project cannot be read. Check the local source and try again.",
   STUDIO_ENTRY_REQUIRED: "Select an explicit model file when a directory has no unique entry.",
   STUDIO_SYMLINK_DENIED: "Symbolic links are not accepted as project sources.",
   STUDIO_SOURCE_UNSAFE: "A source is not a confined, unlinked regular file.",
@@ -354,8 +354,9 @@ const messages = {
 } as const;
 
 export class StudioError extends Error {
-  constructor(readonly code: keyof typeof messages) {
-    super(messages[code]);
+  /** The message reaches the browser, so a specific one may name a project path, never a host path. */
+  constructor(readonly code: keyof typeof messages, message: string = messages[code]) {
+    super(message);
     this.name = "StudioError";
   }
 }

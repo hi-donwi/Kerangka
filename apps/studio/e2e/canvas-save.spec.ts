@@ -217,3 +217,51 @@ test("reloads at once when there is no draft to lose", async ({ page }) => {
   await expect(page.getByRole("group", { name: "Discard the draft?" })).toHaveCount(0);
   await expect(page.getByTestId("data-canvas").getByRole("button", { name: "Column external" })).toBeVisible();
 });
+
+test("keeps the draft and says so when Reload cannot read the project", async ({ page }) => {
+  await draftColumn(page, "note");
+  await changeOnDisk();
+  await addColumn(page, "other");
+  await page.getByRole("alert").getByRole("button", { name: "Reload", exact: true }).click();
+  await rm(join(root, "app.kerangka.json"));
+  await page.getByRole("button", { name: "Discard and reload" }).click();
+  const failed = page.getByRole("alert").filter({ hasText: "Reloading failed." });
+  await expect(failed).toContainText("The selected project cannot be read.");
+  await expect(failed).toContainText("Your draft is still here.");
+  await expect(page.getByText("1 unsaved change", { exact: true })).toBeVisible();
+  await expect(page.getByTestId("data-canvas").getByRole("button", { name: "Column note" })).toBeVisible();
+
+  // The same message offers the next try, which asks again because the draft is still there.
+  await changeOnDisk();
+  await failed.getByRole("button", { name: "Reload", exact: true }).click();
+  await page.getByRole("group", { name: "Discard the draft?" }).getByRole("button", { name: "Discard and reload" }).click();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByTestId("data-canvas").getByRole("button", { name: "Column external" })).toBeVisible();
+});
+
+test("does not report the draft as discarded when the file on disk cannot be read", async ({ page }) => {
+  await draftColumn(page, "note");
+  await changeOnDisk();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  const panel = page.getByRole("alertdialog", { name: "Revision conflict" });
+  await expect(panel).toBeVisible();
+  await rm(join(root, "app.kerangka.json"));
+  await panel.getByRole("button", { name: "Keep the file on disk" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "Reloading failed." })).toContainText("Your draft is still here.");
+  await expect(page.getByText("Your draft was discarded.")).toHaveCount(0);
+  await expect(page.getByText("1 unsaved change", { exact: true })).toBeVisible();
+});
+
+test("says that Studio stopped answering when Reload gets no response", async ({ page }) => {
+  await page.goto(host.url);
+  await page.getByRole("navigation", { name: "Canvases" }).getByRole("button", { name: "Data" }).click();
+  await page.getByRole("list", { name: "Tables" }).getByRole("button", { name: "Table Request" }).click();
+  await changeOnDisk();
+  await addColumn(page, "note");
+  await page.route("**/api/project", (route) => route.abort());
+  await page.getByRole("alert").getByRole("button", { name: "Reload", exact: true }).click();
+  const failed = page.getByRole("alert").filter({ hasText: "Reloading failed." });
+  await expect(failed).toContainText("Studio is not answering. Check that the kerangka studio command is still running.");
+  await expect(failed).toContainText("Studio still shows the version it read before.");
+});

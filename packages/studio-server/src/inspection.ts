@@ -3,6 +3,9 @@ import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PROJECT_BYTES, type InspectionResult, type SourceSnapshot } from "./contracts.js";
+import { mib } from "./limits.js";
+
+const RESULT_BYTES = 2 * 1024 * 1024;
 
 const packageRoot = realpathSync(fileURLToPath(new URL("..", import.meta.url)));
 
@@ -34,20 +37,23 @@ function trustedModuleRoots(): string[] {
 }
 
 export async function inspectProject(snapshot: SourceSnapshot): Promise<InspectionResult> {
-  const failure = (code: string): InspectionResult => ({
+  const failure = (
+    code: string,
+    message = "The bounded inspection job could not complete. Source remains read-only and available.",
+    hint = "Check source complexity and supported features, then refresh. Build Studio before running it.",
+  ): InspectionResult => ({
     inspection: null,
-    diagnostics: [
-      {
-        severity: "error",
-        code,
-        source: snapshot.entry,
-        message: "The bounded inspection job could not complete. Source remains read-only and available.",
-        hint: "Check source complexity and supported features, then refresh. Build Studio before running it.",
-      },
-    ],
+    diagnostics: [{ severity: "error", code, source: snapshot.entry, message, hint }],
   });
+  const overLimit = (message: string) =>
+    failure(
+      "STUDIO_JOB_LIMIT",
+      message,
+      "Studio has no setting for this limit. A model with fewer fields and screens, or a project with fewer page files, stays under it.",
+    );
   const input = JSON.stringify(snapshot);
-  if (Buffer.byteLength(input) > PROJECT_BYTES) return failure("STUDIO_JOB_LIMIT");
+  if (Buffer.byteLength(input) > PROJECT_BYTES)
+    return overLimit(`The project is larger than ${mib(PROJECT_BYTES)} once it is prepared for inspection.`);
   let roots: string[];
   try {
     roots = trustedModuleRoots();
@@ -80,9 +86,9 @@ export async function inspectProject(snapshot: SourceSnapshot): Promise<Inspecti
     }, 5000);
     child.stdout.on("data", (chunk: Buffer) => {
       size += chunk.length;
-      if (size > 2 * 1024 * 1024) {
+      if (size > RESULT_BYTES) {
         child.kill("SIGKILL");
-        finish(failure("STUDIO_JOB_LIMIT"));
+        finish(overLimit(`The screens and outputs of this project are larger than ${mib(RESULT_BYTES)}, the most Studio shows.`));
       } else chunks.push(chunk);
     });
     child.stderr.resume();

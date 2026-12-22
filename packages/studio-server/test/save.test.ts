@@ -69,6 +69,22 @@ describe("Studio save endpoint", () => {
     expect(JSON.stringify(body)).not.toContain(root);
   });
 
+  it("edits and saves a model that is too large to inspect, as its diagnostic says", async () => {
+    const large = JSON.parse(model);
+    for (let i = 0; i < 50; i++) large.entities[`Extra${i}`] = { fields: { id: "string!" } };
+    await writeFile(join(root, entry), JSON.stringify(large));
+    const { base, sources } = await draft("note");
+    const response = await save({ expectedRevision: base, sources });
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.saved).toEqual([entry]);
+    expect(body.inspection).toBeNull();
+    expect(body.diagnostics).toEqual([
+      expect.objectContaining({ code: "STUDIO_JOB_LIMIT", hint: expect.stringContaining("It does not stop editing or saving") }),
+    ]);
+    expect(JSON.parse(await onDisk()).entities.Request.fields.note).toBe("string?");
+  });
+
   it("refuses a stale revision, returns the file that won, and changes nothing", async () => {
     const { base, sources } = await draft("note");
     await writeFile(join(root, entry), model.replace("Synthetic Request Approval", "External Edit"));

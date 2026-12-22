@@ -245,13 +245,12 @@ function Studio({ project }: { project: Project }) {
 
 function NoticeBar({ project, notice }: { project: Project; notice: NonNullable<Notice> }) {
   const [question, setQuestion] = useState<"closed" | "open" | "declined">("closed");
-  const offersReload = notice.tone === "error" && /Reload/.test(notice.text);
   // The draft exists only in this page, so a reload that would discard it asks first.
-  const asking = offersReload && question === "open" && project.pending > 0;
+  const asking = notice.reload && question === "open" && project.pending > 0;
   return (
     <div className={`notice notice-${notice.tone}`} role={notice.tone === "error" ? "alert" : "status"}>
       <span>{notice.text}</span>
-      {offersReload && !asking ? (
+      {notice.reload && !asking ? (
         <button
           type="button"
           className="button"

@@ -74,16 +74,33 @@ describe("operator-selected read-only project", () => {
 
   it("enforces file byte limits before returning source", async () => {
     await writeFile(join(root, "app.kerangka.json"), "x".repeat(512 * 1024 + 1));
-    await expect((await openProject(root)).read()).rejects.toMatchObject({ code: "STUDIO_SOURCE_LIMIT" });
+    await expect((await openProject(root)).read()).rejects.toMatchObject({
+      code: "STUDIO_SOURCE_LIMIT",
+      message: "app.kerangka.json is larger than 512 KiB, the most Studio reads from one file. Make it smaller, or move it out of the project directory.",
+    });
   });
 
   it("enforces aggregate byte and file-count limits", async () => {
     const project = await openProject(root);
     for (let i = 0; i < 8; i++) await writeFile(join(root, `large-${i}.kerangka.json`), "x".repeat(512 * 1024));
-    await expect(project.read()).rejects.toMatchObject({ code: "STUDIO_SOURCE_LIMIT" });
+    await expect(project.read()).rejects.toMatchObject({
+      code: "STUDIO_SOURCE_LIMIT",
+      message: expect.stringMatching(/^The source files are larger than 4 MiB in total\. Move the files /),
+    });
     for (let i = 0; i < 8; i++) await rm(join(root, `large-${i}.kerangka.json`));
     for (let i = 0; i < 128; i++) await writeFile(join(root, `model-${i}.kerangka.json`), "{}");
-    await expect(project.read()).rejects.toMatchObject({ code: "STUDIO_SOURCE_LIMIT" });
+    await expect(project.read()).rejects.toMatchObject({
+      code: "STUDIO_SOURCE_LIMIT",
+      message: expect.stringMatching(/^The project has more than 128 source files\. Move the files /),
+    });
+  });
+
+  it("says how deep a project may be nested", async () => {
+    await mkdir(join(root, ...Array.from({ length: 17 }, () => "deep")), { recursive: true });
+    await expect((await openProject(root)).read()).rejects.toMatchObject({
+      code: "STUDIO_SOURCE_LIMIT",
+      message: expect.stringMatching(/^The project directory is nested more than 16 levels deep\. /),
+    });
   });
 
   it("refuses source names outside the portable contract instead of renaming them", async () => {
@@ -114,6 +131,9 @@ describe("operator-selected read-only project", () => {
         Array.from({ length: 100 }, (_, index) => writeFile(join(root, `asset-${offset + index}.txt`), "")),
       );
     }
-    await expect(project.read()).rejects.toMatchObject({ code: "STUDIO_SOURCE_LIMIT" });
+    await expect(project.read()).rejects.toMatchObject({
+      code: "STUDIO_SOURCE_LIMIT",
+      message: expect.stringMatching(/^The project directory holds more than 10,000 files and directories\. /),
+    });
   }, 15000);
 });

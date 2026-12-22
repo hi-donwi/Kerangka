@@ -121,6 +121,13 @@ All notable changes to this project are documented here. The format follows
   the same rule as every other source path, so a name no project can have is refused as well.
 - **Studio imports a bundle that holds an empty file.** An empty page file was exported and then
   refused by the import.
+- **Studio says when a reload fails.** A reload that could not read the project showed nothing, and
+  after a save conflict it reported the draft as discarded while the draft was still open. The
+  message now gives the reason, says that the draft is still there, and offers Reload again.
+- **Studio names the limit a project is over.** Every size limit was answered with the same general
+  text. The message now states the limit, and the model's own count or the file where there is one,
+  and says what to do or what still works.
+- **Studio shows the column of a source it cannot parse.** The problem list gave the line only.
 - **Decimals are exact.** `123456789012345.67 * 3` is `370370367037037.01`, and
   `9007199254740993.01` keeps its last digits through a read, a guard, a computed field, a filter
   and a sort. The engine computed with binary floating point, which the specification forbids. A

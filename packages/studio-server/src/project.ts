@@ -10,6 +10,7 @@ import {
   type SourceSnapshot,
   type SourceText,
 } from "./contracts.js";
+import { DIRECTORY_DEPTH, DIRECTORY_ENTRIES, fileLimit, projectLimit } from "./limits.js";
 import { sourceRevision } from "./revision.js";
 
 const excludedNames = new Set(["node_modules", "dist", "build", "vendor"]);
@@ -21,10 +22,10 @@ const inside = (root: string, path: string) => {
   return part !== ".." && !part.startsWith(`..${sep}`) && !isAbsolute(part);
 };
 
-async function directoryEntries(path: string, remaining = 10000): Promise<Dirent[]> {
+async function directoryEntries(path: string, remaining = DIRECTORY_ENTRIES): Promise<Dirent[]> {
   const entries: Dirent[] = [];
   for await (const entry of await opendir(path)) {
-    if (entries.length >= remaining) throw new StudioError("STUDIO_SOURCE_LIMIT");
+    if (entries.length >= remaining) throw projectLimit("entries");
     entries.push(entry);
   }
   return entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
@@ -38,7 +39,7 @@ async function readSource(root: string, path: string): Promise<string> {
   const before = await lstat(candidate);
   if (before.isSymbolicLink()) throw new StudioError("STUDIO_SYMLINK_DENIED");
   if (!before.isFile() || before.nlink !== 1) throw new StudioError("STUDIO_SOURCE_UNSAFE");
-  if (before.size > SOURCE_BYTES) throw new StudioError("STUDIO_SOURCE_LIMIT");
+  if (before.size > SOURCE_BYTES) throw fileLimit(path);
   if ((await realpath(candidate)) !== canonical) throw new StudioError("STUDIO_SOURCE_CHANGED");
 
   const file = await open(candidate, constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -55,7 +56,7 @@ async function readSource(root: string, path: string): Promise<string> {
       if (!bytesRead) break;
       length += bytesRead;
     }
-    if (length > SOURCE_BYTES) throw new StudioError("STUDIO_SOURCE_LIMIT");
+    if (length > SOURCE_BYTES) throw fileLimit(path);
     const after = await file.stat();
     const current = await lstat(candidate);
     if (
@@ -112,8 +113,8 @@ export async function openProject(target: string): Promise<StudioProject> {
           let excluded = 0;
           let visited = 0;
           async function discover(dir: string, prefix: string, depth: number): Promise<void> {
-            if (depth > 16) throw new StudioError("STUDIO_SOURCE_LIMIT");
-            const entries = await directoryEntries(dir, 10000 - visited);
+            if (depth > DIRECTORY_DEPTH) throw projectLimit("depth");
+            const entries = await directoryEntries(dir, DIRECTORY_ENTRIES - visited);
             visited += entries.length;
             for (const item of entries) {
               if (item.name.startsWith(".") || excludedNames.has(item.name)) {
@@ -140,7 +141,7 @@ export async function openProject(target: string): Promise<StudioProject> {
               } else if (item.isFile() && (path === entry || conventional(item.name))) {
                 if (!sourcePath(path)) throw new StudioError("STUDIO_SOURCE_PATH");
                 names.push(path);
-                if (names.length > SOURCE_COUNT) throw new StudioError("STUDIO_SOURCE_LIMIT");
+                if (names.length > SOURCE_COUNT) throw projectLimit("count");
               } else excluded++;
             }
           }
@@ -155,7 +156,7 @@ export async function openProject(target: string): Promise<StudioProject> {
             const text = await readSource(root, path);
             const bytes = Buffer.byteLength(text);
             total += bytes;
-            if (total > PROJECT_BYTES) throw new StudioError("STUDIO_SOURCE_LIMIT");
+            if (total > PROJECT_BYTES) throw projectLimit("total");
             sources[path] = { format: /\.(yaml|yml)$/.test(path) ? "yaml" : "json", text };
           }
           return { entry, sources, revision: sourceRevision(sources), excluded };

@@ -8,6 +8,8 @@ const snapshot = (text: string, format: "json" | "yaml" = "json"): SourceSnapsho
   excluded: 0,
   sources: { [`app.${format}`]: { format, text } },
 });
+const overLimit =
+  "Studio has no setting for this limit. It does not stop editing or saving, but the screens, the preview, and the API flow stay empty until the model is under it.";
 const model = {
   kerangka: "0.1",
   app: "inspection-probe",
@@ -90,7 +92,55 @@ describe("bounded Studio inspection subprocess", () => {
 
   it("rejects deep parse graphs before semantic compilation", async () => {
     const text = '{"kerangka":"0.1","app":"deep","meta":{"data":' + "[".repeat(40) + "0" + "]".repeat(40) + "}}";
-    expect((await inspectProject(snapshot(text))).diagnostics.map((item) => item.code)).toContain("STUDIO_JOB_LIMIT");
+    const { inspection, diagnostics } = await inspectProject(snapshot(text));
+    expect(inspection).toBeNull();
+    expect(diagnostics).toEqual([
+      expect.objectContaining({
+        code: "STUDIO_JOB_LIMIT",
+        message: "The source is nested more than 32 levels deep, the most Studio inspects.",
+        hint: overLimit,
+      }),
+    ]);
+    // The position is where the limit is passed, not the start of the file.
+    expect(diagnostics[0]?.column).toBeGreaterThan(text.indexOf("[["));
+  });
+
+  it("says how large a parsed source may be", async () => {
+    const meta = { data: Array.from({ length: 10000 }, (_, i) => i) };
+    const { diagnostics } = await inspectProject(snapshot(JSON.stringify({ kerangka: "0.1", app: "wide", meta })));
+    expect(diagnostics).toEqual([
+      expect.objectContaining({
+        code: "STUDIO_JOB_LIMIT",
+        message: "The source has more than 10,000 nodes, the most Studio inspects. A list item counts as one, a key with its value as three.",
+        hint: overLimit,
+      }),
+    ]);
+  });
+
+  it("keeps the model when only a page file is over a limit", async () => {
+    const input = snapshot(JSON.stringify(model));
+    input.sources["deep.uidl.json"] = { format: "json", text: `{"root":${"[".repeat(40)}0${"]".repeat(40)}}` };
+    const { inspection, diagnostics } = await inspectProject(input);
+    expect(inspection?.app).toBe("inspection-probe");
+    expect(diagnostics).toContainEqual(
+      expect.objectContaining({
+        code: "STUDIO_JOB_LIMIT",
+        source: "deep.uidl.json",
+        hint: "Studio has no setting for this limit. It does not stop editing or saving, but this page has no preview until its file is under it.",
+      }),
+    );
+  });
+
+  it.each([
+    { label: "views alone", views: 101, pages: 0, message: "The model has 101 screens. Studio inspects at most 100." },
+    { label: "views and page files", views: 100, pages: 1, message: "The model and its page files have 101 screens. Studio inspects at most 100." },
+  ])("states the limit and the count of screens over the budget: $label", async ({ views, pages, message }) => {
+    const lists = Object.fromEntries(Array.from({ length: views - 1 }, (_, i) => [`list${i}`, { list: "Request" }]));
+    const input = snapshot(JSON.stringify({ ...model, views: { ...lists, request: { form: "Request" } } }));
+    for (let i = 0; i < pages; i++) input.sources[`page${i}.uidl.json`] = { format: "json", text: "{}" };
+    const { inspection, diagnostics } = await inspectProject(input);
+    expect(inspection).toBeNull();
+    expect(diagnostics).toEqual([expect.objectContaining({ code: "STUDIO_JOB_LIMIT", path: "/views", message, hint: overLimit })]);
   });
 
   it("projects each screen once per group of roles that see the same navigation (ADR-0052)", async () => {
@@ -166,7 +216,7 @@ describe("bounded Studio inspection subprocess", () => {
     const result = await inspectProject(snapshot(JSON.stringify({ kerangka: "0.1", app: "over-budget", entities: crowded })));
     expect(result.inspection).toBeNull();
     expect(result.diagnostics).toEqual([
-      expect.objectContaining({ severity: "error", code: "STUDIO_JOB_LIMIT", path: "/entities", message }),
+      expect.objectContaining({ severity: "error", code: "STUDIO_JOB_LIMIT", path: "/entities", message, hint: overLimit }),
     ]);
   });
 
