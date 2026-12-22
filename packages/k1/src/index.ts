@@ -10,6 +10,7 @@
 export * from "./types.js";
 export * from "./lexer.js";
 export * from "./parser.js";
+export * from "./decimal.js";
 export * from "./evaluator.js";
 export * from "./builtins.js";
 export * from "./temporal.js";

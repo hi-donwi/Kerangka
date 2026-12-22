@@ -24,11 +24,16 @@ function readPath(record: Record<string, unknown>, path: string): unknown {
   }, record);
 }
 
+const isDecimalText = (value: unknown): boolean => typeof value === "string" && /^-?\d+(\.\d+)?$/.test(value);
+
 function compareValues(left: unknown, right: unknown): number {
   if (left === right) return 0;
   if (left === undefined || left === null) return -1;
   if (right === undefined || right === null) return 1;
   if (typeof left === "number" && typeof right === "number") return left - right;
+  // A decimal that no number holds is stored as its wire string (ADR-0057), next to numbers.
+  if (typeof left === "number" && isDecimalText(right)) return left - Number(right);
+  if (typeof right === "number" && isDecimalText(left)) return Number(left) - right;
   const leftText = String(left ?? "");
   const rightText = String(right ?? "");
   return leftText < rightText ? -1 : leftText > rightText ? 1 : 0;
@@ -298,9 +303,8 @@ export class MemoryStore implements StorePort {
       data.createdBy = options.actor.id;
       data.updatedBy = options.actor.id;
     }
-    if (data.version === undefined && record.version !== undefined) {
-      data.version = Number(record.version);
-    }
+    // Every record has a version from the start, as a row does in the SQL stores.
+    data.version = Number(record.version ?? 1);
 
     table.set(id, data);
     this.rebuildIndexes(entityName);
@@ -330,13 +334,15 @@ export class MemoryStore implements StorePort {
     const updated: Record<string, unknown> = {
       ...existing,
       ...patch,
+      // A write made inside a tenant stays inside it, whatever the patch says.
+      ...(options?.tenantId ? { tenantId: options.tenantId } : {}),
       updatedAt: new Date().toISOString(),
       ...(options?.actor?.id ? { updatedBy: options.actor.id } : {}),
     };
 
-    if (existing.version !== undefined) {
-      updated.version = patch.version !== undefined ? Number(patch.version) : Number(existing.version) + 1;
-    }
+    // The store counts versions itself. A caller that sends the whole record back sends the version
+    // it read too, and taking that one would leave a changed record looking unchanged.
+    updated.version = Number(existing.version ?? 0) + 1;
     this.assertUnique(entityName, String(id), updated, existing);
     this.assertTargetsExist(entityName, String(id), updated, existing);
 

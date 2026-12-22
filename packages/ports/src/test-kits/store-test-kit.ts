@@ -57,6 +57,7 @@ export function createStoreTestKit(
 
       const afterDelete = await store.get("Product", created.id as string);
       expect(afterDelete).toBeNull();
+      expect(await store.delete("Product", created.id as string)).toBe(false);
     });
 
     // -------------------------------------------------------------------------
@@ -78,6 +79,20 @@ export function createStoreTestKit(
       const findT1 = await store.find("Order", {}, { tenantId: "tenant-a" });
       expect(findT1.items.some((i) => i.id === itemT1.id)).toBe(true);
       expect(findT1.items.some((i) => i.id === itemT2.id)).toBe(false);
+    });
+
+    it("keeps a record written inside a tenant in that tenant, whatever the write says", async () => {
+      const created = await store.create("Order", { number: "ORD-003", tenantId: "tenant-b" }, { tenantId: "tenant-a" });
+      const id = created.id as string;
+      expect(await store.get("Order", id, { tenantId: "tenant-b" })).toBeNull();
+
+      await store.update("Order", id, { number: "ORD-003b", tenantId: "tenant-b" }, { tenantId: "tenant-a" });
+      expect(await store.get("Order", id, { tenantId: "tenant-b" })).toBeNull();
+      expect((await store.get("Order", id, { tenantId: "tenant-a" }))?.number).toBe("ORD-003b");
+
+      expect(await store.delete("Order", id, { tenantId: "tenant-b" })).toBe(false);
+      expect(await store.delete("Order", id, { tenantId: "tenant-b", soft: true })).toBe(false);
+      expect(await store.get("Order", id, { tenantId: "tenant-a" })).not.toBeNull();
     });
 
     // -------------------------------------------------------------------------
@@ -114,6 +129,17 @@ export function createStoreTestKit(
       // Update with stale expectedVersion must throw VersionConflictError
       await expect(
         store.update("Inventory", id, { qty: 80 }, { expectedVersion: 1 })
+      ).rejects.toThrow(VersionConflictError);
+    });
+
+    it("counts versions itself when the whole record is written back", async () => {
+      const created = await store.create("Inventory", { sku: "SKU-98", qty: 1 });
+      const id = created.id as string;
+      const read = (await store.get("Inventory", id)) as Record<string, unknown>;
+
+      await store.update("Inventory", id, { ...read, qty: 2 }, { expectedVersion: read.version as number });
+      await expect(
+        store.update("Inventory", id, { ...read, qty: 3 }, { expectedVersion: read.version as number })
       ).rejects.toThrow(VersionConflictError);
     });
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync, readdirSync, mkdtempSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { resolve, join } from "node:path";
 import * as os from "node:os";
-import { compileExpression, evaluate } from "@kerangka/k1";
+import { compileExpression, evaluate, withoutDecimals } from "@kerangka/k1";
 import { compile, parseFieldShorthand, CompilerError } from "@kerangka/compiler";
 import { loadEngine } from "@kerangka/engine-ts";
 
@@ -25,7 +25,7 @@ describe("Kerangka Conformance Test Suite", () => {
               }
               if (tc.expect.value !== undefined) {
                 const val = evaluate(ast, tc.input.context ?? {});
-                expect(val).toEqual(tc.expect.value);
+                expect(withoutDecimals(val)).toEqual(tc.expect.value);
               }
               break;
             }

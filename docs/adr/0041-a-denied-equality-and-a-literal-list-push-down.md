@@ -128,3 +128,8 @@ string/text fields accept exact string literals for `!=` and `in` using `COLLATE
 predicates remain in the AST until the store can inspect KIR type and nullability. Integer values
 must be safe integers. Null values, mismatched values, nullable fields, unsupported types, and
 membership lists larger than 1000 stay in process. Empty literal membership narrows to `FALSE`.
+
+## Amendment: decimals compare as `numeric` (2026-12-22)
+
+The cast of required decimal fields to `double precision` is superseded by ADR-0057. The evaluator compares
+decimals exactly, so PostgreSQL compares them as `numeric`.

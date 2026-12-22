@@ -5,6 +5,7 @@
  * License: Apache-2.0
  */
 
+import { decideWrite, hasProperty, type WriteContext, type WriteDecision } from "./write-boundary.js";
 import {
   evaluate,
   compileExpression,
@@ -12,6 +13,14 @@ import {
   addDuration,
   getNextCronRun,
   K1EvaluationError,
+  Decimal,
+  compareNumeric,
+  decimalText,
+  exactDecimal,
+  isNumeric,
+  sameScalar,
+  type Numeric,
+  withoutDecimals,
 } from "@kerangka/k1";
 import {
   ActorContext,
@@ -86,10 +95,25 @@ function decimalScale(def: unknown): number | undefined {
   return undefined;
 }
 
-/** The wire string of a decimal value, at the declared scale (`300` at scale 2 → `"300.00"`). */
-function decimalWire(value: number, scale: number | undefined): string {
-  if (!Number.isFinite(value)) return String(value);
-  return scale !== undefined && Number.isInteger(scale) && scale >= 0 ? value.toFixed(scale) : String(value);
+/**
+ * The wire form of a decimal field, rounded HALF_EVEN at the declared scale (`300` at scale 2 is
+ * `"300.00"`). A string that fits the scale, or that `validate` would refuse, stays as it is.
+ */
+function decimalWire(value: unknown, scale: number | undefined): unknown {
+  const places = scale !== undefined && Number.isInteger(scale) && scale >= 0 ? scale : undefined;
+  if (isNumeric(value)) return decimalText(value, places);
+  if (typeof value !== "string" || places === undefined || !DECIMAL_WIRE.test(value)) return value;
+  const fraction = value.split(".")[1] ?? "";
+  const exact = fraction.length > places ? exactDecimal(value) : undefined;
+  return exact === undefined ? value : decimalText(exact, places);
+}
+
+/** The field types that hold a binary float by declaration, so their values stay numbers. */
+const FLOAT_TYPES = new Set(["float", "number", "double"]);
+
+/** A computed value in the form its field holds: a float is a number, however many digits it has. */
+function heldBy(def: unknown, value: unknown): unknown {
+  return value instanceof Decimal && FLOAT_TYPES.has(fieldTypeName(def) ?? "") ? Number(value) : value;
 }
 
 /** Embedded entities may nest; a self-referencing one must not recurse forever. */
@@ -210,10 +234,10 @@ export class Engine {
     if (value === undefined || value === null) return null;
     if (typeof value !== "string") return value;
     const declared = (type ?? "").toLowerCase();
-    const isNumeric = /^(int|integer|number|decimal|numeric|float|double|money)/.test(declared);
+    const numeric = /^(int|integer|number|decimal|numeric|float|double|money)/.test(declared);
     const isBoolean = /^(bool)/.test(declared);
-    if (isNumeric && /^-?\d+(\.\d+)?$/.test(value.trim())) {
-      return Number(value.trim());
+    if (numeric && DECIMAL_WIRE.test(value.trim())) {
+      return exactDecimal(value.trim()) ?? Number(value.trim());
     }
     if (isBoolean && /^(true|false)$/i.test(value.trim())) {
       return value.trim().toLowerCase() === "true";
@@ -233,6 +257,7 @@ export class Engine {
     record: Record<string, unknown>,
     extra: Record<string, unknown> = {},
   ): unknown {
+    if (value instanceof Decimal) return value;
     if (Array.isArray(value)) {
       return value.map((item) => this.resolveCell(item, record, extra));
     }
@@ -551,6 +576,14 @@ export class Engine {
    * unaffected; a string that is not a decimal is left as it is, for `validate` to refuse.
    */
   decodeRecord(entityName: string, record: Record<string, unknown>): Record<string, unknown> {
+    return withoutDecimals(this.exactRecord(entityName, record));
+  }
+
+  /**
+   * The record as K1 computes with it, where a decimal that no number holds is a `Decimal`
+   * (ADR-0057). That form stays inside the engine: every record it hands back is plain data.
+   */
+  private exactRecord(entityName: string, record: Record<string, unknown>): Record<string, unknown> {
     const fields = this.ir.entities?.[entityName]?.fields as Record<string, unknown> | undefined;
     return fields ? this.decodeFields(fields, record, 0) : record;
   }
@@ -572,11 +605,12 @@ export class Engine {
 
   private decodeValue(def: unknown, value: unknown, depth: number): unknown {
     const type = fieldTypeName(def);
+    if (value instanceof Decimal) return heldBy(def, value);
     // A form sends "" for a field it left empty. No value of these types is blank, a SQL column
     // of most of them refuses an empty string, and two blanks in a unique one would collide.
     if (value === "" && BLANK_IS_ABSENT.has(type ?? "")) return null;
     if (type === "decimal") {
-      return typeof value === "string" && DECIMAL_WIRE.test(value.trim()) ? Number(value.trim()) : value;
+      return typeof value === "string" ? (exactDecimal(value.trim()) ?? value) : value;
     }
     // An int may travel as a string (spec/semantics/types.md), and a form sends one. A whole
     // number inside the safe range becomes the number it names; anything else is left as it is,
@@ -585,7 +619,7 @@ export class Engine {
       const whole = Number(value.trim());
       return Number.isSafeInteger(whole) ? whole : value;
     }
-    if ((type === "float" || type === "number" || type === "double") && typeof value === "string" && DECIMAL_WIRE.test(value.trim())) {
+    if (FLOAT_TYPES.has(type ?? "") && typeof value === "string" && DECIMAL_WIRE.test(value.trim())) {
       return Number(value.trim());
     }
     if (type === "list") {
@@ -629,11 +663,7 @@ export class Engine {
 
   private encodeValue(def: unknown, value: unknown, depth: number): unknown {
     const type = fieldTypeName(def);
-    if (type === "decimal") {
-      // A number becomes its wire string at the declared scale; a value that is already a
-      // wire string (or anything validate would refuse) is left exactly as it is.
-      return typeof value === "number" ? decimalWire(value, decimalScale(def)) : value;
-    }
+    if (type === "decimal") return decimalWire(value, decimalScale(def));
     if (type === "list") {
       const element = (def as { element?: unknown }).element;
       return Array.isArray(value) && element !== undefined
@@ -747,7 +777,7 @@ export class Engine {
     return {
       entityName,
       opName,
-      record: this.decodeRecord(entityName, record),
+      record: this.exactRecord(entityName, record),
       input: this.decodeInput(entityName, opName, input),
       actor,
       options,
@@ -801,7 +831,7 @@ export class Engine {
     const entity = this.ir.entities?.[entityName];
     if (!entity) return { ...record };
 
-    const result = this.decodeRecord(entityName, record);
+    const result = this.exactRecord(entityName, record);
     for (const [fieldName, fieldDef] of Object.entries(entity.fields ?? {})) {
       if (result[fieldName] !== undefined) continue;
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -812,10 +842,10 @@ export class Engine {
         const expression = this.asExpression(defaultValue);
         if (expression) {
           try {
-            result[fieldName] = evaluate(
+            result[fieldName] = heldBy(fieldDef, evaluate(
               expression,
               this.evalContext({ record: result, data: result, actor, now }),
-            );
+            ));
             continue;
           } catch {
             // Fall through to the declared string when an expression cannot be evaluated.
@@ -824,14 +854,18 @@ export class Engine {
       }
       result[fieldName] = defaultValue;
     }
-    return result;
+    return withoutDecimals(result);
   }
 
   compute(entityName: string, record: Record<string, unknown>): Record<string, unknown> {
+    return withoutDecimals(this.exactlyComputed(entityName, record));
+  }
+
+  private exactlyComputed(entityName: string, record: Record<string, unknown>): Record<string, unknown> {
     const entity = this.ir.entities?.[entityName];
     if (!entity) return { ...record };
 
-    const result = this.decodeRecord(entityName, record);
+    const result = this.exactRecord(entityName, record);
 
     for (const [fieldName, fieldDef] of Object.entries(entity.fields ?? {})) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -842,7 +876,7 @@ export class Engine {
             f.compute as ExprNode,
             this.evalContext({ record: result, data: result }),
           );
-          result[fieldName] = val;
+          result[fieldName] = heldBy(f, val);
         } catch (err) {
           // A decision table that cannot decide must fail the operation, not leave the
           // field silently unset (ADR-0008, fail closed). Other evaluation failures keep
@@ -884,9 +918,9 @@ export class Engine {
       }
 
       if (val !== undefined && val !== null) {
-        // Decoded above, so a decimal that is still not a number was never one. Its min and
+        // Decoded above, so a decimal that is still not numeric was never one. Its min and
         // max below compare numbers only, so letting it through would skip them silently.
-        if (f.type === "decimal" && typeof val !== "number") {
+        if (f.type === "decimal" && !isNumeric(val)) {
           errors.push({
             field: path,
             message: `Field '${path}' must be a decimal number, such as "12.50"`,
@@ -933,14 +967,14 @@ export class Engine {
             });
           }
         }
-        if (f.min !== undefined && typeof val === "number" && val < f.min) {
+        if (f.min !== undefined && isNumeric(val) && compareNumeric(val, Number(f.min)) < 0) {
           errors.push({
             field: path,
             message: `Field '${path}' must be >= ${f.min}`,
             code: "MIN_CONSTRAINT",
           });
         }
-        if (f.max !== undefined && typeof val === "number" && val > f.max) {
+        if (f.max !== undefined && isNumeric(val) && compareNumeric(val, Number(f.max)) > 0) {
           errors.push({
             field: path,
             message: `Field '${path}' must be <= ${f.max}`,
@@ -1056,7 +1090,7 @@ export class Engine {
     }
 
     const errors: ValidationErrorItem[] = [];
-    record = this.decodeRecord(entityName, record);
+    record = this.exactRecord(entityName, record);
 
     // 1. Field-level validation, and the rows of an embedded entity the record holds
     this.validateFields(entity.fields ?? {}, record, "", errors, 0);
@@ -1190,7 +1224,7 @@ export class Engine {
 
     // Guard condition check
     if (opDef.when && typeof opDef.when === "object") {
-      const workingRecord = this.compute(entityName, record);
+      const workingRecord = this.exactlyComputed(entityName, record);
       const nowIso = options.now
         ? (typeof options.now === "string" ? options.now : options.now.toISOString())
         : new Date().toISOString();
@@ -1294,7 +1328,7 @@ export class Engine {
 
     const entity = this.ir.entities?.[entityName];
     const isTransition = Boolean(entity.workflow?.transitions?.[opName]);
-    const workingRecord = this.compute(entityName, record);
+    const workingRecord = this.exactlyComputed(entityName, record);
     const nextRecord: Record<string, unknown> = { ...workingRecord };
     const events: CloudEvent[] = [];
     const effects: Effect[] = [];
@@ -1461,7 +1495,7 @@ export class Engine {
       }
     }
 
-    const projectedRecord = this.compute(entityName, nextRecord);
+    const projectedRecord = this.exactlyComputed(entityName, nextRecord);
 
     // Validate Invariants
     const validation = this.validate(entityName, projectedRecord);
@@ -1480,13 +1514,13 @@ export class Engine {
 
     effects.push({ type: "persist", entity: entityName, record: projectedRecord });
 
-    return {
+    return withoutDecimals({
       ok: true,
       patch,
       projectedRecord,
       events,
       effects,
-    };
+    });
   }
 
   /**
@@ -1871,15 +1905,16 @@ export class Engine {
       const where = typeof kpi.where === "string" && kpi.where.trim() !== "" ? compileExpression(kpi.where) : undefined;
       const rows: Record<string, unknown>[] = [];
       for (const record of records) {
-        const decoded = this.decodeRecord(source.entity, record);
+        const decoded = this.exactRecord(source.entity, record);
         if (!where || evaluate(where, this.evalContext({ record: decoded, data: decoded, actor })) === true) rows.push(decoded);
       }
       const args: ExprNode[] = [{ $bind: "rows" }, ...(source.field ? [{ literal: source.field }] : [])];
       const value = evaluate({ $expr: source.aggregate, args }, { rows });
-      if (typeof value !== "number" || !Number.isFinite(value)) {
+      const shown = isNumeric(value) ? Number(value) : Number.NaN;
+      if (!Number.isFinite(shown)) {
         return { ok: false, code: "KPI_INVALID", reason: `KPI '${label}' did not evaluate to a number` };
       }
-      return { ok: true, value };
+      return { ok: true, value: shown };
     } catch (error) {
       return { ok: false, code: "KPI_INVALID", reason: `KPI '${label}' cannot be evaluated: ${(error as Error).message}` };
     }
@@ -1902,6 +1937,42 @@ export class Engine {
       entity.traits?.includes("std:tenantScoped") ||
         entity.fields?.tenantId !== undefined ||
         this.ir.multitenancy !== undefined
+    );
+  }
+
+  /**
+   * The property that holds the tenant of an entity's records. A `tenantId` the entity declares is
+   * the tenant (ADR-0031); otherwise the model's `multitenancy.field` names it.
+   */
+  tenantField(entityName: string): string {
+    if (this.ir.entities?.[entityName]?.fields?.tenantId !== undefined) return "tenantId";
+    return this.ir.multitenancy?.field ?? "tenantId";
+  }
+
+  /** Whether an entity's records have this property, so a query may filter or sort by it. */
+  hasProperty(entityName: string, name: string): boolean {
+    const entity = this.ir.entities?.[entityName];
+    return Boolean(entity) && hasProperty(entity, this.tenantField(entityName), name);
+  }
+
+  /**
+   * What of `input` the caller may write to a record, or why it may not (ADR-0056).
+   *
+   * Ask before `validate`: an update validates `{ ...existing, ...values }`, a create validates
+   * `values` with their defaults. The answer never holds the tenant, the state of a stored record,
+   * or anything the store keeps itself.
+   */
+  acceptWrite(entityName: string, input: Record<string, unknown>, context: WriteContext = {}): WriteDecision {
+    const entity = this.ir.entities?.[entityName];
+    if (!entity) {
+      const reason = `Unknown entity '${entityName}'`;
+      return { ok: false, code: "INPUT_INVALID", reason, errors: [{ message: reason, code: "UNKNOWN_ENTITY" }] };
+    }
+    return withoutDecimals(
+      decideWrite(entity, this.tenantField(entityName), this.exactRecord(entityName, input), {
+        ...context,
+        ...(context.existing ? { existing: this.exactRecord(entityName, context.existing) } : {}),
+      }),
     );
   }
 
@@ -1942,7 +2013,7 @@ export class Engine {
             `A tenant-scoped read with no caller is refused, not answered with every tenant's rows.`,
         };
       }
-      conditions.push(["==", ["get", "tenantId"], actor.tenantId] as unknown as ExprNode);
+      conditions.push(["==", ["get", this.tenantField(entityName)], actor.tenantId] as unknown as ExprNode);
     }
 
     // 2. Soft delete. A deleted row is not readable, whoever is asking.
@@ -2072,7 +2143,7 @@ export class Engine {
             reason: `'${operation}' on '${entityName}' is granted to this actor only under a condition on the record`,
           };
         }
-        const decoded = this.decodeRecord(entityName, record);
+        const decoded = this.exactRecord(entityName, record);
         for (const condition of conditions) {
           try {
             // A condition is a predicate, not a cell: compiled as written, never read as a word.
@@ -2277,7 +2348,7 @@ export class Engine {
         policy: policyName,
         action: p.run,
         targetId,
-        input,
+        input: withoutDecimals(input),
         // Idempotent policy execution keyed by event id and policy name (PLAN.md §7.7).
         idempotencyKey: `${(event as { id?: string }).id ?? eventName}:${policyName}`,
       });
@@ -2345,26 +2416,21 @@ export class Engine {
           const trimmed = cell.trim();
           if (trimmed === "-") continue;
 
-          if (trimmed.startsWith(">=") && typeof val === "number") {
-            const num = Number(trimmed.slice(2).trim());
-            if (!(val >= num)) { ruleMatched = false; break; }
-          } else if (trimmed.startsWith(">") && typeof val === "number") {
-            const num = Number(trimmed.slice(1).trim());
-            if (!(val > num)) { ruleMatched = false; break; }
-          } else if (trimmed.startsWith("<=") && typeof val === "number") {
-            const num = Number(trimmed.slice(2).trim());
-            if (!(val <= num)) { ruleMatched = false; break; }
-          } else if (trimmed.startsWith("<") && typeof val === "number") {
-            const num = Number(trimmed.slice(1).trim());
-            if (!(val < num)) { ruleMatched = false; break; }
+          const against = (bound: string) => compareNumeric(val as Numeric, exactDecimal(bound.trim()) ?? Number(bound));
+          if (trimmed.startsWith(">=") && isNumeric(val)) {
+            if (!(against(trimmed.slice(2)) >= 0)) { ruleMatched = false; break; }
+          } else if (trimmed.startsWith(">") && isNumeric(val)) {
+            if (!(against(trimmed.slice(1)) > 0)) { ruleMatched = false; break; }
+          } else if (trimmed.startsWith("<=") && isNumeric(val)) {
+            if (!(against(trimmed.slice(2)) <= 0)) { ruleMatched = false; break; }
+          } else if (trimmed.startsWith("<") && isNumeric(val)) {
+            if (!(against(trimmed.slice(1)) < 0)) { ruleMatched = false; break; }
           } else if (trimmed.startsWith("[") || trimmed.startsWith("(")) {
             const m = trimmed.match(/^([[(])\s*([0-9.]+)\s*\.\.\s*([0-9.]+)\s*([\])])$/);
-            if (m && typeof val === "number") {
+            if (m && isNumeric(val)) {
               const [, leftBracket, minStr, maxStr, rightBracket] = m;
-              const min = Number(minStr);
-              const max = Number(maxStr);
-              const minOk = leftBracket === "[" ? val >= min : val > min;
-              const maxOk = rightBracket === "]" ? val <= max : val < max;
+              const minOk = leftBracket === "[" ? against(minStr!) >= 0 : against(minStr!) > 0;
+              const maxOk = rightBracket === "]" ? against(maxStr!) <= 0 : against(maxStr!) < 0;
               if (!minOk || !maxOk) { ruleMatched = false; break; }
             }
           } else if (trimmed.includes(",")) {
@@ -2381,7 +2447,7 @@ export class Engine {
             }
           }
         } else if (typeof cell === "number" || typeof cell === "boolean") {
-          if (val !== cell) {
+          if (!sameScalar(val, cell)) {
             ruleMatched = false;
             break;
           }

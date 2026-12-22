@@ -8,7 +8,7 @@
  */
 
 import type { KIRDocument } from "@kerangka/compiler";
-import { QueryPlan, ActorContext } from "@kerangka/engine-ts";
+import { QueryPlan, ActorContext, compareNumeric, exactDecimal, isNumeric, sameScalar } from "@kerangka/engine-ts";
 import { QueryFilter } from "@kerangka/ports";
 
 type ExprNode = unknown;
@@ -169,11 +169,11 @@ function matchesExpr(
       const r = valueOf(record, right, actor, fieldType);
       if (r === false && (l === false || l === undefined || l === null)) return true;
       if (l === false && (r === false || r === undefined || r === null)) return true;
-      return l === r;
+      return sameScalar(l, r);
     }
     case "!=":
     case "<>":
-      return valueOf(record, left, actor, fieldType) !== valueOf(record, right, actor, fieldType);
+      return !sameScalar(valueOf(record, left, actor, fieldType), valueOf(record, right, actor, fieldType));
     case ">":
       return compare(valueOf(record, left, actor, fieldType), valueOf(record, right, actor, fieldType)) > 0;
     case ">=":
@@ -182,10 +182,11 @@ function matchesExpr(
       return compare(valueOf(record, left, actor, fieldType), valueOf(record, right, actor, fieldType)) < 0;
     case "<=":
       return compare(valueOf(record, left, actor, fieldType), valueOf(record, right, actor, fieldType)) <= 0;
-    case "in":
-      return Array.isArray(valueOf(record, right, actor, fieldType))
-        ? (valueOf(record, right, actor, fieldType) as unknown[]).includes(valueOf(record, left, actor, fieldType))
-        : false;
+    case "in": {
+      const members = valueOf(record, right, actor, fieldType);
+      const value = valueOf(record, left, actor, fieldType);
+      return Array.isArray(members) && members.some((member) => sameScalar(member, value));
+    }
     case "is_null":
       return valueOf(record, left, actor, fieldType) === null || valueOf(record, left, actor, fieldType) === undefined;
     default:
@@ -231,7 +232,8 @@ function valueOf(
 function normalizeFieldValue(value: unknown, type?: string): unknown {
   if (typeof value !== "string") return value;
   const normalizedType = type?.toLowerCase();
-  if (["decimal", "float", "number", "double"].includes(normalizedType ?? "") && /^-?\d+(?:\.\d+)?$/.test(value.trim())) {
+  if (normalizedType === "decimal") return exactDecimal(value.trim()) ?? value;
+  if (["float", "number", "double"].includes(normalizedType ?? "") && /^-?\d+(?:\.\d+)?$/.test(value.trim())) {
     const numeric = Number(value.trim());
     return Number.isFinite(numeric) ? numeric : value;
   }
@@ -246,7 +248,7 @@ function normalizeFieldValue(value: unknown, type?: string): unknown {
 }
 
 function compare(a: unknown, b: unknown): number {
-  if (typeof a === "number" && typeof b === "number") return a - b;
+  if (isNumeric(a) && isNumeric(b)) return compareNumeric(a, b);
   const sa = String(a ?? "");
   const sb = String(b ?? "");
   return sa < sb ? -1 : sa > sb ? 1 : 0;
@@ -263,7 +265,7 @@ export function applyOrderBy(
     for (const { field, direction } of orderBy) {
       const av = normalizeFieldValue(a[field], fieldType?.(field));
       const bv = normalizeFieldValue(b[field], fieldType?.(field));
-      if (av === bv) continue;
+      if (sameScalar(av, bv)) continue;
       const cmp = compare(av, bv);
       return direction === "desc" ? -cmp : cmp;
     }

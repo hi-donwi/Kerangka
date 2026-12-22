@@ -48,7 +48,10 @@ export interface Diagnostic {
 | `TYPE_MISMATCH` | Value is not of the field's declared type (also reported at compile time, see 3.1) |
 | `MIN_CONSTRAINT` | Value is below `min`, or a text or list is smaller than `min`: a number by its value, a string or text by its length in characters, a list by its item count |
 | `MAX_CONSTRAINT` | Value is above `max`, measured as for `MIN_CONSTRAINT` |
-| `INVALID_DECIMAL` | A decimal is not a number, or has more digits than its `precision` and `scale` allow |
+| `INVALID_DECIMAL` | A decimal is not a number, or has more digits than its `precision` and `scale` allow, or more than 28 |
+| `DECIMAL_PRECISION` | The store behind the server cannot keep every digit of the decimal |
+| `READ_ONLY_FIELD` | A create or an update sets the workflow state, or changes the key of a record |
+| `UNKNOWN_FIELD` | A record, a filter or a sort names a field the entity does not have (also reported at compile time, see 3.1) |
 | `INVALID_ENUM_VALUE` | Value is not one of the `values` of an enum field |
 | `PATTERN_MISMATCH` | Reserved. String does not match a declared regular expression; no engine emits it, because a field has no pattern |
 | `INVALID_FORMAT` | String is not in the format its type specifies (`email`, `url`, `uuid`) |
@@ -66,6 +69,10 @@ export interface Diagnostic {
 | `GUARD_FAILED` | Action `when` predicate evaluated to `false` or `null` |
 | `INVALID_TRANSITION` | Current entity state cannot transition via the requested action |
 | `FORBIDDEN` | Requesting actor lacks role or row-level permission for the operation |
+| `TENANT_REQUIRED` | The entity is tenant-scoped and the request established no tenant |
+| `IDEMPOTENCY_CONFLICT` | The `Idempotency-Key` was used before with a different payload |
+| `IDEMPOTENCY_IN_PROGRESS` | The request that first used the `Idempotency-Key` has not finished |
+| `PAYLOAD_TOO_LARGE` | The request body is larger than the server accepts |
 
 ### 3.4 Invariants
 | Error Code | Meaning |
