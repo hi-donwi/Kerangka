@@ -58,8 +58,11 @@ published in a registry release or deployed anywhere.
 
 Edits on a read-only host are drafts: the host applies them to an in-memory copy of the
 source and recompiles it, and the toolbar counts them until they are undone or the page is
-reloaded. See [Context Atlas Studio examples](../../examples/context-atlas-examples.md) for
-API-only, web-only, and full-stack sample projects and local launch instructions.
+reloaded. The draft exists only in the open page, on a writable host too, so the browser
+asks before a reload or a closed tab discards unsaved changes. The console does not copy
+model source into browser storage. See [Context Atlas Studio
+examples](../../examples/context-atlas-examples.md) for API-only, web-only, and full-stack
+sample projects and local launch instructions.
 
 The desktop and stacked narrow layouts use the same source snapshot. A YAML entry opens
 read-only, from the inspection alone; no source construct is silently rewritten.
@@ -86,6 +89,14 @@ roots; the project snapshot arrives over stdin. Compilation accepts a single doc
 and shipped official packs only. Workspace contexts and external/file/installed packages
 are source-only with diagnostics, not automatically resolved. Lock text remains inspectable;
 P1 is not a package/version resolver or reproducible release builder.
+
+One job inspects at most 50 entities and 500 fields. A larger model is not inspected, and the
+diagnostic states both limits and the model's own counts.
+
+`GET /studio/api/export` returns the open sources as one JSON bundle, and
+`POST /studio/api/import` checks such a bundle and returns its sources; it writes nothing. Both
+are held to the 4 MiB project budget, so a bundle this host exported can be imported again. A
+larger one is answered with `STUDIO_IMPORT_LIMIT`. The console has no control for either yet.
 
 Node's permission model is not a general JavaScript/network sandbox. The profile never
 loads user code, fetches schemas, installs packages, dispatches connectors, or runs engine
@@ -124,6 +135,25 @@ The source API never enables wildcard CORS or accepts `Origin: null`. Message ha
 requires the exact frame Window, nonce/channel, known vocabulary, and bounded values;
 `null` alone is not trusted authority. Trusted runtime/registry/build code remains part
 of the boundary; this is not a sandbox for arbitrary third-party JavaScript/plugins.
+
+## What the Console Loads
+
+The host sends its assets uncompressed, so the sizes that matter are the raw ones. The console
+opens with its own code and React; each canvas is fetched when its tab is first opened, and the
+part that checks a document for the preview, with the UIDL schema and Zod, when the preview is.
+The renderer is loaded by the preview frame alone. A canvas that cannot be fetched says so and
+can be tried again; the draft stays.
+
+| JavaScript the console fetches | Before the split | After | Budget |
+|---|---|---|---|
+| To open | 768.9 KiB | 249.3 KiB | 280 KiB |
+| To show the Map, the first canvas | included above | 185.6 KiB | 210 KiB |
+| To open the preview | included above | 107.0 KiB | 125 KiB |
+
+Measured on 2026-12-22, before the split with Vite 8.3.4 and after it with Vite 8.3.7.
+`apps/studio/src/bundle-budget.ts` holds the budgets. `npm run build` prints the current sizes
+and fails when a step is over its budget, or when the renderer, the schema library, or a canvas
+is loaded before it is needed.
 
 ## Verification and Remaining Gates
 

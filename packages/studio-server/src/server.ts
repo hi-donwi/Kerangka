@@ -56,6 +56,7 @@ function json(response: ServerResponse, status: number, value: unknown): void {
 }
 
 const DRAFT_BYTES = PROJECT_BYTES;
+const IMPORT_DISCARD_BYTES = 4 * PROJECT_BYTES;
 const DRAFT_OPERATIONS = 32;
 const DRAFT_DEFINITION = 4096;
 
@@ -86,6 +87,31 @@ async function readScenarioBody(request: IncomingMessage): Promise<string> {
     }
     chunks.push(buffer);
   }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+/**
+ * Read an import body, capped at the project budget: an export is never larger than that, so
+ * whatever this host exported it can also import.
+ *
+ * An oversized body is discarded rather than cut off. Closing the socket while the caller is
+ * still sending would lose the answer, and the caller would see a network failure instead of
+ * the reason. Past `IMPORT_DISCARD_BYTES` the connection is dropped after all.
+ */
+async function readImportBody(request: IncomingMessage): Promise<string> {
+  let chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of request) {
+    const buffer = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+    size += buffer.length;
+    if (size <= PROJECT_BYTES) chunks.push(buffer);
+    else chunks = [];
+    if (size > IMPORT_DISCARD_BYTES) {
+      request.destroy();
+      break;
+    }
+  }
+  if (size > PROJECT_BYTES) throw new StudioError("STUDIO_IMPORT_LIMIT");
   return Buffer.concat(chunks).toString("utf8");
 }
 
@@ -804,7 +830,7 @@ export async function startStudio(options: StudioOptions): Promise<StudioHost> {
             json(response, 405, { code: "STUDIO_READ_ONLY", message: "Studio accepts POST for import only." });
             return;
           }
-          const body = await readScenarioBody(request);
+          const body = await readImportBody(request);
           let value: unknown;
           try { value = JSON.parse(body); } catch { throw new StudioError("STUDIO_DRAFT_REQUEST"); }
           const imported = parseImportedBundle(value);

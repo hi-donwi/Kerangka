@@ -1,9 +1,10 @@
 import { createRoot } from "react-dom/client";
 import { useState } from "react";
 import { UIDocumentRenderer, createDocumentState, type DocumentStateStore, type UIDLDocument } from "uidl-runtime";
-import { preparePreview, readOnlyAdapter } from "./preview-policy";
+import { readOnlyAdapter } from "./preview-adapter";
+import { preparePreview } from "./preview-policy";
 import { PREVIEW_HIGHLIGHT, previewSelectionMessage, readPreviewHighlight } from "./preview-selection";
-import { editorThemes } from "./editor-catalog";
+import { editorThemes } from "./editor-themes";
 import "uidl-runtime/style.css";
 import "./preview.css";
 

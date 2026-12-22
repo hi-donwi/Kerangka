@@ -36,6 +36,10 @@ const pageId = (key: string) => `page-${createHash("sha256").update(key).digest(
 const ROLE_DOCUMENTS = 200;
 const ROLE_DOCUMENT_BYTES = 768 * 1024;
 
+// The model scale one inspection job accepts (docs/studio/security.md, Resource Budgets).
+const MODEL_ENTITIES = 50;
+const MODEL_FIELDS = 500;
+
 /**
  * The roles that see a different navigation than the full list, grouped by the entries they
  * see (ADR-0052). Empty when no entry is filtered by role: every role then sees one document.
@@ -185,8 +189,13 @@ function inspect(input: SourceSnapshot): InspectionResult {
     }
     const kir = compile(source.text, { sourceFile: input.entry });
     const entities = Object.entries(kir.entities);
-    if (entities.length > 50 || entities.reduce((n, [, entity]) => n + Object.keys(entity.fields).length, 0) > 500)
-      return unsupported("STUDIO_JOB_LIMIT", "/entities", "The model exceeds the P1 inspection budget.");
+    const fieldCount = entities.reduce((n, [, entity]) => n + Object.keys(entity.fields).length, 0);
+    if (entities.length > MODEL_ENTITIES || fieldCount > MODEL_FIELDS)
+      return unsupported(
+        "STUDIO_JOB_LIMIT",
+        "/entities",
+        `The model has ${entities.length} entities and ${fieldCount} fields. Studio inspects at most ${MODEL_ENTITIES} entities and ${MODEL_FIELDS} fields.`,
+      );
     const synthetic: Inspection["synthetic"] = Object.create(null) as Inspection["synthetic"];
     for (const [name, entity] of entities) {
       synthetic[name] = Array.from({ length: 3 }, (_, index) => {

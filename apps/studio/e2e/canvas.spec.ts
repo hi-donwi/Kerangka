@@ -42,6 +42,15 @@ test("denies the console and the API without the session token", async ({ page }
   expect(response.status()).toBe(403);
 });
 
+test("names the launch flag that makes a read-only session writable", async ({ page }) => {
+  await open(page);
+  const cli = await readFile(new URL("../../../packages/cli/src/bin/kerangka.ts", import.meta.url), "utf8");
+  const hint = await page.getByRole("button", { name: "Save" }).getAttribute("title");
+  const flag = /--([a-z-]+)/.exec(hint ?? "")?.[1];
+  expect(flag).toBe("studio-writable");
+  expect(cli).toContain(`"${flag}": { type: "boolean" }`);
+});
+
 test("maps screens, the API, and tables from the real model", async ({ page }) => {
   await open(page);
   await expect(tab(page, "Map")).toHaveAttribute("aria-pressed", "true");
@@ -104,6 +113,32 @@ test("drafts a column, shows it on the table, and never writes the file", async 
   await page.getByRole("button", { name: "Undo" }).click();
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();
   await expect(page.getByTestId("data-canvas").getByRole("button", { name: "Column note" })).toHaveCount(0);
+});
+
+test("keeps the draft when a canvas cannot be fetched, and opens it on another try", async ({ page }) => {
+  await open(page);
+  await tab(page, "Data").click();
+  await page.getByRole("list", { name: "Tables" }).getByRole("button", { name: "Table Request" }).click();
+  await page.getByRole("complementary", { name: "Data details" }).getByRole("button", { name: "Add column" }).first().click();
+  const form = page.getByRole("form", { name: "Add a column to Request" });
+  await form.getByLabel("Column name").fill("note");
+  await form.getByRole("button", { name: "Add column" }).click();
+  await expect(page.getByText("1 unsaved change", { exact: true })).toBeVisible();
+
+  await page.route("**/assets/ApiView-*.js", (route) => route.abort());
+  await tab(page, "API flow").click();
+  const failure = page.getByRole("alert");
+  await expect(failure).toContainText("The API flow canvas could not be loaded.");
+  await expect(page.getByText("1 unsaved change", { exact: true })).toBeVisible();
+  await tab(page, "Data").click();
+  await expect(page.getByRole("list", { name: "Tables" })).toBeVisible();
+
+  await tab(page, "API flow").click();
+  await expect(failure).toBeVisible();
+  await page.unroute("**/assets/ApiView-*.js");
+  await failure.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByTestId("api-canvas")).toBeVisible();
+  await expect(page.getByText("1 unsaved change", { exact: true })).toBeVisible();
 });
 
 test("edits access and adds a rule through the request flow", async ({ page }) => {

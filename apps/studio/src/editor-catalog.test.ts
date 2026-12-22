@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { defaultRegistry, DocumentSchema } from "uidl-runtime";
-import { editorCatalog, editorThemes, parsePropertyValue } from "./editor-catalog";
+import { editorCatalog, parsePropertyValue } from "./editor-catalog";
+import { editorThemes } from "./editor-themes";
 
 describe("runtime-driven inspector metadata", () => {
   it("retains literal strings instead of opportunistic JSON coercion", () => {

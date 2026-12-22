@@ -164,6 +164,21 @@ export function useProject(): Project {
   }, [conflict]);
 
   const shown = history ? current(history) : null;
+  const pending = history ? pendingEdits(history) : 0;
+  const hasDraft = pending > 0;
+
+  // The draft lives in this page only, so a reload or a closed tab would drop it silently.
+  // The browser asks first, in its own words: a page cannot supply the text.
+  useEffect(() => {
+    if (!hasDraft) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true; // Browsers that predate preventDefault() here read this instead.
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [hasDraft]);
+
   return {
     token,
     setToken,
@@ -176,7 +191,7 @@ export function useProject(): Project {
     dismissNotice: () => setNotice(null),
     saveProblems,
     conflict,
-    pending: history ? pendingEdits(history) : 0,
+    pending,
     canUndo: history ? canUndo(history) : false,
     canRedo: history ? canRedo(history) : false,
     undoLabel: history && canUndo(history) ? history.entries[history.index]!.label : undefined,

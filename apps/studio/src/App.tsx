@@ -6,12 +6,9 @@ import { buildErd } from "./model/erd";
 import { readModel } from "./model/source";
 import { useLayout } from "./useLayout";
 import { useProject, type Project } from "./useProject";
+import { LazyView } from "./lazy-part";
 import { DiagnosticList, Tag } from "./ui";
-import { ApiView } from "./views/ApiView";
-import { AutomationsView } from "./views/AutomationsView";
-import { DataView } from "./views/DataView";
-import { FrontendView } from "./views/FrontendView";
-import { MapView } from "./views/MapView";
+import { FIRST_CANVAS, canvases, type CanvasFocus } from "./views/canvases";
 import type { Canvas, Workspace } from "./views/workspace";
 
 type Tab = Canvas;
@@ -23,6 +20,10 @@ const TABS: Array<{ id: Tab; label: string; icon: typeof MapIcon }> = [
   { id: "frontend", label: "Frontend", icon: ScreenIcon },
   { id: "automations", label: "Automations", icon: BoltIcon },
 ];
+
+// Fetch the first canvas beside the project instead of after it. A failure is shown, with a
+// way to try again, when the canvas itself is.
+canvases[FIRST_CANVAS].load().catch(() => undefined);
 
 export function App() {
   const project = useProject();
@@ -78,8 +79,8 @@ function AccessGate({ onOpen }: { onOpen: (token: string) => void }) {
 function Studio({ project }: { project: Project }) {
   const response = project.response!;
   const layout = useLayout(project.token, project.writable);
-  const [tab, setTab] = useState<Tab>("map");
-  const [focus, setFocus] = useState<{ entity?: string; endpoint?: string; screen?: string }>({});
+  const [tab, setTab] = useState<Tab>(FIRST_CANVAS);
+  const [focus, setFocus] = useState<CanvasFocus>({});
   const [problemsOpen, setProblemsOpen] = useState(false);
 
   const entry = response.bundle.entry;
@@ -204,7 +205,7 @@ function Studio({ project }: { project: Project }) {
             type="button"
             className="button primary"
             disabled={!project.writable || project.pending === 0 || project.busy}
-            title={project.writable ? "Write the draft to disk" : "This session is read-only. Start Studio with --writable to save."}
+            title={project.writable ? "Write the draft to disk" : "This session is read-only. Start Studio with --studio-writable to save."}
             onClick={() => void project.save()}
           >
             <SaveIcon />
@@ -231,11 +232,9 @@ function Studio({ project }: { project: Project }) {
 
       <div className="body">
         <main className="canvas-area">
-          {tab === "map" ? <MapView workspace={workspace} /> : null}
-          {tab === "data" ? <DataView workspace={workspace} focus={focus.entity} /> : null}
-          {tab === "api" ? <ApiView workspace={workspace} focusEntity={focus.entity} focusEndpoint={focus.endpoint} /> : null}
-          {tab === "frontend" ? <FrontendView workspace={workspace} focusScreen={focus.screen} /> : null}
-          {tab === "automations" ? <AutomationsView workspace={workspace} /> : null}
+          <LazyView part={canvases[tab]} name={`${TABS.find((item) => item.id === tab)!.label} canvas`}>
+            {(View) => <View workspace={workspace} focus={focus} />}
+          </LazyView>
         </main>
         {problemsOpen ? (
           <aside id="problems" className="problems-panel" aria-label="Problems">

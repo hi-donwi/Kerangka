@@ -15,6 +15,7 @@ import {
 import { isNavigationEntryVisible, type NavigationEntry } from "../../../../packages/compiler/src/navigation.js";
 import { ArrowIcon, CheckIcon, DownIcon, LockIcon, PlusIcon, ScreenIcon, ShieldIcon, TrashIcon, UpIcon, UserIcon } from "../icons";
 import { frontendKey } from "../layout-keys";
+import { LazyView, lazyPart } from "../lazy-part";
 import {
   ANY_ROLE,
   GATE,
@@ -37,8 +38,11 @@ import {
 } from "../model/frontend";
 import { Empty, PanelHeader, Tag, count } from "../ui";
 import { PageStructure } from "./PageStructure";
-import { PreviewFrame } from "./PreviewFrame";
 import type { Workspace } from "./workspace";
+
+// Fetched when the preview is first opened: it checks a document against the UIDL schema, and
+// that brings the schema library with it.
+const previewFrame = lazyPart(async () => (await import("./PreviewFrame")).PreviewFrame);
 
 type GateData = { selected: boolean };
 type RoleData = { role: FlowRole; selected: boolean };
@@ -334,12 +338,16 @@ function ScreenPreview({
         ) : null}
       </div>
       {shown && inspection ? (
-        <PreviewFrame
-          key={`${shown.id}|${role}|${revision}`}
-          screen={shown}
-          revision={revision}
-          synthetic={inspection.synthetic}
-        />
+        <LazyView part={previewFrame} name="preview">
+          {(PreviewFrame) => (
+            <PreviewFrame
+              key={`${shown.id}|${role}|${revision}`}
+              screen={shown}
+              revision={revision}
+              synthetic={inspection.synthetic}
+            />
+          )}
+        </LazyView>
       ) : (
         <Empty title="No preview">The inspection has no document for this screen.</Empty>
       )}

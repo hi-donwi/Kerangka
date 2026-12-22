@@ -102,3 +102,48 @@ test("replaces the file on disk only after the author keeps the draft", async ({
   expect(saved.entities.Request.fields.note).toBe("string");
   expect(saved.entities.Request.fields.external).toBeUndefined();
 });
+
+test("asks before a reload discards the draft, and stops asking once it is saved", async ({ page }) => {
+  const asked: string[] = [];
+  let leave = false;
+  page.on("dialog", (dialog) => {
+    asked.push(dialog.type());
+    void (leave ? dialog.accept() : dialog.dismiss());
+  });
+  // Resolves once the browser has asked, or once the reloaded page has read the project.
+  const reload = async () => {
+    const settled = Promise.race([
+      page.waitForEvent("dialog"),
+      page.waitForResponse((response) => response.url().endsWith("/api/project")),
+    ]);
+    await page.evaluate(() => void setTimeout(() => location.reload()));
+    await settled;
+  };
+
+  await draftColumn(page, "note");
+  await reload();
+  expect(asked).toEqual(["beforeunload"]);
+  await expect(page.getByText("1 unsaved change", { exact: true })).toBeVisible();
+
+  // An undone draft has nothing left to lose; a redone one does.
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Redo" }).click();
+  await reload();
+  expect(asked).toEqual(["beforeunload", "beforeunload"]);
+  await expect(page.getByText("1 unsaved change", { exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("status")).toContainText("Saved app.kerangka.json to disk.");
+  await reload();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  expect(asked).toHaveLength(2);
+
+  // Choosing to leave still works, and discards the draft.
+  await draftColumn(page, "other");
+  leave = true;
+  await reload();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  expect(asked).toHaveLength(3);
+  expect((await onDisk()).entities.Request.fields).not.toHaveProperty("other");
+});

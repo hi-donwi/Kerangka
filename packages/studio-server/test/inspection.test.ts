@@ -157,6 +157,19 @@ describe("bounded Studio inspection subprocess", () => {
     expect(result.inspection?.screens).toHaveLength(100);
   });
 
+  it.each([
+    { entities: 51, fields: 2, message: "The model has 51 entities and 102 fields. Studio inspects at most 50 entities and 500 fields." },
+    { entities: 50, fields: 11, message: "The model has 50 entities and 550 fields. Studio inspects at most 50 entities and 500 fields." },
+  ])("states the limit and the count of a model over the budget: $entities entities", async ({ entities, fields, message }) => {
+    const definition = { id: "string!", ...Object.fromEntries(Array.from({ length: fields - 1 }, (_, i) => [`field${i}`, "string"])) };
+    const crowded = Object.fromEntries(Array.from({ length: entities }, (_, i) => [`Entity${i}`, { fields: definition }]));
+    const result = await inspectProject(snapshot(JSON.stringify({ kerangka: "0.1", app: "over-budget", entities: crowded })));
+    expect(result.inspection).toBeNull();
+    expect(result.diagnostics).toEqual([
+      expect.objectContaining({ severity: "error", code: "STUDIO_JOB_LIMIT", path: "/entities", message }),
+    ]);
+  });
+
   it("reads what acts on its own: events, emits and calls, policies, schedules, timers, and connectors", async () => {
     const text = await readFile(new URL("../../cli/test/fixtures/studio/automations.kerangka.json", import.meta.url), "utf8");
     const result = await inspectProject(snapshot(text));
