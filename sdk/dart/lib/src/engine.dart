@@ -3,6 +3,7 @@
 /// Status: Draft
 /// License: Apache-2.0
 
+import 'decimal.dart';
 import 'eval.dart';
 
 class ValidationErrorItem {
@@ -321,7 +322,11 @@ class ReferenceEngine {
     return entity != null && entity['readFilter'] != null;
   }
 
-  Map<String, dynamic> decodeRecord(String entityName, Map<String, dynamic> record) {
+  /// A decimal that no [num] holds exactly stays its wire string.
+  Map<String, dynamic> decodeRecord(String entityName, Map<String, dynamic> record) =>
+      plain(_exactRecord(entityName, record)) as Map<String, dynamic>;
+
+  Map<String, dynamic> _exactRecord(String entityName, Map<String, dynamic> record) {
     final entity = entities[entityName] as Map<String, dynamic>?;
     if (entity == null) return record;
     final fields = (entity['fields'] as Map<String, dynamic>?) ?? {};
@@ -344,7 +349,7 @@ class ReferenceEngine {
     final tname = _fieldTypeName(defVal);
     if (tname == 'decimal') {
       if (val is String && _decimalWire.hasMatch(val.trim())) {
-        return num.tryParse(val.trim()) ?? val;
+        return Decimal.read(val.trim()) ?? val;
       }
       return val;
     }
@@ -492,40 +497,26 @@ class ReferenceEngine {
       final trimmed = cell.trim();
       if (trimmed == '-' || trimmed.isEmpty) return true;
 
-      final isNum = val is num;
-      final valNum = isNum ? val : 0;
-
-      if (trimmed.startsWith('>=') && isNum) {
-        final target = num.tryParse(trimmed.substring(2).trim());
-        return target != null && valNum >= target;
-      }
-      if (trimmed.startsWith('>') && isNum) {
-        final target = num.tryParse(trimmed.substring(1).trim());
-        return target != null && valNum > target;
-      }
-      if (trimmed.startsWith('<=') && isNum) {
-        final target = num.tryParse(trimmed.substring(2).trim());
-        return target != null && valNum <= target;
-      }
-      if (trimmed.startsWith('<') && isNum) {
-        final target = num.tryParse(trimmed.substring(1).trim());
-        return target != null && valNum < target;
+      int? against(String? bound) {
+        final text = (bound ?? '').trim();
+        return _decimalWire.hasMatch(text) ? compareNumeric(val, Decimal.read(text)) : null;
       }
 
-      if ((trimmed.startsWith('[') || trimmed.startsWith('(')) && isNum) {
+      if (Decimal.of(val) != null) {
+        for (final sign in const ['>=', '>', '<=', '<']) {
+          if (!trimmed.startsWith(sign)) continue;
+          final limit = against(trimmed.substring(sign.length));
+          return limit != null && order(sign, limit, 0);
+        }
+
         final m = _rangePattern.firstMatch(trimmed);
         if (m != null) {
-          final leftBracket = m.group(1);
-          final minStr = m.group(2);
-          final maxStr = m.group(3);
-          final rightBracket = m.group(4);
-          final minVal = num.tryParse(minStr ?? '');
-          final maxVal = num.tryParse(maxStr ?? '');
-          if (minVal != null && maxVal != null) {
-            final minOk = leftBracket == '[' ? valNum >= minVal : valNum > minVal;
-            final maxOk = rightBracket == ']' ? valNum <= maxVal : valNum < maxVal;
-            return minOk && maxOk;
-          }
+          final low = against(m.group(2));
+          final high = against(m.group(3));
+          return low != null &&
+              high != null &&
+              order(m.group(1) == '[' ? '>=' : '>', low, 0) &&
+              order(m.group(4) == ']' ? '<=' : '<', high, 0);
         }
       }
 
@@ -548,8 +539,7 @@ class ReferenceEngine {
     }
 
     if (cell is num) {
-      if (val is num) return cell == val;
-      return false;
+      return compareNumeric(cell, val) == 0;
     }
 
     if (cell is bool) {
@@ -625,7 +615,7 @@ class ReferenceEngine {
           resolved[name] = trimmed.substring(1, trimmed.length - 1);
         } else if ((colType.startsWith('int') || colType.startsWith('number') || colType.startsWith('decimal')) &&
             _decimalWire.hasMatch(trimmed)) {
-          resolved[name] = num.tryParse(trimmed) ?? trimmed;
+          resolved[name] = Decimal.read(trimmed) ?? trimmed;
         } else if (colType.startsWith('bool')) {
           resolved[name] = trimmed.toLowerCase() == 'true';
         } else {
@@ -646,7 +636,7 @@ class ReferenceEngine {
 
   /// Materializes computed fields and default values on a record.
   Map<String, dynamic> compute(String entityName, Map<String, dynamic> record) {
-    record = decodeRecord(entityName, record);
+    record = _exactRecord(entityName, record);
     final entity = entities[entityName] as Map<String, dynamic>?;
     if (entity == null) {
       return Map<String, dynamic>.from(record);
@@ -699,15 +689,15 @@ class ReferenceEngine {
                 if (collectionKey != null) {
                   final lines = result[collectionKey];
                   if (lines is List) {
-                    num total = 0;
+                    var total = Decimal(BigInt.zero, 0);
                     for (final item in lines) {
                       if (item is Map) {
-                        final qty = _toNum(item['qty']);
-                        final unitPrice = _toNum(item['unitPrice']);
-                        total += (qty * unitPrice);
+                        final qty = _amount(item['qty']);
+                        final unitPrice = _amount(item['unitPrice']);
+                        total += qty * unitPrice;
                       }
                     }
-                    result[fieldName] = total;
+                    result[fieldName] = total.held;
                   }
                 }
               }
@@ -738,7 +728,7 @@ class ReferenceEngine {
       }
     }
 
-    return result;
+    return plain(result) as Map<String, dynamic>;
   }
 
   /// Validates fields, requiredness, types, and enum values.
@@ -756,7 +746,7 @@ class ReferenceEngine {
       );
     }
 
-    record = decodeRecord(entityName, record);
+    record = _exactRecord(entityName, record);
     final errors = <ValidationErrorItem>[];
     final fields = (entity['fields'] as Map<String, dynamic>?) ?? {};
 
@@ -781,7 +771,7 @@ class ReferenceEngine {
       // Decimal wire validation check
       final tname = _fieldTypeName(rawDef);
       if (tname == 'decimal' && val != null) {
-        if (val is! num) {
+        if (Decimal.of(val) == null) {
           errors.add(ValidationErrorItem(
             field: fieldName,
             message: "Field '$fieldName' must be a decimal number, such as \"12.50\"",
@@ -821,7 +811,7 @@ class ReferenceEngine {
       return const ExecutionResult(ok: false, error: 'UNKNOWN_ENTITY');
     }
 
-    record = decodeRecord(entityName, record);
+    record = _exactRecord(entityName, record);
 
     final workflow = entity['workflow'] as Map<String, dynamic>?;
     if (workflow == null) {
@@ -919,10 +909,10 @@ class ReferenceEngine {
     );
   }
 
-  static num _toNum(dynamic val) {
-    if (val is num) return val;
-    if (val is String) return num.tryParse(val) ?? 0;
-    return 0;
+  /// A number in a row, sent as one or as its wire string; anything else counts for nothing.
+  static Decimal _amount(dynamic val) {
+    final read = val is String && _decimalWire.hasMatch(val.trim()) ? Decimal.read(val.trim()) : val;
+    return Decimal.of(read) ?? Decimal(BigInt.zero, 0);
   }
 }
 
