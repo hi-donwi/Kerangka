@@ -100,6 +100,15 @@ All notable changes to this project are documented here. The format follows
   affects, the generated schema changes: add the `id` column to an existing table and move the
   primary key to it, or declare `"key": "<field>"` and make the field required to keep it.
 
+### Security
+- **The workspace builds with Vite 8.3.7, which fixes GHSA-p4f5-76q4-ffq7 (CVE-2026-140097).** A
+  request to a Vite development server that is exposed to the network could run code on the
+  machine behind it. No published package depends on Vite: the workspace uses it to build Studio
+  and the `/app` host and to run the tests, and no script of the workspace starts its development
+  server on a network address. The fix is in Rolldown, which moves from 1.2.13 to 1.2.19 in the
+  lockfile. Run `npm ci` in an existing checkout to get both. The docs site, the kitchen sink and
+  the canvas spike have lockfiles of their own, which this does not change.
+
 ## [0.1.11] - 2026-12-07
 
 ### Changed
