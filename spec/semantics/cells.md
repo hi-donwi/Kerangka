@@ -96,7 +96,10 @@ may not chain transitions into a cycle, and nesting deeper than eight levels is 
 ## 5. Why the rule is fail-safe
 
 - A wrong value is visible: the record fails validation and the action is refused, rather than
-  committing a silent corruption.
+  committing a silent corruption. The check covers every field whose value the action changes,
+  computed fields included, and reports the code of the field error. A field it leaves as stored is
+  not rechecked, so a record older than a constraint of its model can still move through its
+  workflow.
 - A typo (`"sent "` handled as literal, `ttoal` evaluated to `null` → literal) cannot produce a
   plausible-looking wrong number; it produces the text the author wrote.
 - The same cell text in a Go, Dart, or JVM implementation resolves identically, so a decision

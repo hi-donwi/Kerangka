@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { compile } from "@kerangka/compiler";
 import { createKerangkaHonoApp } from "../src/index.js";
 import { MemoryScheduler, MemoryStore } from "@kerangka/ports";
 import { readFileSync } from "node:fs";
@@ -10,7 +11,7 @@ describe("Hono HTTP Adapter Timers and Schedules Integration", () => {
       resolve(process.cwd(), "examples/leave-request.kerangka.json"),
       "utf8"
     );
-    const kir = JSON.parse(rawJson);
+    const kir = compile(rawJson);
     const store = new MemoryStore();
     const scheduler = new MemoryScheduler();
 
@@ -66,9 +67,9 @@ describe("Hono HTTP Adapter Timers and Schedules Integration", () => {
       60_000
     );
 
-    // 3. Approve the leave request before due date (transitions submitted -> approved)
+    // 3. Reject the leave request before due date (transitions submitted -> rejected)
     // Leaving 'submitted' state must cancel the escalation timer
-    const approveRes = await app.request("/api/leaverequest/leave-77/transitions/approve", {
+    const rejectRes = await app.request("/api/leaverequest/leave-77/transitions/reject", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -76,11 +77,11 @@ describe("Hono HTTP Adapter Timers and Schedules Integration", () => {
       },
       body: JSON.stringify({}),
     });
-    expect(approveRes.status).toBe(200);
+    expect(rejectRes.status).toBe(200);
 
-    // After approval, the timer should be cancelled
-    const dueJobsAfterApproval = await scheduler.getDueJobs(afterSla);
-    const cancelledTimer = dueJobsAfterApproval.find((j) => j.target === "leave-77");
+    // After the rejection, the timer should be cancelled
+    const dueJobsAfterRejection = await scheduler.getDueJobs(afterSla);
+    const cancelledTimer = dueJobsAfterRejection.find((j) => j.target === "leave-77");
     expect(cancelledTimer).toBeUndefined();
   });
 });

@@ -5,7 +5,7 @@
  * License: Apache-2.0
  */
 
-import { decideWrite, hasProperty, type WriteContext, type WriteDecision } from "./write-boundary.js";
+import { decideWrite, hasProperty, sameValue, type WriteContext, type WriteDecision } from "./write-boundary.js";
 import {
   evaluate,
   compileExpression,
@@ -1222,8 +1222,16 @@ export class Engine {
       }
     }
 
-    // Guard condition check
-    if (opDef.when && typeof opDef.when === "object") {
+    // Guard condition check. Source text is a guard nobody compiled: it cannot be evaluated here,
+    // so it is refused and not skipped (ADR-0008).
+    if (opDef.when !== undefined && opDef.when !== null) {
+      if (typeof opDef.when !== "object") {
+        return {
+          allowed: false,
+          code: "GUARD_UNSUPPORTED",
+          reason: `The guard of '${opName}' is not a compiled expression`,
+        };
+      }
       const workingRecord = this.exactlyComputed(entityName, record);
       const nowIso = options.now
         ? (typeof options.now === "string" ? options.now : options.now.toISOString())
@@ -1496,6 +1504,10 @@ export class Engine {
     }
 
     const projectedRecord = this.exactlyComputed(entityName, nextRecord);
+    const fieldErr = this.changedFieldError(entityName, record, projectedRecord);
+    if (fieldErr) {
+      return { ok: false, error: fieldErr.message, code: fieldErr.code };
+    }
 
     // Validate Invariants
     const validation = this.validate(entityName, projectedRecord);
@@ -1521,6 +1533,26 @@ export class Engine {
       events,
       effects,
     });
+  }
+
+  /**
+   * The first value an operation would store that its field cannot hold (spec/semantics/cells.md
+   * §5). A field it leaves as stored is not rechecked, so a record older than a constraint of its
+   * model can still move through its workflow; an update is what validates a record whole.
+   */
+  private changedFieldError(
+    entityName: string,
+    before: Record<string, unknown>,
+    after: Record<string, unknown>,
+  ): ValidationErrorItem | undefined {
+    const stored = this.decodeRecord(entityName, before);
+    const next = withoutDecimals(after);
+    const changed = Object.entries(this.ir.entities?.[entityName]?.fields ?? {}).filter(
+      ([name]) => !sameValue(stored[name], next[name]),
+    );
+    const errors: ValidationErrorItem[] = [];
+    this.validateFields(Object.fromEntries(changed), this.exactRecord(entityName, after), "", errors, 0);
+    return errors[0];
   }
 
   /**
@@ -1779,7 +1811,7 @@ export class Engine {
           durationMs: 0,
         });
       }
-      if (canRes.code === "GUARD_FAILED") {
+      if (canRes.code === "GUARD_FAILED" || canRes.code === "GUARD_UNSUPPORTED") {
         traceSteps.push({
           step: "guard",
           passed: false,
