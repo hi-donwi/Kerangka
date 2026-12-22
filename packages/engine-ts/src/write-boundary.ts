@@ -61,7 +61,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const isBlank = (value: unknown): boolean => value === undefined || value === null || value === "";
 
 /** Equality of two JSON values, with an absent one equal to null and key order of no account. */
-function sameValue(left: unknown, right: unknown): boolean {
+export function sameValue(left: unknown, right: unknown): boolean {
   if (left === right) return true;
   if (left === undefined || left === null || right === undefined || right === null) return (left ?? null) === (right ?? null);
   if (Array.isArray(left) && Array.isArray(right)) {

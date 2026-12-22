@@ -67,6 +67,7 @@ export interface Diagnostic {
 | `UNKNOWN_ACTION` | Target action is not defined on the entity |
 | `INPUT_INVALID` | Action payload does not satisfy input schema |
 | `GUARD_FAILED` | Action `when` predicate evaluated to `false` or `null` |
+| `GUARD_UNSUPPORTED` | The engine cannot evaluate the `when` predicate, such as source text in a model that was not compiled; an HTTP server answers 501 |
 | `INVALID_TRANSITION` | Current entity state cannot transition via the requested action |
 | `FORBIDDEN` | Requesting actor lacks role or row-level permission for the operation |
 | `TENANT_REQUIRED` | The entity is tenant-scoped and the request established no tenant |

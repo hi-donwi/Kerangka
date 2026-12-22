@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { compile } from "@kerangka/compiler";
 import { Engine } from "../src/engine.js";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -77,8 +78,7 @@ describe("Engine Timers, Schedules, and Temporal Semantics", () => {
       resolve(process.cwd(), "examples/leave-request.kerangka.json"),
       "utf8"
     );
-    const ir = JSON.parse(rawJson);
-    const engine = new Engine(ir);
+    const engine = new Engine(compile(rawJson));
 
     const record = {
       id: "leave-101",
@@ -113,7 +113,7 @@ describe("Engine Timers, Schedules, and Temporal Semantics", () => {
       "approve",
       submittedRecord,
       {},
-      { roles: ["department-manager"] },
+      { role: "department-manager", roles: ["department-manager"] },
       { now: "2026-09-29T12:00:00.000Z" }
     );
     expect(approvePlan.ok).toBe(true);

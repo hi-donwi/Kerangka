@@ -162,6 +162,18 @@ All notable changes to this project are documented here. The format follows
   text. The message now states the limit, and the model's own count or the file where there is one,
   and says what to do or what still works.
 - **Studio shows the column of a source it cannot parse.** The problem list gave the line only.
+- **A guard that was not compiled refuses the operation.** The TypeScript engine skipped the `when`
+  of a transition or an action when it was source text, as in a model that did not go through
+  `kerangka compile`, so the operation ran for every record. `can`, `plan` and `run` now answer
+  `GUARD_UNSUPPORTED`, `available` leaves the operation out, and the Node server and the Hono
+  adapter answer `501` with nothing stored. Compile the model to run it (ADR-0008).
+- **A transition or an action stores only values its fields can hold.** One that set a number
+  outside `min` and `max`, text in an `int` field or a malformed `email` was carried out and stored,
+  where a create and an update refused the same value. It is now refused with the code of the field
+  error, such as `MAX_CONSTRAINT`, `TYPE_MISMATCH` or `REQUIRED_FIELD`, and the servers answer `422`.
+  The check covers the fields the operation changes, computed ones included. A stored record that
+  breaks its model in another field still moves through its workflow
+  (`spec/semantics/cells.md`, section 5).
 - **Decimals are exact.** `123456789012345.67 * 3` is `370370367037037.01`, and
   `9007199254740993.01` keeps its last digits through a read, a guard, a computed field, a filter
   and a sort. The engine computed with binary floating point, which the specification forbids. A

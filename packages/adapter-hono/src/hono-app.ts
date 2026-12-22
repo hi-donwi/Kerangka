@@ -1204,7 +1204,12 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
       // Permission and guard check
       const can = engine.can(entityName, actionName, existing, body, actor);
       if (!can.allowed) {
-        const status = can.code === "PERMISSION_DENIED" || can.code === "FORBIDDEN" ? 403 : 422;
+        const status =
+          can.code === "PERMISSION_DENIED" || can.code === "FORBIDDEN"
+            ? 403
+            : can.code === "GUARD_UNSUPPORTED"
+            ? 501
+            : 422;
         await failIdempotentRequest(c);
         return sendProblem(c, status, can.code ?? "GUARD_FAILED", can.reason);
       }
@@ -1296,6 +1301,8 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
             ? 403
             : can.code === "INVALID_STATE_TRANSITION"
             ? 409
+            : can.code === "GUARD_UNSUPPORTED"
+            ? 501
             : 422;
         await failIdempotentRequest(c);
         return sendProblem(c, status, can.code ?? "GUARD_FAILED", can.reason);

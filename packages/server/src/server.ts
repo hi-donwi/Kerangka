@@ -829,7 +829,12 @@ export class KerangkaServer {
         }
 
         if (!result.ok) {
-          const status = result.error === "PERMISSION_DENIED" || result.error === "FORBIDDEN" ? 403 : 422;
+          const status =
+            result.error === "PERMISSION_DENIED" || result.error === "FORBIDDEN"
+              ? 403
+              : result.error === "GUARD_UNSUPPORTED"
+              ? 501
+              : 422;
           this.sendProblem(
             res,
             status,
