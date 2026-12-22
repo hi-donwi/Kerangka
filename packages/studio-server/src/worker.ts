@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { readAutomations } from "./automations.js";
 import { journeyInternalErrors, parseJourney, resolveJourney } from "./journey.js";
-import { parseDocument, LineCounter, isAlias, isMap, isSeq, isPair } from "yaml";
+import { count, kib } from "./limits.js";
+import { parseDocument, LineCounter, isAlias, isMap, isNode, isSeq, isPair } from "yaml";
 import {
   compile,
   CompilerError,
@@ -39,6 +40,13 @@ const ROLE_DOCUMENT_BYTES = 768 * 1024;
 // The model scale one inspection job accepts (docs/studio/security.md, Resource Budgets).
 const MODEL_ENTITIES = 50;
 const MODEL_FIELDS = 500;
+const MODEL_SCREENS = 100;
+const SOURCE_DEPTH = 32;
+const SOURCE_NODES = 10000;
+
+const overLimit = (effect: string) => `Studio has no setting for this limit. It does not stop editing or saving, but ${effect}`;
+const MODEL_LIMIT_HINT = overLimit("the screens, the preview, and the API flow stay empty until the model is under it.");
+const PAGE_LIMIT_HINT = overLimit("this page has no preview until its file is under it.");
 
 /**
  * The roles that see a different navigation than the full list, grouped by the entries they
@@ -75,25 +83,35 @@ class SourceFailure extends Error {
   }
 }
 
-function parseSource(source: SourceText, filename: string): unknown {
+function parseSource(source: SourceText, filename: string, limitHint: string): unknown {
   const lines = new LineCounter();
   const document = parseDocument(source.text, { lineCounter: lines, uniqueKeys: true, strict: true });
-  const deny = (code: string, offset = 0): never => {
-    throw new SourceFailure({
-      severity: "error",
-      code,
-      source: filename,
-      message: "Source cannot be safely inspected in read-only Studio.",
-      ...lines.linePos(offset),
-      hint: "Inspect the highlighted source. Aliases, unsafe keys, and excessive nesting are not enabled.",
-    });
+  const refuse = (code: string, message: string, hint: string, offset = 0): never => {
+    const { line, col } = lines.linePos(offset);
+    throw new SourceFailure({ severity: "error", code, source: filename, message, line, column: col, hint });
   };
+  const deny = (code: string, offset?: number): never =>
+    refuse(
+      code,
+      "Source cannot be safely inspected in read-only Studio.",
+      "Inspect the highlighted source. Aliases and unsafe keys are not enabled.",
+      offset,
+    );
+  const denyLimit = (message: string, offset?: number): never => refuse("STUDIO_JOB_LIMIT", message, limitHint, offset);
   if (document.errors.length) deny("STUDIO_PARSE_ERROR", document.errors[0]?.pos[0]);
   const stack: Array<[unknown, number]> = [[document.contents, 0]];
-  let count = 0;
+  let nodes = 0;
   while (stack.length) {
     const [node, depth] = stack.pop()!;
-    if (++count > 10000 || depth > 32) deny("STUDIO_JOB_LIMIT");
+    if (++nodes > SOURCE_NODES)
+      denyLimit(
+        `The source has more than ${count(SOURCE_NODES)} nodes, the most Studio inspects. A list item counts as one, a key with its value as three.`,
+      );
+    if (depth > SOURCE_DEPTH)
+      denyLimit(
+        `The source is nested more than ${SOURCE_DEPTH} levels deep, the most Studio inspects.`,
+        isNode(node) ? node.range?.[0] : undefined,
+      );
     if (isAlias(node)) deny("STUDIO_ALIAS_DENIED", node.range?.[0]);
     if (isPair(node)) {
       if (record(node.key) && ["__proto__", "constructor", "prototype"].includes(String(node.key.value)))
@@ -103,7 +121,8 @@ function parseSource(source: SourceText, filename: string): unknown {
       for (const item of node.items) stack.push([item, depth + 1]);
     }
   }
-  if (Buffer.byteLength(source.text) > SOURCE_BYTES) deny("STUDIO_JOB_LIMIT");
+  if (Buffer.byteLength(source.text) > SOURCE_BYTES)
+    denyLimit(`The source is larger than ${kib(SOURCE_BYTES)}, the most Studio inspects.`);
   if (source.format === "json") {
     try {
       JSON.parse(source.text);
@@ -148,7 +167,7 @@ function inspect(input: SourceSnapshot): InspectionResult {
   if (!source || !process.permission || process.permission.has("fs.write") || process.permission.has("child"))
     throw new Error("Job policy unavailable");
   try {
-    const raw = parseSource(source, input.entry);
+    const raw = parseSource(source, input.entry, MODEL_LIMIT_HINT);
     if (!record(raw))
       throw new SourceFailure({
         severity: "error",
@@ -165,7 +184,10 @@ function inspect(input: SourceSnapshot): InspectionResult {
           source: input.entry,
           path,
           message,
-          hint: "Source remains inspectable. External/context resolution is not enabled in this read-only profile.",
+          hint:
+            code === "STUDIO_JOB_LIMIT"
+              ? MODEL_LIMIT_HINT
+              : "Source remains inspectable. External/context resolution is not enabled in this read-only profile.",
         },
       ],
     });
@@ -220,7 +242,12 @@ function inspect(input: SourceSnapshot): InspectionResult {
         );
     }
     const views = projector.views();
-    if (views.length > 100) return unsupported("STUDIO_JOB_LIMIT", "/views", "The model exceeds the P1 screen budget.");
+    if (views.length > MODEL_SCREENS)
+      return unsupported(
+        "STUDIO_JOB_LIMIT",
+        "/views",
+        `The model has ${views.length} screens. Studio inspects at most ${MODEL_SCREENS}.`,
+      );
     const project = (view: ScreenView, viewer?: Viewer) =>
       view.kind === "list"
         ? projector.list(view.id, viewer)
@@ -280,7 +307,7 @@ function inspect(input: SourceSnapshot): InspectionResult {
           route: "",
           source: path,
           pointer: "/root",
-          document: parseSource(authored, path),
+          document: parseSource(authored, path, PAGE_LIMIT_HINT),
         });
       } catch (error) {
         if (error instanceof SourceFailure) diagnostics.push(error.diagnostic);
@@ -367,8 +394,12 @@ function inspect(input: SourceSnapshot): InspectionResult {
         ],
       });
     }
-    if (screens.length > 100)
-      return unsupported("STUDIO_JOB_LIMIT", "/views", "The model and authored documents exceed the P1 screen budget.");
+    if (screens.length > MODEL_SCREENS)
+      return unsupported(
+        "STUDIO_JOB_LIMIT",
+        "/views",
+        `The model and its page files have ${screens.length} screens. Studio inspects at most ${MODEL_SCREENS}.`,
+      );
     return {
       diagnostics,
       inspection: {

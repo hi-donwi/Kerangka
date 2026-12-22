@@ -75,6 +75,9 @@ export async function readProject(token: string, signal: AbortSignal): Promise<S
     credentials: "omit",
     cache: "no-store",
     referrerPolicy: "no-referrer",
+  }).catch((error: unknown) => {
+    if (signal.aborted) throw error;
+    throw new Error("Studio is not answering. Check that the kerangka studio command is still running.");
   });
   if (!response.ok) {
     const problem: unknown = await response.json();

@@ -30,6 +30,7 @@ import { sourceRevision } from "./revision.js";
 import { saveSources } from "./save.js";
 import { runScenario } from "./scenario.js";
 import { exportBundle, parseImportedBundle } from "./export.js";
+import { projectLimit } from "./limits.js";
 import { EDITOR_BYTES, parseEditorPositions, readEditorState, saveEditorState } from "./editor-state.js";
 import { serveAsset } from "./assets.js";
 
@@ -50,7 +51,7 @@ export interface StudioHost {
 
 function json(response: ServerResponse, status: number, value: unknown): void {
   const body = JSON.stringify(value);
-  if (Buffer.byteLength(body) > PROJECT_BYTES) throw new StudioError("STUDIO_SOURCE_LIMIT");
+  if (Buffer.byteLength(body) > PROJECT_BYTES) throw projectLimit("response");
   response.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
   response.end(body);
 }

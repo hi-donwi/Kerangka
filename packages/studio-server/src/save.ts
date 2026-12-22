@@ -13,6 +13,7 @@ import {
   type StudioDiagnostic,
 } from "./contracts.js";
 import { sourceDiagnostics } from "./draft.js";
+import { fileLimit, projectLimit } from "./limits.js";
 import { uidlDocument } from "./uidl-document.js";
 import { journeyInternalErrors, parseJourney } from "./journey.js";
 import type { StudioProject } from "./project.js";
@@ -50,7 +51,7 @@ async function replaceFile(root: string, path: string, text: string): Promise<vo
   const before = await lstat(target);
   if (before.isSymbolicLink() || !before.isFile() || before.nlink !== 1)
     throw new StudioError("STUDIO_SOURCE_UNSAFE");
-  if (before.size > SOURCE_BYTES) throw new StudioError("STUDIO_SOURCE_LIMIT");
+  if (before.size > SOURCE_BYTES) throw fileLimit(path);
 
   const directory = dirname(target);
   const temporary = join(directory, `.${path.split("/").pop()}.${randomBytes(6).toString("hex")}.tmp`);
@@ -263,7 +264,7 @@ async function saveSourcesUnlocked(project: StudioProject, request: SaveRequest)
     sources[path] = { format: "json", text: source.text };
     changed.push({ path, text: source.text });
   }
-  if (Object.keys(sources).length > SOURCE_COUNT) throw new StudioError("STUDIO_SOURCE_LIMIT");
+  if (Object.keys(sources).length > SOURCE_COUNT) throw projectLimit("count");
 
   // Every changed source is checked for what it is. The model is compiled; a journey is
   // read as a journey. A source that is neither is refused by the source rules above.

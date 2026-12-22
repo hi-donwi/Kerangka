@@ -90,8 +90,13 @@ and shipped official packs only. Workspace contexts and external/file/installed 
 are source-only with diagnostics, not automatically resolved. Lock text remains inspectable;
 P1 is not a package/version resolver or reproducible release builder.
 
-One job inspects at most 50 entities and 500 fields. A larger model is not inspected, and the
-diagnostic states both limits and the model's own counts.
+One job inspects at most 50 entities, 500 fields, and 100 screens. A source may be nested 32
+levels deep and hold 10000 nodes. A larger model is not inspected, and the diagnostic states the
+limit it passed. No setting raises these limits. They do not stop editing or saving, but the
+screens, the preview, and the API flow stay empty until the model is under them.
+
+A project over a discovery limit is not opened: `STUDIO_SOURCE_LIMIT` names the limit, and the
+file when a single one is too large.
 
 `GET /studio/api/export` returns the open sources as one JSON bundle, and
 `POST /studio/api/import` checks such a bundle and returns its sources; it writes nothing. Both
