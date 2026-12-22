@@ -5,7 +5,9 @@ import (
 	"encoding"
 	"errors"
 	"fmt"
+	"math"
 	"math/big"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -108,26 +110,17 @@ func fieldTypeName(def any) string {
 }
 
 func (e *ReferenceEngine) decodeValue(def any, val any, depth int) any {
-	typeName := strings.ToLower(fieldTypeName(def))
-	if typeName == "decimal" {
-		if s, ok := val.(string); ok {
-			trimmed := strings.TrimSpace(s)
-			if decimalWireRegex.MatchString(trimmed) {
-				if num, ok := exactDecimal(trimmed); ok {
-					return num
-				}
-			}
-		}
-		return val
+	typeName := e.typeOf(def)
+	if val == "" && isBlankAbsent(typeName) {
+		return nil
+	}
+	if typeName == "decimal" || isWhole(typeName) || isFloat(typeName) {
+		return numberOf(typeName, val)
 	}
 	if typeName == "list" {
 		if list, ok := val.([]any); ok {
-			var elemDef any
-			if m, ok := def.(map[string]any); ok {
-				elemDef = m["element"]
-			}
-			if elemDef != nil {
-				var decodedList []any
+			if elemDef := elementOf(def); elemDef != nil {
+				decodedList := make([]any, 0, len(list))
 				for _, item := range list {
 					decodedList = append(decodedList, e.decodeValue(elemDef, item, depth+1))
 				}
@@ -155,6 +148,29 @@ func (e *ReferenceEngine) decodeValue(def any, val any, depth int) any {
 	}
 
 	return val
+}
+
+// numberOf is the number that a text names, in the form its field holds. A text that names none, or
+// one that the type cannot hold, is left as it is, for Validate to refuse.
+func numberOf(typeName string, val any) any {
+	text, ok := val.(string)
+	if held, isDecimal := val.(Decimal); isDecimal && isFloat(typeName) {
+		text, ok = string(held), true
+	}
+	if text = strings.TrimSpace(text); !ok || !decimalWireRegex.MatchString(text) {
+		return val
+	}
+	if typeName == "decimal" {
+		if number, ok := exactDecimal(text); ok {
+			return number
+		}
+		return val
+	}
+	number, err := strconv.ParseFloat(text, 64)
+	if err != nil || (isWhole(typeName) && (strings.Contains(text, ".") || math.Abs(number) > maxSafeInteger)) {
+		return val
+	}
+	return number
 }
 
 // EncodeRecord is the inverse of DecodeRecord: a decimal field becomes its wire string at the
@@ -190,7 +206,7 @@ func (e *ReferenceEngine) encodeFields(defs map[string]any, record map[string]an
 }
 
 func (e *ReferenceEngine) encodeValue(def any, val any, depth int) any {
-	typeName := strings.ToLower(fieldTypeName(def))
+	typeName := e.typeOf(def)
 	if typeName == "decimal" {
 		// A number becomes its wire string at the declared scale; a value that is already a
 		// wire string (or anything Validate would refuse) is left exactly as it is.
@@ -201,11 +217,7 @@ func (e *ReferenceEngine) encodeValue(def any, val any, depth int) any {
 	}
 	if typeName == "list" {
 		if list, ok := val.([]any); ok {
-			var elemDef any
-			if m, ok := def.(map[string]any); ok {
-				elemDef = m["element"]
-			}
-			if elemDef != nil {
+			if elemDef := elementOf(def); elemDef != nil {
 				encoded := make([]any, 0, len(list))
 				for _, item := range list {
 					encoded = append(encoded, e.encodeValue(elemDef, item, depth+1))
@@ -259,7 +271,20 @@ func decimalScale(def any) int {
 	return scale
 }
 
+// decided is what a decision gives a field: the value itself when the table has one output.
+func decided(outputs any) any {
+	if named, ok := outputs.(map[string]any); ok && len(named) == 1 {
+		for _, value := range named {
+			return value
+		}
+	}
+	return outputs
+}
+
+// Compute fills in the defaults and the computed fields of a record. A default that this engine
+// cannot evaluate leaves the field absent, for Validate to refuse.
 func (e *ReferenceEngine) Compute(entityName string, record map[string]any) map[string]any {
+	now := time.Now().UTC()
 	record = e.DecodeRecord(entityName, record)
 	result := make(map[string]any, len(record))
 	for k, v := range record {
@@ -284,7 +309,7 @@ func (e *ReferenceEngine) Compute(entityName string, record map[string]any) map[
 
 		// Apply default value if missing. A system field has its own from KeepSystemFields.
 		if _, exists := result[fieldName]; !exists && !isSystemField(fieldDef) {
-			if defVal, hasDef := fieldDef["default"]; hasDef && defVal != nil {
+			if defVal, ok := e.defaultOf(fieldDef, now); ok && defVal != nil {
 				result[fieldName] = defVal
 			}
 		}
@@ -309,18 +334,7 @@ func (e *ReferenceEngine) Compute(entityName string, record map[string]any) map[
 					}
 					res := e.Decide(funcName, inputMap)
 					if res.Matched {
-						if m, ok := res.Outputs.(map[string]any); ok {
-							if len(m) == 1 {
-								for _, v := range m {
-									result[fieldName] = v
-									break
-								}
-							} else {
-								result[fieldName] = m
-							}
-						} else {
-							result[fieldName] = res.Outputs
-						}
+						result[fieldName] = decided(res.Outputs)
 					}
 				}
 			case map[string]any:
@@ -358,7 +372,7 @@ func (e *ReferenceEngine) Compute(entityName string, record map[string]any) map[
 						}
 						res := e.Decide(funcName, inputMap)
 						if res.Matched {
-							result[fieldName] = res.Outputs
+							result[fieldName] = decided(res.Outputs)
 						}
 					}
 				}
@@ -369,9 +383,10 @@ func (e *ReferenceEngine) Compute(entityName string, record map[string]any) map[
 	return result
 }
 
-// Validate validates fields, rules, and invariants, and reports every one that fails. A rule or an
-// invariant that this engine cannot evaluate is an error too, with the code RULE_UNSUPPORTED or
-// INVARIANT_UNSUPPORTED (see ValidationResult.Unsupported).
+// Validate validates fields, rules, and invariants, and reports every one that fails: a field against
+// its declared type, bounds and format (ADR-0054). A rule, an invariant or a default that this
+// engine cannot evaluate is an error too, with the code RULE_UNSUPPORTED, INVARIANT_UNSUPPORTED or
+// DEFAULT_UNSUPPORTED (see ValidationResult.Unsupported).
 func (e *ReferenceEngine) Validate(entityName string, record map[string]any) ValidationResult {
 	entity, ok := e.doc.Entities[entityName]
 	if !ok {
@@ -384,69 +399,18 @@ func (e *ReferenceEngine) Validate(entityName string, record map[string]any) Val
 	}
 
 	record = e.DecodeRecord(entityName, record)
-	var errs []ValidationError
-	for fieldName, rawDef := range entity.Fields {
-		var fieldDef map[string]any
-		switch d := rawDef.(type) {
-		case map[string]any:
-			fieldDef = d
-		}
-
-		val := record[fieldName]
-		if fieldDef != nil {
-			req, _ := fieldDef["required"].(bool)
-			if req && (val == nil || val == "") {
-				errs = append(errs, ValidationError{
-					Field:   fieldName,
-					Message: fmt.Sprintf("field '%s' is required", fieldName),
-					Code:    "REQUIRED_FIELD",
-				})
-				continue
-			}
-		}
-
-		tName := strings.ToLower(fieldTypeName(rawDef))
-		if tName == "decimal" && val != nil {
-			if _, ok := toRat(val); !ok {
-				errs = append(errs, ValidationError{
-					Field:   fieldName,
-					Message: fmt.Sprintf("Field '%s' must be a decimal number, such as \"12.50\"", fieldName),
-					Code:    "INVALID_DECIMAL",
-				})
-				continue
-			}
-		}
-
-		if val != nil && fieldDef != nil {
-			if fieldDef["type"] == "enum" {
-				if values, ok := fieldDef["values"].([]any); ok {
-					found := false
-					for _, v := range values {
-						if v == val {
-							found = true
-							break
-						}
-					}
-					if !found {
-						errs = append(errs, ValidationError{
-							Field:   fieldName,
-							Message: fmt.Sprintf("value '%v' not in allowed enum values", val),
-							Code:    "INVALID_ENUM",
-						})
-					}
-				}
-			}
-		}
-	}
+	errs := e.validateFields(entity.Fields, record, "", 0)
 
 	key := keyOf(entity)
-	switch record[key].(type) {
+	switch plainValue("", record[key]).(type) {
 	case bool, []any, map[string]any:
-		errs = append(errs, ValidationError{
-			Field:   key,
-			Message: fmt.Sprintf("Field '%s' is the key of the record and must be text or a number", key),
-			Code:    "TYPE_MISMATCH",
-		})
+		if !slices.ContainsFunc(errs, func(err ValidationError) bool { return err.Field == key }) {
+			errs = append(errs, ValidationError{
+				Field:   key,
+				Message: fmt.Sprintf("Field '%s' is the key of the record and must be text or a number", key),
+				Code:    "TYPE_MISMATCH",
+			})
+		}
 	}
 
 	check := checker{engine: e, entityName: entityName, entity: entity, record: record}
@@ -790,28 +754,9 @@ func (e *ReferenceEngine) Transition(
 	toStatus, _ := tr["to"].(string)
 	nextRecord[statusField] = toStatus
 
-	// Side effects
-	var events []map[string]any
-	if effects, ok := tr["then"].([]any); ok {
-		for _, ef := range effects {
-			if efMap, ok := ef.(map[string]any); ok {
-				if emit, ok := efMap["emit"].(string); ok {
-					events = append(events, map[string]any{
-						"name": emit,
-						"data": efMap["data"],
-					})
-				}
-				if setMap, ok := efMap["set"].(map[string]any); ok {
-					for k, v := range setMap {
-						if v == "now()" {
-							nextRecord[k] = time.Now().UTC().Format(time.RFC3339)
-						} else {
-							nextRecord[k] = v
-						}
-					}
-				}
-			}
-		}
+	events, code, message := e.apply(tr["then"], entity, nextRecord, time.Now().UTC())
+	if code != "" {
+		return ExecutionResult{OK: false, Error: code, Message: fmt.Sprintf("transition '%s' %s", transitionName, message)}, nil
 	}
 
 	finalRecord := e.Compute(entityName, nextRecord)

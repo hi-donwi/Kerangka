@@ -20,14 +20,19 @@ The Kerangka Go SDK provides high-performance, idiomatic Go bindings for executi
 The expression evaluator covers the comparisons and boolean connectives a guard or a rule is
 written in (`==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `!`, and field binds), and the functions
 `abs`, `round`, `ceil`, `floor`, `min`, `max`, `lower`, `upper`, `trim`, `len`, `contains`,
-`startsWith`, `concat`, `coalesce`, `in` and `isSet`. Anything outside that subset, such as
-arithmetic, is refused rather than skipped, because skipping would grant what the model forbids
-(ADR-0008, ADR-0044):
+`startsWith`, `concat`, `coalesce`, `in` and `isSet`. In a default and in what a transition sets it
+also knows `now()` and `today()`. Anything outside that subset, such as arithmetic, is refused rather
+than skipped, because skipping would grant what the model forbids (ADR-0008, ADR-0044):
 
 | Model declares | This SDK |
 |---|---|
+| The type, `min`, `max` and format of a field, also inside an embedded entity | Checked on every create and update, with the codes of the reference engine: `TYPE_MISMATCH`, `INVALID_FORMAT`, `INVALID_DECIMAL`, `INVALID_ENUM_VALUE`, `MIN_CONSTRAINT`, `MAX_CONSTRAINT` (422, ADR-0054). A field of a value type must hold an object, whose own fields are not checked |
+| A `unique` field | A second record with its value answers `409 NOT_UNIQUE`, from the store (see below) |
+| A default that is an expression | `now()` and `today()` are evaluated, and `actor.*` for a `system` field. Any other is `DEFAULT_UNSUPPORTED`; the server answers 501 to a write that leaves the field out |
 | A transition guard in the comparison subset | Evaluated. False is `GUARD_FAILED` (422), not a skipped check |
-| A transition guard outside that subset (`today()`, `sum`, arithmetic) | `GUARD_UNSUPPORTED`; the server answers 501 |
+| A transition guard outside that subset (`today()`, `sum`, arithmetic), or one that is source text because the model was not compiled | `GUARD_UNSUPPORTED`; the server answers 501 |
+| `set` and `emit` in the `then` of a transition | Run. A value is resolved by the cell rule (`spec/semantics/cells.md`): `title` is the field, `'title'` and `sent` are text |
+| Any other statement in `then` (`if`, `append`, `remove`, `create`, `transition`, `call`, `fail`, `timer`, `after`), or a value outside that subset (arithmetic, `addDays`, `actor.id`, `input.reason`, a decision table) | `STATEMENT_UNSUPPORTED`; the server answers 501, and stores nothing. A statement that is not of the vocabulary is `STATEMENT_UNKNOWN` (422) |
 | A rule or an invariant in that subset | Evaluated on every create and update, invariants on every transition too. A record that breaks one answers 422 with `RULE_FAILED` or `INVARIANT_FAILED`; a value the check cannot be evaluated on, such as text for a number, is `RULE_EVALUATION_ERROR` or `INVARIANT_EVALUATION_ERROR` |
 | A rule with `versions` | The version of the record's `effectiveDate`, or of today without one. A date that no version covers is refused (`EFFECTIVE_VERSION_GAP` and the codes beside it) |
 | A rule or an invariant outside that subset, or one that reads a computed field this SDK leaves empty | `RULE_UNSUPPORTED` or `INVARIANT_UNSUPPORTED`; the server answers 501 to every write it applies to, and stores nothing |
@@ -45,15 +50,22 @@ tenants apart. The server checks it: a record that does not carry the caller's t
 Return `ports.ErrNotFound` and `ports.ErrNotUnique` where they apply; any other error is logged and
 answered as `500` without its text.
 
+A custom store also keeps the `unique` fields of the model, because only the store can check and
+write without another request in between. Return `&ports.NotUniqueError{Field: "email"}` from
+`Create` and `Update` when another record, of any tenant, has the value; the server answers it with
+`409 NOT_UNIQUE` and the field. Any number of records may have no value. In a SQL store that is a
+unique index and its violation.
+
 ## Keys
 
 The key an entity declares, such as `"key": "sku"`, is the address of its records and is unique:
 `GET /api/Product/A1` answers the product whose `sku` is `A1`, and a second one answers
-`409 NOT_UNIQUE`. A key is text or a number, and a missing one is generated.
+`409 NOT_UNIQUE`. A key is text or a number, and a missing one is generated, of the type the model
+declares: a number for an `int`, a random UUID for a `uuid`, and otherwise a text such as `rec-1`.
 
-- `server.New` tells a `*server.MemoryStore` which keys the model declares. A host that wraps the
-  store in its own makes it with `server.NewMemoryStoreFor(doc)`; `server.NewMemoryStore()` alone
-  knows only `id`.
+- `server.New` tells a `*server.MemoryStore` which keys and `unique` fields the model declares. A
+  host that wraps the store in its own makes it with `server.NewMemoryStoreFor(doc)`;
+  `server.NewMemoryStore()` alone knows only `id`.
 - A custom `ports.StorePort` is given the value of the declared key as `id` in `Get`, `Update` and
   `Delete`. Look the record up by that property, and return `ports.ErrNotUnique` from `Create` when
   a record already has it.

@@ -15,6 +15,7 @@ type Document struct {
 	Roles        []string          `json:"roles,omitempty"`
 	Multitenancy map[string]any    `json:"multitenancy,omitempty"`
 	Entities     map[string]Entity `json:"entities"`
+	Types        map[string]any    `json:"types,omitempty"`
 	Events       map[string]any    `json:"events,omitempty"`
 	Decisions    map[string]any    `json:"decisions,omitempty"`
 	Schedules    map[string]any    `json:"schedules,omitempty"`

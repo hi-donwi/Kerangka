@@ -2,6 +2,7 @@ package engine
 
 import (
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -697,9 +698,35 @@ func bit(b bool) int {
 	return 0
 }
 
+// isSource reports whether a condition is source text that was not compiled, or combines one. Read
+// as a value, any text but an empty one would be true.
+func isSource(when any) bool {
+	var op any
+	var operands []any
+	switch node := when.(type) {
+	case string:
+		return true
+	case map[string]any:
+		op = node["$expr"]
+		operands, _ = node["args"].([]any)
+	case []any:
+		if len(node) > 0 {
+			op, operands = node[0], node[1:]
+		}
+	}
+	switch op {
+	case "!", "not", "&&", "and", "||", "or":
+		return slices.ContainsFunc(operands, isSource)
+	}
+	return false
+}
+
 func guardAllows(when any, record map[string]any) (bool, string) {
 	if when == nil {
 		return true, ""
+	}
+	if isSource(when) {
+		return false, "GUARD_UNSUPPORTED"
 	}
 	outcome := evalNode(when, record, nil)
 	if !outcome.Supported {
