@@ -10,8 +10,23 @@ import (
 // belongs to another tenant than the one of the call. Get may also return a nil record.
 var ErrNotFound = errors.New("record not found")
 
-// ErrNotUnique is what Create returns for a key that a record already has, of any tenant.
+// ErrNotUnique is what Create returns for a key that a record already has, of any tenant. For the
+// value of another field that the model declares `unique`, return a NotUniqueError.
 var ErrNotUnique = errors.New("record already exists")
+
+// NotUniqueError is the ErrNotUnique of a `unique` field: another record, of any tenant, has its
+// value. Create, Update and a transition answer it with the field that is at fault.
+type NotUniqueError struct {
+	// Field is the name the model gives the field.
+	Field string
+}
+
+func (e *NotUniqueError) Error() string {
+	return "another record already has this value of '" + e.Field + "'"
+}
+
+// Unwrap makes errors.Is(err, ErrNotUnique) true.
+func (e *NotUniqueError) Unwrap() error { return ErrNotUnique }
 
 // QueryOptions specifies pagination, sorting, and tenant scoping.
 type QueryOptions struct {
@@ -40,13 +55,19 @@ type QueryResult[T any] struct {
 //
 // id is the text of a record's key: of the property the model declares as the key of the entity,
 // such as sku, and of `id` when it declares none. Create returns ErrNotUnique when a record already
-// has the key of the one it is given, and generates a key for one that has none.
+// has the key of the one it is given, and generates a key for one that has none, of the type that
+// the model declares for it.
 //
-// Records hold what JSON holds: text, numbers, booleans, null, []any and map[string]any. A rule also
-// reads what a SQL driver hands back in place of text or a number: an integer of any size, a
-// time.Time, and a type that marshals as text.
+// A field that the model declares `unique` has no value twice, whatever the tenant, but any number
+// of records may have none. Create and Update return a NotUniqueError for one that would. The server
+// does not look for it: only the store can check and write without another request in between.
 //
-// Any error but the two above is a failure of the store. The server logs it and answers 500 without
+// Records hold what JSON holds: text, numbers, booleans, null, []any and map[string]any. The engine
+// also reads what a SQL driver hands back in place of text or a number: an integer of any size, a
+// time.Time, and a type that marshals as text. A value that is not of the type its field declares is
+// refused at the next update of its record (ADR-0054).
+//
+// Any error but those above is a failure of the store. The server logs it and answers 500 without
 // its text.
 type StorePort interface {
 	Get(ctx context.Context, entityName string, id string, tenantID string) (map[string]any, error)

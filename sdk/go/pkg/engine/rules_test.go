@@ -89,13 +89,13 @@ func TestARuleIsEvaluatedOnTheRecord(t *testing.T) {
 		// A value that is not of its type must not make a negated check hold.
 		{"a number as text is that number", notMany, `{"qty":"50"}`, "RULE_FAILED"},
 		{"a number as text that holds", notMany, `{"qty":"5"}`, ""},
-		{"text that is no number", notMany, `{"qty":"many"}`, "RULE_EVALUATION_ERROR"},
+		{"text that is no number", notMany, `{"qty":"many"}`, "TYPE_MISMATCH RULE_EVALUATION_ERROR"},
 		{"a blank number is absent", call("!", call("isSet", bind("qty"))), `{"qty":""}`, ""},
 		{"a blank bool is absent", call("!", bind("active")), `{"active":""}`, ""},
-		{"a word for a bool", bind("active"), `{"active":"no"}`, "RULE_EVALUATION_ERROR"},
-		{"a number for a text", call("<=", call("len", bind("name")), literal(3.0)), `{"name":123456}`, "RULE_EVALUATION_ERROR"},
+		{"a word for a bool", bind("active"), `{"active":"no"}`, "TYPE_MISMATCH RULE_EVALUATION_ERROR"},
+		{"a number for a text", call("<=", call("len", bind("name")), literal(3.0)), `{"name":123456}`, "TYPE_MISMATCH RULE_EVALUATION_ERROR"},
 		{"items as text", call("contains", bind("tags"), literal(5.0)), `{"tags":["5"]}`, ""},
-		{"an item that is no number", call("contains", bind("tags"), literal(5.0)), `{"tags":["x"]}`, "RULE_EVALUATION_ERROR"},
+		{"an item that is no number", call("contains", bind("tags"), literal(5.0)), `{"tags":["x"]}`, "TYPE_MISMATCH RULE_EVALUATION_ERROR"},
 		{"inside an embedded entity", call("!", call(">", bind("address.floor"), literal(3.0))), `{"address":{"floor":"4"}}`, "RULE_FAILED"},
 		{"inside a json field", call("==", bind("meta.kind"), literal("a")), `{"meta":{"kind":"a"}}`, ""},
 		{"inside an absent value", call("isSet", bind("address.floor")), `{}`, "RULE_FAILED"},
@@ -104,13 +104,13 @@ func TestARuleIsEvaluatedOnTheRecord(t *testing.T) {
 		// Outside the subset, whatever the record holds.
 		{"arithmetic", call(">", call("-", bind("qty"), literal(1.0)), literal(0.0)), `{"qty":5}`, "RULE_UNSUPPORTED"},
 		{"arithmetic that is not reached", call("||", positive, call("sum", bind("lines"))), `{"qty":5}`, "RULE_UNSUPPORTED"},
-		{"unsupported and a wrong value", call("&&", notMany, call("sum", bind("lines"))), `{"qty":"x"}`, "RULE_UNSUPPORTED"},
+		{"unsupported and a wrong value", call("&&", notMany, call("sum", bind("lines"))), `{"qty":"x"}`, "TYPE_MISMATCH RULE_UNSUPPORTED"},
 		{"a wrong number of arguments", call("min", bind("qty")), `{"qty":5}`, "RULE_UNSUPPORTED"},
 		{"a decision table", call("grade", bind("qty")), `{"qty":5}`, "RULE_UNSUPPORTED"},
 		{"an item by position", call("!=", bind("lines[0].qty"), literal(5.0)), `{"lines":[{"qty":5}]}`, "RULE_UNSUPPORTED"},
 		{"the length property", call("!", call(">", bind("lines.length"), literal(0.0))), `{"lines":[{"qty":5}]}`, "RULE_UNSUPPORTED"},
 		{"a value type", call("!", call(">", bind("money.amount"), literal(5.0))), `{"money":{"amount":"9.00"}}`, "RULE_UNSUPPORTED"},
-		{"an object for a reference", call("!=", bind("owner.name"), literal("x")), `{"owner":{"name":"x"}}`, "RULE_EVALUATION_ERROR"},
+		{"an object for a reference", call("!=", bind("owner.name"), literal("x")), `{"owner":{"name":"x"}}`, "TYPE_MISMATCH RULE_EVALUATION_ERROR"},
 		{"a property the entity does not have", call("!", bind("data.active")), `{"active":true}`, "RULE_UNSUPPORTED"},
 		{"a computed field left empty", call("!", call(">", bind("total"), literal(10.0))), `{"qty":5,"price":"9.00"}`, "RULE_UNSUPPORTED"},
 		{"a stale computed field", call("!", call(">", bind("total"), literal(10.0))), `{"total":"1.00"}`, "RULE_UNSUPPORTED"},
@@ -162,11 +162,11 @@ func TestARuleIsTheVersionOfItsEffectiveDate(t *testing.T) {
 		{`{"qty":10,"start":"2025-01-01"}`, "", ""},
 		{`{"qty":11,"start":"2025-06-30"}`, "RULE_FAILED", "ten"},
 		{`{"qty":20,"start":"2026-01-01"}`, "", ""},
-		{`{"qty":21,"start":"2030-01-01T10:00:00Z"}`, "RULE_FAILED", "today"},
+		{`{"qty":21,"start":"2030-01-01"}`, "RULE_FAILED", "today"},
 		{`{"qty":1,"start":"2025-07-01"}`, "EFFECTIVE_VERSION_GAP", "No version covers 2025-07-01; the closest one ended on 2025-06-30."},
 		{`{"qty":1,"start":"2024-12-31"}`, "EFFECTIVE_VERSION_BEFORE_ORIGIN", "No version covers 2024-12-31; the first one starts on 2025-01-01."},
 		{`{"qty":1}`, "EFFECTIVE_DATE_MISSING", "Field 'start' selects the effective date but the record has no value for it."},
-		{`{"qty":1,"start":"soon"}`, "EFFECTIVE_DATE_INVALID", "'soon' is not a date, so no period can be selected."},
+		{`{"qty":1,"start":"soon"}`, "TYPE_MISMATCH EFFECTIVE_DATE_INVALID", "'soon' is not a date, so no period can be selected."},
 	} {
 		var record map[string]any
 		if err := json.Unmarshal([]byte(c.record), &record); err != nil {
@@ -176,8 +176,8 @@ func TestARuleIsTheVersionOfItsEffectiveDate(t *testing.T) {
 		if got := codes(result); got != c.code {
 			t.Fatalf("%s: expected %q, got %q", c.record, c.code, got)
 		}
-		if c.code != "" && result.Errors[0].Message != c.message {
-			t.Fatalf("%s: expected the message %q, got %q", c.record, c.message, result.Errors[0].Message)
+		if last := len(result.Errors) - 1; c.code != "" && result.Errors[last].Message != c.message {
+			t.Fatalf("%s: expected the message %q, got %q", c.record, c.message, result.Errors[last].Message)
 		}
 	}
 }
@@ -212,8 +212,8 @@ func TestARuleReadsTheValuesOfADriver(t *testing.T) {
 		t.Fatalf("time.Time: expected the rule to hold, got %q", got)
 	}
 	e = ruledEngine(ruledEntity(call("!", call("contains", bind("tags"), literal(5.0)))))
-	if got := codes(e.Validate("Thing", map[string]any{"tags": []int{5}})); got != "RULE_EVALUATION_ERROR" {
-		t.Fatalf("[]int: expected RULE_EVALUATION_ERROR, got %q", got)
+	if got := codes(e.Validate("Thing", map[string]any{"tags": []int{5}})); got != "RULE_FAILED" {
+		t.Fatalf("[]int: expected RULE_FAILED, got %q", got)
 	}
 }
 

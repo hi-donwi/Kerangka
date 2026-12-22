@@ -44,6 +44,23 @@ All notable changes to this project are documented here. The format follows
   refused too. The Go evaluator covers part of the expression language: a write that a rule or an
   invariant outside it applies to answers `501 UNSUPPORTED` and stores nothing, where it used to be
   accepted. The table in `sdk/go/README.md` says what is covered (ADR-0008).
+- **The Go SDK holds a field to its type, its bounds and its format.** `Validate` checked `required`,
+  decimals and enums alone, so the Go server stored text in an `int` field and a value outside `min`
+  and `max`. A create or an update now answers `422` with the codes of the reference engine, also
+  for a row of an embedded entity. A blank is no value for a type that has none, and a number sent as
+  text is stored as a number. The code for a value outside an enum is `INVALID_ENUM_VALUE`; it was
+  `INVALID_ENUM`. A stored record that breaks its model is refused at its next update until the value
+  is corrected (ADR-0054).
+- **The Go SDK keeps the value of a `unique` field to one record.** Only the key was unique. A create,
+  an update or a transition that would repeat the value of another `unique` field now answers
+  `409 NOT_UNIQUE` with the field. A custom `ports.StorePort` must return the new
+  `ports.NotUniqueError` for one.
+- **The Go SDK refuses a transition it cannot run as the model says.** A guard that was source text,
+  because the model was not compiled, held for every record. A statement other than `set` and
+  `emit` was skipped, and a `set` with an expression stored the expression itself. The first is now
+  `GUARD_UNSUPPORTED` and the others `STATEMENT_UNSUPPORTED`, both `501` with nothing stored. What
+  the engine does cover is evaluated in `set` and in the `data` of an event: `now()`, `today()`, a
+  field of the record, and the functions listed in `sdk/go/README.md` (ADR-0008).
 
 ### Added
 - **Studio exports and imports a project as one file.** The toolbar has a button for each. Export
@@ -92,6 +109,11 @@ All notable changes to this project are documented here. The format follows
   `MemoryStore`, and moves the records it already holds; it panics when two of them share a key. A
   host that wraps the store makes it with the new `server.NewMemoryStoreFor(doc)`. A custom
   `ports.StorePort` is unchanged, and is given the value of the declared key as `id`.
+- **The Go SDK evaluates the defaults it can, and generates a key of its type.** A default of `now()`
+  or `today()` was stored as that text, and is now the time. Another expression, such as
+  `addDays(today(), 30)`, answers `501 UNSUPPORTED` with `DEFAULT_UNSUPPORTED` when a write leaves the
+  field out. A generated key is a number for an `int` and a random UUID for a `uuid`; it was `rec-1`
+  for both. A computed field that is a decision with one output holds the value, not an object.
 - **Text functions of the Go evaluator read text as the specification does.** `len` counts code
   points and not bytes, a number becomes `1000000` and not `1e+06`, and `true > false` holds. A
   comparison of two lists, or the order of a list and a value, is unsupported, where the first could

@@ -168,9 +168,9 @@ func (e *ReferenceEngine) AcceptWrite(entityName string, input map[string]any, c
 }
 
 // KeepSystemFields returns the record with the `system` fields that a write sets, such as who made
-// it and when, from the defaults the model gives them: `now()`, `actor.id`, or a plain value. An
-// update leaves an `immutable` one as it is. A value the request does not establish, such as the
-// id of an anonymous actor, is not made up: Validate reports a required one that is missing.
+// it and when, from the defaults the model gives them: `now()`, `today()`, `actor.id`, or a plain
+// value. An update leaves an `immutable` one as it is. A value the request does not establish, such
+// as the id of an anonymous actor, is not made up: Validate reports a required one that is missing.
 func (e *ReferenceEngine) KeepSystemFields(entityName string, record map[string]any, actor *ActorContext, now time.Time, creating bool) map[string]any {
 	out := make(map[string]any, len(record))
 	for name, value := range record {
@@ -184,10 +184,10 @@ func (e *ReferenceEngine) KeepSystemFields(entityName string, record map[string]
 		}
 		value := def["default"]
 		if text, ok := value.(string); ok {
-			if text == "now()" {
-				value = now.UTC().Format(time.RFC3339)
-			} else if path, ok := strings.CutPrefix(text, "actor."); ok {
+			if path, ok := strings.CutPrefix(text, "actor."); ok {
 				value = actor.Resolve(path)
+			} else {
+				value, _ = e.defaultOf(def, now)
 			}
 		} else if !creating {
 			continue

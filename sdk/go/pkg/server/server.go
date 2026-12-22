@@ -4,6 +4,7 @@ package server
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"log"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -37,9 +39,10 @@ type Server struct {
 
 // New creates a new Kerangka HTTP Server adapter, on an in-memory store when store is nil.
 //
-// A *MemoryStore is told the keys that the model declares, and the records it already holds move to
-// the address of their key. New panics when two of them have the same key, because only one could be
-// served. A store that wraps a MemoryStore is not told: give it one made by NewMemoryStoreFor.
+// A *MemoryStore is told the keys and the `unique` fields that the model declares, and the records it
+// already holds move to the address of their key. New panics when two of them have the same key,
+// because only one could be served. A store that wraps a MemoryStore is not told: give it one made by
+// NewMemoryStoreFor.
 func New(doc *kir.Document, store ports.StorePort) *Server {
 	if store == nil {
 		store = NewMemoryStore()
@@ -144,13 +147,7 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 
 	created, err := s.store.Create(r.Context(), entity, record, actor.TenantID)
 	if errors.Is(err, ports.ErrNotUnique) {
-		key := s.doc.Entities[entity].Key
-		if key == "" {
-			key = "id"
-		}
-		detail := fmt.Sprintf("Another record of '%s' already has this key", entity)
-		writeProblem(w, http.StatusConflict, "NOT_UNIQUE", "Not Unique", detail,
-			engine.ValidationError{Field: key, Code: "NOT_UNIQUE", Message: detail})
+		s.writeNotUnique(w, entity, err, true)
 		return
 	}
 	if err != nil {
@@ -226,7 +223,7 @@ func (s *Server) handleTransition(w http.ResponseWriter, r *http.Request) {
 		switch result.Error {
 		case "PERMISSION_DENIED":
 			status = http.StatusForbidden
-		case "GUARD_UNSUPPORTED", "INVARIANT_UNSUPPORTED":
+		case "GUARD_UNSUPPORTED", "STATEMENT_UNSUPPORTED", "INVARIANT_UNSUPPORTED":
 			status = http.StatusNotImplemented
 		}
 		detail := result.Message
@@ -334,7 +331,7 @@ func (s *Server) complete(w http.ResponseWriter, entity string, record map[strin
 	result := s.engine.Validate(entity, record)
 	if result.Unsupported() {
 		writeProblem(w, http.StatusNotImplemented, "UNSUPPORTED", "Not Supported By This Engine",
-			fmt.Sprintf("'%s' declares a rule or an invariant that this engine cannot evaluate yet", entity), result.Errors...)
+			fmt.Sprintf("'%s' declares a rule, an invariant or a default that this engine cannot evaluate yet", entity), result.Errors...)
 		return nil, false
 	}
 	if !result.Valid {
@@ -353,6 +350,10 @@ func (s *Server) save(w http.ResponseWriter, r *http.Request, entity string, exi
 		return existing, true
 	}
 	updated, err := s.store.Update(r.Context(), entity, r.PathValue("id"), changes, actor.TenantID)
+	if errors.Is(err, ports.ErrNotUnique) {
+		s.writeNotUnique(w, entity, err, false)
+		return nil, false
+	}
 	if err != nil {
 		failOrNotFound(w, r, err)
 		return nil, false
@@ -409,6 +410,22 @@ func writeRefusal(w http.ResponseWriter, refusal engine.WriteDecision) {
 		return
 	}
 	writeProblem(w, http.StatusUnprocessableEntity, refusal.Code, "Validation Failed", refusal.Reason, refusal.Errors...)
+}
+
+// writeNotUnique answers a write that the store refused with ErrNotUnique. A store that names no
+// field means the key when it refuses a create; an update does not change the key.
+func (s *Server) writeNotUnique(w http.ResponseWriter, entity string, err error, creating bool) {
+	detail := fmt.Sprintf("Another record of '%s' already has a value that must be unique.", entity)
+	var errs []engine.ValidationError
+	var taken *ports.NotUniqueError
+	if errors.As(err, &taken) {
+		detail = fmt.Sprintf("%s.%s must be unique: another record already has this value.", entity, taken.Field)
+		errs = []engine.ValidationError{{Field: taken.Field, Code: "NOT_UNIQUE", Message: detail}}
+	} else if creating {
+		detail = fmt.Sprintf("Another record of '%s' already has this key", entity)
+		errs = []engine.ValidationError{{Field: cmp.Or(s.doc.Entities[entity].Key, "id"), Code: "NOT_UNIQUE", Message: detail}}
+	}
+	writeProblem(w, http.StatusConflict, "NOT_UNIQUE", "Not Unique", detail, errs...)
 }
 
 func writeNotFound(w http.ResponseWriter, r *http.Request) {
@@ -482,6 +499,9 @@ func writeProblem(w http.ResponseWriter, status int, code, title, detail string,
 // A record is kept under the text of its key, which is the property the model declares once the
 // store knows the model (NewMemoryStoreFor, New), and `id` until then. `id` is that text as well,
 // unless the entity has a field of that name which is not its key.
+//
+// Once it knows the model, it also refuses a second record with the value of a `unique` field. Two
+// that it held before then stay, and either can be updated as long as it keeps the value.
 type MemoryStore struct {
 	mu   sync.RWMutex
 	data map[string]map[string]storedRecord // entity -> id -> record
@@ -489,6 +509,7 @@ type MemoryStore struct {
 	// record is not handed out again.
 	generated map[string]int
 	entities  map[string]kir.Entity
+	unique    map[string][]string // entity -> its `unique` fields but the key, in order
 }
 
 type storedRecord struct {
@@ -508,8 +529,9 @@ func NewMemoryStore() *MemoryStore {
 	}
 }
 
-// NewMemoryStoreFor creates a store that keeps the records of a model under their declared keys.
-// New does the same for the store it is given; this is for a host that wraps the store in its own.
+// NewMemoryStoreFor creates a store that keeps the records of a model under their declared keys, and
+// refuses a second record with the value of a `unique` field. New does the same for the store it is
+// given; this is for a host that wraps the store in its own.
 func NewMemoryStoreFor(doc *kir.Document) *MemoryStore {
 	m := NewMemoryStore()
 	m.keepKeysOf(doc)
@@ -521,6 +543,16 @@ func (m *MemoryStore) keepKeysOf(doc *kir.Document) {
 	defer m.mu.Unlock()
 
 	m.entities = doc.Entities
+	m.unique = make(map[string][]string)
+	for entityName, entity := range doc.Entities {
+		for name, raw := range entity.Fields {
+			def, _ := raw.(map[string]any)
+			if def["unique"] == true && name != m.keyOf(entityName) {
+				m.unique[entityName] = append(m.unique[entityName], name)
+			}
+		}
+		slices.Sort(m.unique[entityName])
+	}
 	for entityName, records := range m.data {
 		kept := make(map[string]storedRecord, len(records))
 		for _, record := range records {
@@ -544,10 +576,13 @@ func (m *MemoryStore) identify(entityName string, values map[string]any) string 
 	key := m.keyOf(entityName)
 	id, _ := engine.KeyText(values[key])
 	if id == "" {
-		if id, _ = engine.KeyText(values["id"]); id == "" {
-			id = m.nextID(entityName)
+		var value any
+		if id, _ = engine.KeyText(values["id"]); id != "" {
+			value = id
+		} else {
+			id, value = m.nextKey(entityName)
 		}
-		values[key] = id
+		values[key] = value
 	}
 	if _, declared := m.entities[entityName].Fields["id"]; key != "id" && !declared {
 		values["id"] = id
@@ -601,20 +636,75 @@ func (m *MemoryStore) Create(ctx context.Context, entityName string, record map[
 	if _, taken := records[id]; taken {
 		return nil, ports.ErrNotUnique
 	}
+	if err := m.checkUnique(entityName, id, values, nil); err != nil {
+		return nil, err
+	}
 
 	records[id] = storedRecord{tenantID: tenantID, values: values}
 	return cloneMap(values), nil
 }
 
-// nextID is the first key after every one handed out before that no record has.
-func (m *MemoryStore) nextID(entityName string) string {
+// nextKey is the first key after every one handed out before that no record has, as its text and as
+// a value of the type the key declares. A record with a key of another type could not be updated.
+func (m *MemoryStore) nextKey(entityName string) (string, any) {
+	def, _ := m.entities[entityName].Fields[m.keyOf(entityName)].(map[string]any)
+	typeName, _ := def["type"].(string)
 	for {
 		m.generated[entityName]++
-		id := fmt.Sprintf("rec-%d", m.generated[entityName])
+		number := m.generated[entityName]
+		id := fmt.Sprintf("rec-%d", number)
+		var value any = id
+		switch strings.ToLower(typeName) {
+		case "int", "integer", "float", "number", "double", "decimal":
+			id, value = strconv.Itoa(number), float64(number)
+		case "uuid":
+			id = randomUUID()
+			value = id
+		}
 		if _, taken := m.data[entityName][id]; !taken {
-			return id
+			return id, value
 		}
 	}
+}
+
+// randomUUID is a version 4 UUID (RFC 9562).
+func randomUUID() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		panic(err) // The system has no source of randomness.
+	}
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
+}
+
+// checkUnique refuses values that hold what another record has in a `unique` field. before is the
+// record that an update changes: a value it already holds is not checked again.
+func (m *MemoryStore) checkUnique(entityName, id string, values, before map[string]any) error {
+	for _, field := range m.unique[entityName] {
+		value, ok := uniqueText(values[field])
+		if !ok {
+			continue
+		}
+		if held, ok := uniqueText(before[field]); ok && held == value {
+			continue
+		}
+		for other, record := range m.data[entityName] {
+			if held, ok := uniqueText(record.values[field]); ok && held == value && other != id {
+				return &ports.NotUniqueError{Field: field}
+			}
+		}
+	}
+	return nil
+}
+
+// uniqueText is a value as two records are compared by it. A list, an object and no value at all
+// are never the same as another's.
+func uniqueText(value any) (string, bool) {
+	if held, ok := value.(bool); ok {
+		return strconv.FormatBool(held), true
+	}
+	return engine.KeyText(value)
 }
 
 var errKeyChanged = errors.New("the key of a stored record cannot change")
@@ -633,6 +723,9 @@ func (m *MemoryStore) Update(ctx context.Context, entityName string, id string, 
 		if key, _ := engine.KeyText(value); key != id {
 			return nil, errKeyChanged
 		}
+	}
+	if err := m.checkUnique(entityName, id, patch, record.values); err != nil {
+		return nil, err
 	}
 	for k, v := range patch {
 		record.values[k] = v

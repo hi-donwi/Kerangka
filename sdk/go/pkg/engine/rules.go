@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"encoding"
 	"errors"
 	"fmt"
 	"regexp"
@@ -192,7 +191,7 @@ func (c checker) value(path string) (any, error) {
 			case target == "" || target == "json":
 				def = nil
 			default:
-				return nil, errBeyondSubset // A value type, which this engine does not load.
+				return nil, errBeyondSubset // A value type, whose fields this engine does not read.
 			}
 			value, err = c.engine.readValue(def, inside[name])
 		case []any:
@@ -208,51 +207,19 @@ func (c checker) value(path string) (any, error) {
 // number, and a blank is no value for a type that has none. A value of another type than the field
 // declares is an error, because it answers a comparison with false and its negation with true.
 func (e *ReferenceEngine) readValue(def, value any) (any, error) {
-	typeName := strings.ToLower(fieldTypeName(def))
-	// What a SQL driver has a type of its own for, such as a time or a UUID.
-	if at, ok := value.(time.Time); ok && typeName == "date" {
-		value = at.Format(time.DateOnly)
-	} else if ok {
-		value = at.UTC().Format(time.RFC3339Nano)
-	} else if own, ok := value.(encoding.TextMarshaler); ok {
-		text, err := own.MarshalText()
-		if err != nil {
-			return nil, errWrongValue
-		}
-		value = string(text)
-	}
+	typeName := e.typeOf(def)
+	value = e.decodeValue(def, plainValue(typeName, value), 0)
 	if value == nil {
 		return nil, nil
 	}
 	suits := true
 	switch typeName {
 	case "int", "integer", "float", "number", "double", "decimal":
-		if text, ok := value.(string); ok {
-			text = strings.TrimSpace(text)
-			if text == "" {
-				return nil, nil
-			}
-			if decimalWireRegex.MatchString(text) {
-				value, _ = exactDecimal(text)
-			}
-		}
 		_, suits = toRat(value)
 	case "bool", "boolean":
-		if value == "" {
-			return nil, nil
-		}
 		_, suits = value.(bool)
-	case "date", "datetime", "instant", "time", "email", "url", "uuid", "enum":
-		if value == "" {
-			return nil, nil
-		}
+	case "string", "text", "date", "datetime", "instant", "time", "email", "url", "uuid", "enum":
 		_, suits = value.(string)
-	case "string", "text":
-		_, suits = value.(string)
-	case "ref":
-		if value == "" {
-			return nil, nil
-		}
 	}
 	if !suits {
 		return nil, errWrongValue
@@ -262,13 +229,9 @@ func (e *ReferenceEngine) readValue(def, value any) (any, error) {
 	case string, bool, map[string]any:
 		return v, nil
 	case []any:
-		var element any
-		if d, ok := def.(map[string]any); ok {
-			element = d["element"]
-		}
 		items := make([]any, len(v))
 		for i, item := range v {
-			read, err := e.readValue(element, item)
+			read, err := e.readValue(elementOf(def), item)
 			if err != nil {
 				return nil, err
 			}

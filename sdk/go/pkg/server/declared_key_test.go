@@ -95,8 +95,8 @@ func TestAKeyIsTextOrANumber(t *testing.T) {
 func TestAMissingKeyIsGenerated(t *testing.T) {
 	srv := server.New(document(t, shopModel), nil)
 	created := anonymous.record(t, srv, http.StatusCreated, "POST", "/api/Batch", `{"note":"One"}`)
-	if created["number"] != created["id"] || created["id"] == nil {
-		t.Fatalf("expected the generated id to be the key, got %v", created)
+	if created["number"] != 1.0 || created["id"] != "1" {
+		t.Fatalf("expected a number as the key and its text as the id, got %v", created)
 	}
 	anonymous.record(t, srv, http.StatusOK, "GET", "/api/Batch/"+created["id"].(string), "")
 }
