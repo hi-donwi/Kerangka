@@ -30,15 +30,16 @@ Rebuild the root workspace after changing the compiler or engine.
 
 ## Dependency security
 
-Vite 6.4.4 replaces the vulnerable Vite 5 toolchain without changing the React plugin
-or the execution architecture. It includes the maintained fix for
-[GHSA-fx2h-pf6j-xcff](https://github.com/advisories/GHSA-fx2h-pf6j-xcff); see the
+Vite 6.4.6 replaces the vulnerable Vite 5 toolchain without changing the React plugin
+or the execution architecture. It includes the maintained fixes for
+[GHSA-fx2h-pf6j-xcff](https://github.com/advisories/GHSA-fx2h-pf6j-xcff) and
+[GHSA-p4f5-76q4-ffq7](https://github.com/advisories/GHSA-p4f5-76q4-ffq7); see the
 [Vite 6 migration guide](https://v6.vite.dev/guide/migration.html).
 
 `npm run audit:security` includes development dependencies and blocks high/critical
-findings and scanner errors. CI runs it before the production build. The complete npm
-audit reported zero findings on 2026-10-18. This does not grant C2/C3 acceptance or
-permission to publish.
+findings and scanner errors. CI runs it before the production build. On 2026-12-22 the
+complete npm audit reported one moderate finding, in semver. This does not grant C2/C3
+acceptance or permission to publish.
 
 ## Execution Boundary
 
