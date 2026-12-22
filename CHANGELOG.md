@@ -88,7 +88,8 @@ All notable changes to this project are documented here. The format follows
   `ports.StorePort` is unchanged, and is given the value of the declared key as `id`.
 - **Text functions of the Go evaluator read text as the specification does.** `len` counts code
   points and not bytes, a number becomes `1000000` and not `1e+06`, and `true > false` holds. A
-  comparison of two lists is unsupported, where `==` used to panic. This applies to guards as well.
+  comparison of two lists, or the order of a list and a value, is unsupported, where the first could
+  panic and the second was false. This applies to guards as well.
 - **Studio opens with a third of the JavaScript.** The console loaded the UIDL renderer and Zod
   before it could show anything, though only the preview uses them. It now opens with 249 KiB
   instead of 769 KiB, fetches each canvas when its tab is first opened (the Map, which opens

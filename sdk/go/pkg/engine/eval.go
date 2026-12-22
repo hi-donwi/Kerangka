@@ -572,9 +572,11 @@ func resolvePath(path string, record map[string]any, actor *ActorContext) any {
 }
 
 // compared is the outcome of a comparison. Two lists, or two objects, have none: the reference
-// compares which object they are, not what they hold.
+// compares which object they are, not what they hold. A list has no order beside a scalar either,
+// and false would make the negation of the comparison hold.
 func compared(op string, left, right any) EvalOutcome {
-	if !isScalar(left) && !isScalar(right) {
+	equality := op == "==" || op == "eq" || op == "!=" || op == "neq"
+	if one, other := isScalar(left), isScalar(right); !one && !other || !equality && !(one && other) {
 		return EvalOutcome{}
 	}
 	return EvalOutcome{Supported: true, Value: compare(op, left, right)}

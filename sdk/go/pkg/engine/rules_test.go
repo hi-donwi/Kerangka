@@ -267,6 +267,7 @@ func TestTheEvaluatorAgreesWithTheReference(t *testing.T) {
 		call("round", literal(nil), call("abs", literal("x"))),
 		call("!=", bind("list"), bind("list")),
 		call("<", bind("list"), bind("list")),
+		call(">", literal(10.0), bind("list")),
 	} {
 		if outcome := evalExpr(node, record); outcome.Supported {
 			t.Fatalf("%v: expected it to be unsupported, got %+v", node, outcome)
