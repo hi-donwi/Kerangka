@@ -65,6 +65,33 @@ describe("bundle export and import", () => {
     expect(await response.json()).toEqual({ entry: bundle.entry, sources: bundle.sources, imported: true });
   });
 
+  it("imports what it exported from a model file with the longest name Studio opens", async () => {
+    const entry = `${"a".repeat(240 - ".kerangka.json".length)}.kerangka.json`;
+    const long = await mkdtemp(join(tmpdir(), "kerangka-studio-transfer-"));
+    await writeFile(join(long, entry), '{"kerangka":"0.1","app":"synthetic","entities":{}}');
+    const other = await startStudio({ target: long, port: 0, token });
+    try {
+      const exported = await fetch(`${other.origin}/studio/api/export`, { headers: { authorization } });
+      expect(exported.status).toBe(200);
+      const response = await importBundle(await exported.text());
+      expect(response.status).toBe(200);
+      expect((await response.json()).entry).toBe(entry);
+    } finally {
+      await other.close();
+      await rm(long, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    { label: "one character too long", entry: `${"a".repeat(241 - ".kerangka.json".length)}.kerangka.json` },
+    { label: "outside the project", entry: "../app.kerangka.json" },
+    { label: "empty", entry: "" },
+  ])("refuses a model file name no project can have: $label", async ({ entry }) => {
+    const response = await importBundle(JSON.stringify({ kind: "kerangka.studio.bundle", version: "0.1", entry, sources: {} }));
+    expect(response.status).toBe(422);
+    expect((await response.json()).code).toBe("STUDIO_DRAFT_REQUEST");
+  });
+
   it("answers a bundle over the project budget with the reason", async () => {
     const response = await importBundle("x".repeat(PROJECT_BYTES + 1));
     expect(response.status).toBe(422);

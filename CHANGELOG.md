@@ -97,6 +97,9 @@ All notable changes to this project are documented here. The format follows
 - **Studio imports every bundle it exports.** `POST /api/import` took at most 64 KiB and closed
   the connection on anything larger, while an export may be up to 4 MiB. The import now takes the
   same 4 MiB, and a larger bundle is answered with `422 STUDIO_IMPORT_LIMIT`.
+- **Studio imports a bundle whose model file has a long name.** The import refused a name of more
+  than 128 characters, while a project opens and exports one of up to 240. It now holds the name to
+  the same rule as every other source path, so a name no project can have is refused as well.
 - **Decimals are exact.** `123456789012345.67 * 3` is `370370367037037.01`, and
   `9007199254740993.01` keeps its last digits through a read, a guard, a computed field, a filter
   and a sort. The engine computed with binary floating point, which the specification forbids. A
