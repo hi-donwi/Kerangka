@@ -3,6 +3,7 @@ package engine
 import (
 	"math"
 	"math/big"
+	"reflect"
 	"strconv"
 	"strings"
 )
@@ -46,9 +47,18 @@ func toRat(v any) (*big.Rat, bool) {
 		return new(big.Rat).SetInt64(int64(n)), true
 	case int64:
 		return new(big.Rat).SetInt64(n), true
-	default:
-		return nil, false
 	}
+	// A store may hand back the other widths, such as the int32 of a SQL driver.
+	switch n := reflect.ValueOf(v); {
+	case n.CanInt():
+		return new(big.Rat).SetInt64(n.Int()), true
+	case n.CanUint():
+		return new(big.Rat).SetUint64(n.Uint()), true
+	case n.Kind() == reflect.Float32:
+		near, _ := strconv.ParseFloat(strconv.FormatFloat(n.Float(), 'g', -1, 32), 64)
+		return toRat(near)
+	}
+	return nil, false
 }
 
 // fromRat is a finite decimal, held to 28 digits, in the form that holds it exactly.
@@ -117,7 +127,12 @@ func sameValue(a, b any) bool {
 	if order, ok := compareNumeric(a, b); ok {
 		return order == 0
 	}
-	return a == b
+	return isScalar(a) && isScalar(b) && a == b
+}
+
+// isScalar is false for a list or an object, which == cannot compare.
+func isScalar(v any) bool {
+	return v == nil || reflect.TypeOf(v).Comparable()
 }
 
 // formatDecimal writes a decimal in full, rounded and padded to the scale unless it is negative.

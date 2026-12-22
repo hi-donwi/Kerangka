@@ -35,10 +35,17 @@ type Server struct {
 	mux    *http.ServeMux
 }
 
-// New creates a new Kerangka HTTP Server adapter.
+// New creates a new Kerangka HTTP Server adapter, on an in-memory store when store is nil.
+//
+// A *MemoryStore is told the keys that the model declares, and the records it already holds move to
+// the address of their key. New panics when two of them have the same key, because only one could be
+// served. A store that wraps a MemoryStore is not told: give it one made by NewMemoryStoreFor.
 func New(doc *kir.Document, store ports.StorePort) *Server {
 	if store == nil {
 		store = NewMemoryStore()
+	}
+	if memory, ok := store.(*MemoryStore); ok {
+		memory.keepKeysOf(doc)
 	}
 	s := &Server{
 		doc:    doc,
@@ -219,7 +226,7 @@ func (s *Server) handleTransition(w http.ResponseWriter, r *http.Request) {
 		switch result.Error {
 		case "PERMISSION_DENIED":
 			status = http.StatusForbidden
-		case "GUARD_UNSUPPORTED":
+		case "GUARD_UNSUPPORTED", "INVARIANT_UNSUPPORTED":
 			status = http.StatusNotImplemented
 		}
 		detail := result.Message
@@ -324,7 +331,13 @@ func (s *Server) inTenant(entity string, record map[string]any, tenantID string)
 // stored. It writes the refusal and returns false when the record is not valid.
 func (s *Server) complete(w http.ResponseWriter, entity string, record map[string]any, actor *engine.ActorContext, creating bool) (map[string]any, bool) {
 	record = s.engine.Compute(entity, s.engine.KeepSystemFields(entity, record, actor, time.Now(), creating))
-	if result := s.engine.Validate(entity, record); !result.Valid {
+	result := s.engine.Validate(entity, record)
+	if result.Unsupported() {
+		writeProblem(w, http.StatusNotImplemented, "UNSUPPORTED", "Not Supported By This Engine",
+			fmt.Sprintf("'%s' declares a rule or an invariant that this engine cannot evaluate yet", entity), result.Errors...)
+		return nil, false
+	}
+	if !result.Valid {
 		writeProblem(w, http.StatusUnprocessableEntity, "INPUT_INVALID", "Validation Failed",
 			"One or more validation constraints were violated", result.Errors...)
 		return nil, false
@@ -440,7 +453,8 @@ func writeProblem(w http.ResponseWriter, status int, code, title, detail string,
 	}
 	if len(errs) > 0 {
 		errs = slices.Clone(errs)
-		slices.SortFunc(errs, func(a, b engine.ValidationError) int {
+		// Stable, so that two rules of one field stay in the order of the model.
+		slices.SortStableFunc(errs, func(a, b engine.ValidationError) int {
 			return cmp.Or(cmp.Compare(a.Field, b.Field), cmp.Compare(a.Code, b.Code))
 		})
 		fields := make([]map[string]any, len(errs))
@@ -449,6 +463,9 @@ func writeProblem(w http.ResponseWriter, status int, code, title, detail string,
 		for i, e := range errs {
 			fields[i] = map[string]any{"field": e.Field, "code": e.Code, "message": e.Message}
 			params[i] = map[string]any{"name": e.Field, "code": e.Code, "reason": e.Message}
+			if e.ID != "" {
+				fields[i]["id"] = e.ID
+			}
 		}
 		problem["errors"] = fields
 		problem["invalid-params"] = params
@@ -461,12 +478,17 @@ func writeProblem(w http.ResponseWriter, status int, code, title, detail string,
 // MemoryStore is an in-memory thread-safe implementation of ports.StorePort. A record created with
 // a tenant is found, changed and deleted only in that tenant, or by a call that names none; one
 // created without a tenant belongs to no one, and every call reaches it.
+//
+// A record is kept under the text of its key, which is the property the model declares once the
+// store knows the model (NewMemoryStoreFor, New), and `id` until then. `id` is that text as well,
+// unless the entity has a field of that name which is not its key.
 type MemoryStore struct {
 	mu   sync.RWMutex
 	data map[string]map[string]storedRecord // entity -> id -> record
 	// generated is the last number handed out as a key, by entity, so that the key of a deleted
 	// record is not handed out again.
 	generated map[string]int
+	entities  map[string]kir.Entity
 }
 
 type storedRecord struct {
@@ -484,6 +506,53 @@ func NewMemoryStore() *MemoryStore {
 		data:      make(map[string]map[string]storedRecord),
 		generated: make(map[string]int),
 	}
+}
+
+// NewMemoryStoreFor creates a store that keeps the records of a model under their declared keys.
+// New does the same for the store it is given; this is for a host that wraps the store in its own.
+func NewMemoryStoreFor(doc *kir.Document) *MemoryStore {
+	m := NewMemoryStore()
+	m.keepKeysOf(doc)
+	return m
+}
+
+func (m *MemoryStore) keepKeysOf(doc *kir.Document) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	m.entities = doc.Entities
+	for entityName, records := range m.data {
+		kept := make(map[string]storedRecord, len(records))
+		for _, record := range records {
+			id := m.identify(entityName, record.values)
+			if _, taken := kept[id]; taken {
+				panic(fmt.Sprintf("server: the store holds two records of '%s' with the same '%s'", entityName, m.keyOf(entityName)))
+			}
+			kept[id] = record
+		}
+		m.data[entityName] = kept
+	}
+}
+
+func (m *MemoryStore) keyOf(entityName string) string {
+	return cmp.Or(m.entities[entityName].Key, "id")
+}
+
+// identify returns the address of a record, and writes it to the record. One without a key takes
+// the `id` it was given, or else a generated one.
+func (m *MemoryStore) identify(entityName string, values map[string]any) string {
+	key := m.keyOf(entityName)
+	id, _ := engine.KeyText(values[key])
+	if id == "" {
+		if id, _ = engine.KeyText(values["id"]); id == "" {
+			id = m.nextID(entityName)
+		}
+		values[key] = id
+	}
+	if _, declared := m.entities[entityName].Fields["id"]; key != "id" && !declared {
+		values["id"] = id
+	}
+	return id
 }
 
 // Get implements ports.StorePort.
@@ -528,11 +597,7 @@ func (m *MemoryStore) Create(ctx context.Context, entityName string, record map[
 	}
 
 	values := cloneMap(record)
-	id, _ := values["id"].(string)
-	if id == "" {
-		id = m.nextID(entityName)
-		values["id"] = id
-	}
+	id := m.identify(entityName, values)
 	if _, taken := records[id]; taken {
 		return nil, ports.ErrNotUnique
 	}
@@ -552,6 +617,8 @@ func (m *MemoryStore) nextID(entityName string) string {
 	}
 }
 
+var errKeyChanged = errors.New("the key of a stored record cannot change")
+
 // Update implements ports.StorePort.
 func (m *MemoryStore) Update(ctx context.Context, entityName string, id string, patch map[string]any, tenantID string) (map[string]any, error) {
 	m.mu.Lock()
@@ -560,6 +627,12 @@ func (m *MemoryStore) Update(ctx context.Context, entityName string, id string, 
 	record, ok := m.data[entityName][id]
 	if !ok || !record.reachableFrom(tenantID) {
 		return nil, ports.ErrNotFound
+	}
+	// The record would keep the address of the key it no longer has.
+	if value, given := patch[m.keyOf(entityName)]; given {
+		if key, _ := engine.KeyText(value); key != id {
+			return nil, errKeyChanged
+		}
 	}
 	for k, v := range patch {
 		record.values[k] = v
