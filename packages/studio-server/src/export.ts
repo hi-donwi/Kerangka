@@ -1,4 +1,4 @@
-import { StudioError, type SourceSnapshot, type SourceText } from "./contracts.js";
+import { StudioError, sourcePath, type SourceSnapshot, type SourceText } from "./contracts.js";
 
 export interface ExportedBundle {
   kind: "kerangka.studio.bundle";
@@ -28,7 +28,8 @@ export function parseImportedBundle(value: unknown): { entry: string; sources: R
   const candidate = value as Record<string, unknown>;
   if (candidate.kind !== "kerangka.studio.bundle" || candidate.version !== "0.1") throw new StudioError("STUDIO_DRAFT_REQUEST");
   const entry = candidate.entry;
-  if (typeof entry !== "string" || entry.length < 1 || entry.length > 128) throw new StudioError("STUDIO_DRAFT_REQUEST");
+  // The rule a project is opened under, so a name that can be exported can be imported.
+  if (typeof entry !== "string" || !sourcePath(entry)) throw new StudioError("STUDIO_DRAFT_REQUEST");
   const sources = candidate.sources;
   if (typeof sources !== "object" || sources === null || Array.isArray(sources)) throw new StudioError("STUDIO_DRAFT_REQUEST");
   const parsed: Record<string, SourceText> = Object.create(null) as Record<string, SourceText>;
@@ -36,7 +37,7 @@ export function parseImportedBundle(value: unknown): { entry: string; sources: R
     if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new StudioError("STUDIO_DRAFT_REQUEST");
     const source = raw as Record<string, unknown>;
     if (source.format !== "json" && source.format !== "yaml") throw new StudioError("STUDIO_DRAFT_REQUEST");
-    if (typeof source.text !== "string" || source.text.length < 1) throw new StudioError("STUDIO_DRAFT_REQUEST");
+    if (typeof source.text !== "string") throw new StudioError("STUDIO_DRAFT_REQUEST");
     parsed[path] = { format: source.format, text: source.text };
   }
   return { entry, sources: parsed };
