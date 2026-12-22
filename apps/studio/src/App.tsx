@@ -204,7 +204,7 @@ function Studio({ project }: { project: Project }) {
             type="button"
             className="button primary"
             disabled={!project.writable || project.pending === 0 || project.busy}
-            title={project.writable ? "Write the draft to disk" : "This session is read-only. Start Studio with --writable to save."}
+            title={project.writable ? "Write the draft to disk" : "This session is read-only. Start Studio with --studio-writable to save."}
             onClick={() => void project.save()}
           >
             <SaveIcon />

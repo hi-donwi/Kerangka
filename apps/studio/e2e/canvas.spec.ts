@@ -42,6 +42,15 @@ test("denies the console and the API without the session token", async ({ page }
   expect(response.status()).toBe(403);
 });
 
+test("names the launch flag that makes a read-only session writable", async ({ page }) => {
+  await open(page);
+  const cli = await readFile(new URL("../../../packages/cli/src/bin/kerangka.ts", import.meta.url), "utf8");
+  const hint = await page.getByRole("button", { name: "Save" }).getAttribute("title");
+  const flag = /--([a-z-]+)/.exec(hint ?? "")?.[1];
+  expect(flag).toBe("studio-writable");
+  expect(cli).toContain(`"${flag}": { type: "boolean" }`);
+});
+
 test("maps screens, the API, and tables from the real model", async ({ page }) => {
   await open(page);
   await expect(tab(page, "Map")).toHaveAttribute("aria-pressed", "true");
