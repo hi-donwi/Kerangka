@@ -37,7 +37,7 @@ export function parseImportedBundle(value: unknown): { entry: string; sources: R
     if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new StudioError("STUDIO_DRAFT_REQUEST");
     const source = raw as Record<string, unknown>;
     if (source.format !== "json" && source.format !== "yaml") throw new StudioError("STUDIO_DRAFT_REQUEST");
-    if (typeof source.text !== "string" || source.text.length < 1) throw new StudioError("STUDIO_DRAFT_REQUEST");
+    if (typeof source.text !== "string") throw new StudioError("STUDIO_DRAFT_REQUEST");
     parsed[path] = { format: source.format, text: source.text };
   }
   return { entry, sources: parsed };

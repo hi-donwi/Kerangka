@@ -82,6 +82,22 @@ describe("bundle export and import", () => {
     }
   });
 
+  it("imports what it exported from a project with an empty page file", async () => {
+    await writeFile(join(root, "empty.uidl.json"), "");
+    const exported = await fetch(`${host.origin}/studio/api/export`, { headers: { authorization } });
+    expect(exported.status).toBe(200);
+    const response = await importBundle(await exported.text());
+    expect(response.status).toBe(200);
+    expect((await response.json()).sources["empty.uidl.json"]).toEqual({ format: "json", text: "" });
+  });
+
+  it("refuses a source without text", async () => {
+    const sources = { "app.kerangka.json": { format: "json" } };
+    const response = await importBundle(JSON.stringify({ kind: "kerangka.studio.bundle", version: "0.1", entry: "app.kerangka.json", sources }));
+    expect(response.status).toBe(422);
+    expect((await response.json()).code).toBe("STUDIO_DRAFT_REQUEST");
+  });
+
   it.each([
     { label: "one character too long", entry: `${"a".repeat(241 - ".kerangka.json".length)}.kerangka.json` },
     { label: "outside the project", entry: "../app.kerangka.json" },
