@@ -37,6 +37,13 @@ All notable changes to this project are documented here. The format follows
   a failure of the store answers `500` without its message. A custom `ports.StorePort` must return
   the tenant property of a tenant-scoped record, and `ports.ErrNotFound` and `ports.ErrNotUnique`
   where they apply (ADR-0056).
+- **The Go SDK holds a record to its rules and invariants.** `Validate` checked the fields alone, so
+  the Go server stored a record that a rule or an invariant of the model forbids. It now evaluates
+  both, with versioned rules, and answers `422` with `RULE_FAILED`, `INVARIANT_FAILED` or the code of
+  what went wrong, and the `id` of the rule in `errors`. A transition that would break an invariant is
+  refused too. The Go evaluator covers part of the expression language: a write that a rule or an
+  invariant outside it applies to answers `501 UNSUPPORTED` and stores nothing, where it used to be
+  accepted. The table in `sdk/go/README.md` says what is covered (ADR-0008).
 
 ### Changed
 - **A field an entity does not have is refused.** A create or an update that names one answers
@@ -71,6 +78,17 @@ All notable changes to this project are documented here. The format follows
   counter, so a `ref` to the entity could not point at the key as it does on SQLite and
   PostgreSQL. A record is now stored, looked up and referenced by the value it has in its key, and
   `id` is that value. A model whose key is `id` is unchanged.
+- **The Go server keeps a record under its declared key, and once.** A model whose key is not `id`
+  stored its records under a counter: `GET /api/Product/A1` answered `404` for the product whose
+  `sku` is `A1`, and a second product with that `sku` was stored beside it. The declared key is now
+  the address of the record and `id` is that value, a second one answers `409 NOT_UNIQUE`, and a key
+  that is neither text nor a number answers `422 TYPE_MISMATCH`. `server.New` hands the keys to its
+  `MemoryStore`, and moves the records it already holds; it panics when two of them share a key. A
+  host that wraps the store makes it with the new `server.NewMemoryStoreFor(doc)`. A custom
+  `ports.StorePort` is unchanged, and is given the value of the declared key as `id`.
+- **Text functions of the Go evaluator read text as the specification does.** `len` counts code
+  points and not bytes, a number becomes `1000000` and not `1e+06`, and `true > false` holds. A
+  comparison of two lists is unsupported, where `==` used to panic. This applies to guards as well.
 - **Studio opens with a third of the JavaScript.** The console loaded the UIDL renderer and Zod
   before it could show anything, though only the preview uses them. It now opens with 249 KiB
   instead of 769 KiB, fetches each canvas when its tab is first opened (the Map, which opens

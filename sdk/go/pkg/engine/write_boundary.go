@@ -91,10 +91,7 @@ func (e *ReferenceEngine) AcceptWrite(entityName string, input map[string]any, c
 	}
 	input = e.DecodeRecord(entityName, input)
 	existing := e.DecodeRecord(entityName, ctx.Existing)
-	key := entity.Key
-	if key == "" {
-		key = "id"
-	}
+	key := keyOf(entity)
 	stateField := workflowField(entity.Workflow)
 
 	values := make(map[string]any, len(input))
@@ -147,7 +144,7 @@ func (e *ReferenceEngine) AcceptWrite(entityName string, input map[string]any, c
 		case name == key:
 			if existing == nil {
 				values[name] = value
-			} else if stored := storedKey(existing, key); !isBlank(value) && fmt.Sprint(value) != fmt.Sprint(stored) {
+			} else if stored := storedKey(existing, key); !isBlank(value) && !sameKey(value, stored) {
 				refuse(name, "READ_ONLY_FIELD", fmt.Sprintf("Field '%s' is the key of the record and cannot change", name))
 			}
 
@@ -272,6 +269,13 @@ func storedKey(record map[string]any, key string) any {
 		return value
 	}
 	return record["id"]
+}
+
+// sameKey reports whether two values address the same record.
+func sameKey(a, b any) bool {
+	left, ok := KeyText(a)
+	right, okRight := KeyText(b)
+	return (ok && okRight && left == right) || fmt.Sprint(a) == fmt.Sprint(b)
 }
 
 func isBlank(value any) bool {

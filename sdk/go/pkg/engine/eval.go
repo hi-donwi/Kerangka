@@ -2,10 +2,10 @@ package engine
 
 import (
 	"errors"
-	"fmt"
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // A subset of the K1 evaluator (spec/semantics/expressions.md, ADR-0008, ADR-0040, ADR-0044).
@@ -108,7 +108,7 @@ func evalCall(op string, args []any, record map[string]any, actor *ActorContext)
 		if !right.Supported {
 			return right
 		}
-		return EvalOutcome{Supported: true, Value: compare(op, left.Value, right.Value)}
+		return compared(op, left.Value, right.Value)
 
 	case "abs":
 		if len(args) != 1 {
@@ -134,13 +134,6 @@ func evalCall(op string, args []any, record map[string]any, actor *ActorContext)
 		if !arg.Supported {
 			return arg
 		}
-		if arg.Value == nil {
-			return EvalOutcome{Supported: true, Value: nil}
-		}
-		n, ok := toRat(arg.Value)
-		if !ok {
-			return EvalOutcome{}
-		}
 		decimals := 0
 		if len(args) == 2 {
 			decArg := evalNode(args[1], record, actor)
@@ -150,6 +143,13 @@ func evalCall(op string, args []any, record map[string]any, actor *ActorContext)
 			if d, ok := toFloat(decArg.Value); ok {
 				decimals = int(d)
 			}
+		}
+		if arg.Value == nil {
+			return EvalOutcome{Supported: true, Value: nil}
+		}
+		n, ok := toRat(arg.Value)
+		if !ok {
+			return EvalOutcome{}
 		}
 		return EvalOutcome{Supported: true, Value: fromRat(roundHalfEven(n, decimals))}
 
@@ -244,7 +244,11 @@ func evalCall(op string, args []any, record map[string]any, actor *ActorContext)
 		if arg.Value == nil {
 			return EvalOutcome{Supported: true, Value: nil}
 		}
-		return EvalOutcome{Supported: true, Value: strings.ToLower(fmt.Sprintf("%v", arg.Value))}
+		text, ok := textOf(arg.Value)
+		if !ok {
+			return EvalOutcome{}
+		}
+		return EvalOutcome{Supported: true, Value: strings.ToLower(text)}
 
 	case "upper":
 		if len(args) != 1 {
@@ -257,7 +261,11 @@ func evalCall(op string, args []any, record map[string]any, actor *ActorContext)
 		if arg.Value == nil {
 			return EvalOutcome{Supported: true, Value: nil}
 		}
-		return EvalOutcome{Supported: true, Value: strings.ToUpper(fmt.Sprintf("%v", arg.Value))}
+		text, ok := textOf(arg.Value)
+		if !ok {
+			return EvalOutcome{}
+		}
+		return EvalOutcome{Supported: true, Value: strings.ToUpper(text)}
 
 	case "trim":
 		if len(args) != 1 {
@@ -270,7 +278,11 @@ func evalCall(op string, args []any, record map[string]any, actor *ActorContext)
 		if arg.Value == nil {
 			return EvalOutcome{Supported: true, Value: nil}
 		}
-		return EvalOutcome{Supported: true, Value: strings.TrimSpace(fmt.Sprintf("%v", arg.Value))}
+		text, ok := textOf(arg.Value)
+		if !ok {
+			return EvalOutcome{}
+		}
+		return EvalOutcome{Supported: true, Value: strings.TrimSpace(text)}
 
 	case "len":
 		if len(args) != 1 {
@@ -285,7 +297,8 @@ func evalCall(op string, args []any, record map[string]any, actor *ActorContext)
 		}
 		switch v := arg.Value.(type) {
 		case string:
-			return EvalOutcome{Supported: true, Value: len(v)}
+			// Unicode code points, not bytes (spec/semantics/strings.md).
+			return EvalOutcome{Supported: true, Value: utf8.RuneCountInString(v)}
 		case []any:
 			return EvalOutcome{Supported: true, Value: len(v)}
 		default:
@@ -309,7 +322,11 @@ func evalCall(op string, args []any, record map[string]any, actor *ActorContext)
 		}
 		switch h := haystack.Value.(type) {
 		case string:
-			return EvalOutcome{Supported: true, Value: strings.Contains(h, fmt.Sprintf("%v", needle.Value))}
+			text, ok := textOf(needle.Value)
+			if !ok {
+				return EvalOutcome{}
+			}
+			return EvalOutcome{Supported: true, Value: strings.Contains(h, text)}
 		case []any:
 			for _, item := range h {
 				if sameValue(item, needle.Value) {
@@ -336,19 +353,33 @@ func evalCall(op string, args []any, record map[string]any, actor *ActorContext)
 		if str.Value == nil || prefix.Value == nil {
 			return EvalOutcome{Supported: true, Value: false}
 		}
-		return EvalOutcome{Supported: true, Value: strings.HasPrefix(fmt.Sprintf("%v", str.Value), fmt.Sprintf("%v", prefix.Value))}
+		text, ok := textOf(str.Value)
+		start, okStart := textOf(prefix.Value)
+		if !ok || !okStart {
+			return EvalOutcome{}
+		}
+		return EvalOutcome{Supported: true, Value: strings.HasPrefix(text, start)}
 
 	case "concat":
 		var b strings.Builder
+		absent := false
 		for _, arg := range args {
 			res := evalNode(arg, record, actor)
 			if !res.Supported {
 				return res
 			}
 			if res.Value == nil {
-				return EvalOutcome{Supported: true, Value: nil}
+				absent = true
+				continue
 			}
-			b.WriteString(fmt.Sprintf("%v", res.Value))
+			text, ok := textOf(res.Value)
+			if !ok {
+				return EvalOutcome{}
+			}
+			b.WriteString(text)
+		}
+		if absent {
+			return EvalOutcome{Supported: true, Value: nil}
 		}
 		return EvalOutcome{Supported: true, Value: b.String()}
 
@@ -510,7 +541,7 @@ func evalTuple(tuple []any, record map[string]any, actor *ActorContext) EvalOutc
 		if !right.Supported {
 			return right
 		}
-		return EvalOutcome{Supported: true, Value: compare(op, left.Value, right.Value)}
+		return compared(op, left.Value, right.Value)
 
 	default:
 		return evalCall(op, tuple[1:], record, actor)
@@ -538,6 +569,15 @@ func resolvePath(path string, record map[string]any, actor *ActorContext) any {
 		return resolveBind(strings.TrimPrefix(path, "record."), record)
 	}
 	return resolveBind(path, record)
+}
+
+// compared is the outcome of a comparison. Two lists, or two objects, have none: the reference
+// compares which object they are, not what they hold.
+func compared(op string, left, right any) EvalOutcome {
+	if !isScalar(left) && !isScalar(right) {
+		return EvalOutcome{}
+	}
+	return EvalOutcome{Supported: true, Value: compare(op, left, right)}
 }
 
 func compare(op string, left, right any) bool {
@@ -574,6 +614,11 @@ func compare(op string, left, right any) bool {
 			return order >= 0
 		}
 		return false
+	}
+	if lb, ok := left.(bool); ok {
+		if rb, ok := right.(bool); ok {
+			return compare(op, bit(lb), bit(rb))
+		}
 	}
 	ls, lok := left.(string)
 	rs, rok := right.(string)
@@ -629,10 +674,25 @@ func truthy(value any) bool {
 	if s, ok := value.(string); ok && s == "" {
 		return false
 	}
-	if n, ok := toFloat(value); ok && n == 0 {
-		return false
+	if n, ok := toRat(value); ok {
+		return n.Sign() != 0
 	}
 	return true
+}
+
+// textOf is a scalar as the string functions read it, a number in full: 1000000, not 1e+06.
+func textOf(value any) (string, bool) {
+	if b, ok := value.(bool); ok {
+		return strconv.FormatBool(b), true
+	}
+	return KeyText(value)
+}
+
+func bit(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 func guardAllows(when any, record map[string]any) (bool, string) {

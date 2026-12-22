@@ -38,6 +38,14 @@ type QueryResult[T any] struct {
 // Get and Find must return it: the server refuses a record that does not carry the caller's tenant,
 // so a store that ignores tenantID fails instead of answering with another tenant's records.
 //
+// id is the text of a record's key: of the property the model declares as the key of the entity,
+// such as sku, and of `id` when it declares none. Create returns ErrNotUnique when a record already
+// has the key of the one it is given, and generates a key for one that has none.
+//
+// Records hold what JSON holds: text, numbers, booleans, null, []any and map[string]any. A rule also
+// reads what a SQL driver hands back in place of text or a number: an integer of any size, a
+// time.Time, and a type that marshals as text.
+//
 // Any error but the two above is a failure of the store. The server logs it and answers 500 without
 // its text.
 type StorePort interface {
