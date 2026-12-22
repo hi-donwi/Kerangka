@@ -64,14 +64,20 @@ export function overlaySources(
     if (!existing) {
       // A new source is a new file. It has to be a JSON document the runtime can
       // render, and the save path checks the rest when it writes it.
-      if (source.format !== "json") throw new StudioError("STUDIO_WRITE_UNSUPPORTED");
-      if (!uidlDocument(source.text)) throw new StudioError("STUDIO_SAVE_NOT_DOCUMENT");
+      const pagesOnly = `${path} is not in this project, and Studio can add page files only.`;
+      if (source.format !== "json") throw new StudioError("STUDIO_WRITE_UNSUPPORTED", pagesOnly);
+      if (!uidlDocument(source.text))
+        throw new StudioError(
+          "STUDIO_SAVE_NOT_DOCUMENT",
+          path.endsWith(".uidl.json") ? `${path} is not a UIDL document the runtime can render.` : pagesOnly,
+        );
       sources[path] = { format: "json", text: source.text };
       continue;
     }
     if (source.format !== existing.format) throw new StudioError("STUDIO_WRITE_UNSUPPORTED");
     if (existing.format !== "json") {
-      if (source.text !== existing.text) throw new StudioError("STUDIO_WRITE_UNSUPPORTED");
+      if (source.text !== existing.text)
+        throw new StudioError("STUDIO_WRITE_UNSUPPORTED", `${path} is YAML, which Studio does not change.`);
       continue;
     }
     sources[path] = { format: "json", text: source.text };

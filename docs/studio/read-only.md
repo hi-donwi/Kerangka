@@ -101,7 +101,20 @@ file when a single one is too large.
 `GET /studio/api/export` returns the open sources as one JSON bundle, and
 `POST /studio/api/import` checks such a bundle and returns its sources; it writes nothing. Both
 are held to the 4 MiB project budget, so a bundle this host exported can be imported again. A
-larger one is answered with `STUDIO_IMPORT_LIMIT`. The console has no control for either yet.
+larger one is answered with `STUDIO_IMPORT_LIMIT`.
+
+The toolbar has a button for each:
+
+- **Export bundle** downloads the open sources as `<model>.bundle.json`. The console writes the
+  file from what is on screen, so it holds the unsaved changes; the endpoint knows only the files
+  on disk. The file holds the full text of every source: share it as you would the project.
+- **Import bundle** checks a bundle file and applies it as one unsaved change on top of the draft.
+  Undo takes it back, and only Save writes it, against the revision this host opened; the revision
+  in the bundle is not used. Files that are not in the bundle stay as they are.
+
+An import is refused, with the reason, when the file is not a bundle or is over 4 MiB, when its
+model file has another name than the open one, when it changes a YAML source, or when it adds a
+file that is not a UIDL page. A refused import changes nothing.
 
 Node's permission model is not a general JavaScript/network sandbox. The profile never
 loads user code, fetches schemas, installs packages, dispatches connectors, or runs engine

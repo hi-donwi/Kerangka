@@ -84,6 +84,21 @@ export const SaveIcon = (props: IconProps) => (
   </Svg>
 );
 
+/** A file leaving Studio, and one coming in. */
+export const ExportIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M12 3v12M7.5 10.5 12 15l4.5-4.5" />
+    <path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" />
+  </Svg>
+);
+
+export const ImportIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M12 15V3M7.5 7.5 12 3l4.5 4.5" />
+    <path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" />
+  </Svg>
+);
+
 export const AlertIcon = (props: IconProps) => (
   <Svg {...props}>
     <path d="M12 3 2 20h20L12 3Z" />

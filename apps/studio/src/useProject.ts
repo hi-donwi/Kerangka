@@ -5,8 +5,9 @@ import type {
   StudioDiagnostic,
   StudioResponse,
 } from "../../../packages/studio-server/src/contracts.js";
-import { StudioConflict, StudioSaveRefused, readProject, saveProject, submitDraft } from "./studio-api";
+import { StudioConflict, StudioSaveRefused, importBundleRequest, readProject, saveProject, submitDraft } from "./studio-api";
 import { canRedo, canUndo, current, openHistory, pendingEdits, push, rebase, redo, undo, type History } from "./model/history";
+import { compareSources, importSummary } from "./model/transfer";
 
 /** `reload` offers to read the project again beside the text. */
 export type Notice = { tone: "ok" | "warn" | "error"; text: string; reload?: boolean } | null;
@@ -36,6 +37,7 @@ export interface Project {
   undoLabel?: string;
   redoLabel?: string;
   apply: (label: string, operations: DraftOperation[]) => Promise<boolean>;
+  importBundle: (file: File) => Promise<void>;
   undo: () => void;
   redo: () => void;
   save: () => Promise<void>;
@@ -45,6 +47,10 @@ export interface Project {
 }
 
 const errorText = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
+const changedOnDisk: Notice = { tone: "error", text: "The file changed on disk since it was opened. Reload to continue.", reload: true };
+const errorsIn = (response: StudioResponse) => response.diagnostics.filter((item) => item.severity === "error");
+const problems = (count: number) => `${count} problem${count === 1 ? "" : "s"}`;
+const IMPORT_BYTES = 4 * 1024 * 1024;
 
 export function useProject(): Project {
   const [token, setToken] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get("token") ?? "");
@@ -100,7 +106,7 @@ export function useProject(): Project {
           operations,
           ...(draftOnTop ? { sources: shown.bundle.sources } : {}),
         });
-        const errors = next.diagnostics.filter((item) => item.severity === "error");
+        const errors = errorsIn(next);
         if (next.applied.length === 0) {
           setNotice({ tone: "error", text: errors[0]?.message ?? "The change was not applied." });
           return false;
@@ -108,17 +114,66 @@ export function useProject(): Project {
         setHistory((value) => (value ? push(value, { label, response: next }) : value));
         setNotice(
           errors.length
-            ? { tone: "warn", text: `${label}: applied, but the model now has ${errors.length} problem${errors.length === 1 ? "" : "s"}.` }
+            ? { tone: "warn", text: `${label}: applied, but the model now has ${problems(errors.length)}.` }
             : null,
         );
         return true;
       } catch (error) {
         if (error instanceof StudioConflict) {
-          setNotice({ tone: "error", text: "The file changed on disk since it was opened. Reload to continue.", reload: true });
+          setNotice(changedOnDisk);
         } else {
           setNotice({ tone: "error", text: errorText(error, "The change could not be applied.") });
         }
         return false;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [busy, token],
+  );
+
+  // An import is one more change on top of the draft: Undo takes it back, and only Save writes it.
+  const importBundle = useCallback(
+    async (file: File) => {
+      const state = historyRef.current;
+      if (!state || busy) return;
+      const open = current(state).response.bundle;
+      setBusy(true);
+      setNotice(null);
+      try {
+        if (file.size > IMPORT_BYTES) throw new Error("The file is larger than 4 MiB, the most Studio imports.");
+        // The host says what a bundle is, for text that is not JSON as well.
+        const text = await file.text();
+        let value: unknown = null;
+        try {
+          value = JSON.parse(text);
+        } catch {
+          // Left as null, which is not a bundle.
+        }
+        const imported = await importBundleRequest(token, value);
+        // Studio does not rename files, so a model under another name would sit beside this one.
+        if (imported.entry !== open.entry)
+          throw new Error(`The model file in this bundle is ${imported.entry}, and the open one is ${open.entry}. Open a project whose model file has that name.`);
+        const comparison = compareSources(open.sources, imported.sources);
+        if (!comparison.changed.length && !comparison.added.length) {
+          setNotice({ tone: "ok", text: `${file.name} matches what is open. Nothing was imported.` });
+          return;
+        }
+        const next = await submitDraft(token, {
+          expectedRevision: state.baseRevision,
+          operations: [],
+          sources: { ...open.sources, ...imported.sources },
+        });
+        setHistory((value) => (value ? push(value, { label: `Import ${file.name}`, response: next }) : value));
+        const errors = errorsIn(next).length;
+        const summary = importSummary(file.name, comparison);
+        setNotice(errors ? { tone: "warn", text: `${summary} The model now has ${problems(errors)}.` } : { tone: "ok", text: summary });
+      } catch (error) {
+        setNotice(
+          error instanceof StudioConflict
+            ? changedOnDisk
+            : { tone: "error", text: `Nothing was imported. ${errorText(error, "The file could not be read.")}` },
+        );
       } finally {
         setBusy(false);
       }
@@ -208,6 +263,7 @@ export function useProject(): Project {
     undoLabel: history && canUndo(history) ? history.entries[history.index]!.label : undefined,
     redoLabel: history && canRedo(history) ? history.entries[history.index + 1]!.label : undefined,
     apply,
+    importBundle,
     undo: () => setHistory((value) => (value ? undo(value) : value)),
     redo: () => setHistory((value) => (value ? redo(value) : value)),
     save,
