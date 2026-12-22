@@ -28,7 +28,8 @@ caller with no permission to read the entity. A request body had no size limit.
 statement from a name it does not know.**
 
 `engine.acceptWrite` runs before validation wherever the TypeScript servers take a record: the REST
-routes of the Node server and the Hono adapter, and MCP.
+routes of the Node server and the Hono adapter, and MCP. The reference server of the Go SDK makes
+the same decision with `AcceptWrite` of its own engine.
 
 | Property | On a create | On an update |
 |---|---|---|
@@ -53,7 +54,12 @@ routes of the Node server and the Hono adapter, and MCP.
 - The change stream needs the permission to read, and applies the tenant and the read filter to
   each event.
 - A request body is limited to 1 MiB unless `maxBodyBytes` says otherwise (`413
-  PAYLOAD_TOO_LARGE`).
+  PAYLOAD_TOO_LARGE`). In Go it is `Server.MaxBodyBytes`.
+- The Go server scopes by tenant through the `tenantID` its store port already carries, and checks
+  the store: a record that does not hold the caller's tenant is not found, and a list that holds one
+  fails. A store that ignores the tenant therefore fails closed.
+- The Go server ignores a value sent for a computed field. Its engine does not compute every
+  expression, and the caller's value must not pass for the model's.
 
 ## Consequences
 
@@ -79,3 +85,5 @@ routes of the Node server and the Hono adapter, and MCP.
 adapter and MCP. `field-names.test.ts` in both SQL adapters sends statements as names, and the
 PostgreSQL integration suite repeats them against a real server. `request-safety.test.ts` in the
 server and the Hono adapter covers idempotency, the change stream and body limits.
+`write_boundary_test.go` and `request_safety_test.go` in `sdk/go/pkg/server` repeat the cases that
+apply to the Go server, with a store that ignores the tenant and one that fails.

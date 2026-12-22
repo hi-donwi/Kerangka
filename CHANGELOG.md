@@ -29,6 +29,14 @@ All notable changes to this project are documented here. The format follows
   tenant that pass the read filter.
 - **An unexpected failure no longer shows its message.** Both servers answer `500` with a general
   text in place of the message of the database or the driver.
+- **The reference server of the Go SDK holds the same boundary.** A write of the workflow state, of
+  the key on an update, or of an undeclared field answers `422`; another tenant answers `403`; what
+  the server keeps or computes is ignored. A tenant-scoped entity is read and written only in the
+  tenant of the request, and needs one (`403 TENANT_REQUIRED`). A create no longer replaces the
+  record that has its key (`409 NOT_UNIQUE`), a body over 1 MiB answers `413` (`MaxBodyBytes`), and
+  a failure of the store answers `500` without its message. A custom `ports.StorePort` must return
+  the tenant property of a tenant-scoped record, and `ports.ErrNotFound` and `ports.ErrNotUnique`
+  where they apply (ADR-0056).
 
 ### Changed
 - **A field an entity does not have is refused.** A create or an update that names one answers
@@ -72,6 +80,10 @@ All notable changes to this project are documented here. The format follows
 - **Studio says how far a model is over its inspection limit.** A model with more than 50 entities
   or 500 fields was refused with "The model exceeds the P1 inspection budget." The diagnostic now
   gives the model's counts and both limits. The limits are unchanged.
+
+- **Problems of the Go server carry a `code` and `errors`**, as those of the TypeScript servers do,
+  and `type` ends in that code. A validation problem is now `application/problem+json`, and keeps
+  `invalid-params`. A delete that removes nothing answers `404`.
 
 ### Fixed
 - **Studio asks before a reload discards unsaved changes.** A draft exists only in the open page,

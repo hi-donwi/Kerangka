@@ -279,8 +279,8 @@ func (e *ReferenceEngine) Compute(entityName string, record map[string]any) map[
 			continue
 		}
 
-		// Apply default value if missing
-		if _, exists := result[fieldName]; !exists {
+		// Apply default value if missing. A system field has its own from KeepSystemFields.
+		if _, exists := result[fieldName]; !exists && !isSystemField(fieldDef) {
 			if defVal, hasDef := fieldDef["default"]; hasDef && defVal != nil {
 				result[fieldName] = defVal
 			}
@@ -588,17 +588,7 @@ func (e *ReferenceEngine) AuthorizeRead(entityName string, actor *ActorContext) 
 	var conditions []any
 
 	// 1. Tenant scope
-	isTenantScoped := false
-	if entity.Fields != nil {
-		if _, hasTenant := entity.Fields["tenantId"]; hasTenant {
-			isTenantScoped = true
-		}
-	}
-	if e.doc.Multitenancy != nil {
-		isTenantScoped = true
-	}
-
-	if isTenantScoped {
+	if e.IsTenantScoped(entityName) {
 		if actor == nil || actor.TenantID == "" {
 			return ReadScope{
 				Allowed: false,
@@ -606,7 +596,7 @@ func (e *ReferenceEngine) AuthorizeRead(entityName string, actor *ActorContext) 
 				Reason:  fmt.Sprintf("'%s' is tenant-scoped and the request established no tenant. A tenant-scoped read with no caller is refused, not answered with every tenant's rows.", entityName),
 			}
 		}
-		conditions = append(conditions, []any{"==", []any{"get", "tenantId"}, actor.TenantID})
+		conditions = append(conditions, []any{"==", []any{"get", e.TenantField(entityName)}, actor.TenantID})
 	}
 
 	// 2. Soft delete

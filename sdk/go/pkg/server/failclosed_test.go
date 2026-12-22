@@ -99,7 +99,7 @@ func TestUpdateHonoursTheRoleMap(t *testing.T) {
 
 func TestUpdateIsValidated(t *testing.T) {
 	srv := seeded(t)
-	if w := do(t, srv, "PUT", "/api/Invoice/inv-1", "admin", `{"status":"archived"}`); w.Code != http.StatusUnprocessableEntity {
+	if w := do(t, srv, "PUT", "/api/Invoice/inv-1", "admin", `{"number":""}`); w.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("invalid update: expected 422, got %d", w.Code)
 	}
 }
