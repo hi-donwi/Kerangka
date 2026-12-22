@@ -41,9 +41,10 @@ the graph library and keep their accessible names.
 
 ## States
 
-Loading, missing access, invalid access, a failed load, an empty model, a canvas with no
-cards, a selection with nothing to edit, and a read-only host each have explicit text. Draft
-state is always visible in the toolbar: the number of unsaved changes, undo and redo, the
-problem count, and a Save control that is disabled unless the host is writable and a draft
-exists. A save that loses to an outside change opens a conflict panel that shows both
+Loading, missing access, invalid access, a failed load, a canvas that could not be fetched,
+an empty model, a canvas with no cards, a selection with nothing to edit, and a read-only
+host each have explicit text. Draft state is always visible in the toolbar: the number of
+unsaved changes, undo and redo, the problem count, and a Save control that is disabled
+unless the host is writable and a draft exists. Leaving the page with unsaved changes asks
+first. A save that loses to an outside change opens a conflict panel that shows both
 versions and makes the author choose; nothing is overwritten silently.

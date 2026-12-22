@@ -26,8 +26,25 @@ All notable changes to this project are documented here. The format follows
   counter, so a `ref` to the entity could not point at the key as it does on SQLite and
   PostgreSQL. A record is now stored, looked up and referenced by the value it has in its key, and
   `id` is that value. A model whose key is `id` is unchanged.
+- **Studio opens with a third of the JavaScript.** The console loaded the UIDL renderer and Zod
+  before it could show anything, though only the preview uses them. It now opens with 249 KiB
+  instead of 769 KiB, fetches each canvas when its tab is first opened (the Map, which opens
+  first, is another 186 KiB), and fetches the preview's document check when the preview is opened.
+  A canvas that cannot be fetched can be tried again without losing the draft. The build fails
+  when one of these steps outgrows its budget.
+- **Studio says how far a model is over its inspection limit.** A model with more than 50 entities
+  or 500 fields was refused with "The model exceeds the P1 inspection budget." The diagnostic now
+  gives the model's counts and both limits. The limits are unchanged.
 
 ### Fixed
+- **Studio asks before a reload discards unsaved changes.** A draft exists only in the open page,
+  and reloading or closing it dropped the changes without a word. The browser now asks first
+  while there are unsaved changes.
+- **Studio names the right flag on a read-only session.** The Save button said to start Studio
+  with `--writable`, which the CLI refuses. It now says `--studio-writable`.
+- **Studio imports every bundle it exports.** `POST /api/import` took at most 64 KiB and closed
+  the connection on anything larger, while an export may be up to 4 MiB. The import now takes the
+  same 4 MiB, and a larger bundle is answered with `422 STUDIO_IMPORT_LIMIT`.
 - **Creating a record no longer replaces another.** On the in-memory store a second create with
   an `id` that existed replaced the record and answered `201`, and an id the store generated came
   from the number of records, so after a delete it repeated the id of a record that was still
