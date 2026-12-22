@@ -74,6 +74,28 @@ test("draws generated screens with synthetic records and every control disabled"
   expect(errors).toEqual([]);
 });
 
+test("fetches a canvas and the preview only when they are opened", async ({ page }) => {
+  // The console's own scripts, not the ones the preview frame asks for.
+  const scripts: string[] = [];
+  page.on("request", (request) => {
+    if (request.resourceType() === "script" && request.frame() === page.mainFrame()) scripts.push(new URL(request.url()).pathname);
+  });
+  const fetched = (name: string) => scripts.some((path) => path.includes(`/assets/${name}-`));
+  await page.goto(host.url);
+  await expect(page.getByTestId("map-canvas")).toBeVisible();
+  expect(fetched("MapView")).toBe(true);
+  for (const later of ["DataView", "ApiView", "FrontendView", "AutomationsView", "PreviewFrame"]) expect(fetched(later), later).toBe(false);
+
+  await tab(page, "Frontend").click();
+  await expect(page.getByRole("group", { name: "Frontend mode" })).toBeVisible();
+  expect(fetched("FrontendView")).toBe(true);
+  expect(fetched("PreviewFrame")).toBe(false);
+
+  await page.getByRole("group", { name: "Frontend mode" }).getByRole("button", { name: "Preview" }).click();
+  await expect(page.locator("iframe")).toBeVisible();
+  expect(fetched("PreviewFrame")).toBe(true);
+});
+
 test("isolates the renderer, refuses egress and forged messages, and reloads the frame", async ({ page }) => {
   const requests: string[] = [];
   const sink = createServer((request, response) => {

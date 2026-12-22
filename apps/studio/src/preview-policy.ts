@@ -1,13 +1,10 @@
-import {
-  DocumentSchema,
-  assertSupportedDocumentVersion,
-  createInMemoryAdapter,
-  type DataAdapter,
-  type UIDLDocument,
-  type UIDLNode,
-} from "uidl-runtime";
-import { editorThemes } from "./editor-catalog";
+import { DocumentSchema, type UIDLDocument, type UIDLNode } from "uidl-runtime";
+import { editorThemes } from "./editor-themes";
 import type { ScreenInfo } from "../../../packages/studio-server/src/contracts.js";
+
+// The console and the frame both run this policy. What it imports from `uidl-runtime` lands in
+// the console, so keep to the document schema and the themes: the registry and the renderer
+// belong to the frame alone. `bundle-budget.ts` fails the build when that slips.
 
 const allowed = new Set([
   "Container",
@@ -78,6 +75,16 @@ function withPreviewFallbacks(node: UIDLNode): UIDLNode {
   return children ? { ...node, children } : node;
 }
 
+/**
+ * True for a UIDL document version this preview reads: major 1, as `major.minor` or
+ * `major.minor.patch`. The runtime's own `assertSupportedDocumentVersion` sits in a module that
+ * loads every component; the frame's renderer still calls it, and a test holds the two together.
+ */
+export function supportedDocumentVersion(version: string): boolean {
+  const match = /^(\d+)\.(\d+)(\.\d+)?$/.exec(version);
+  return match !== null && Number(match[1]) === 1;
+}
+
 export function preparePreview(screen: Pick<ScreenInfo, "kind" | "document">): UIDLDocument {
   if (!screen || !["authored", "list", "form", "dashboard"].includes(screen.kind))
     throw new Error("Unknown preview origin.");
@@ -85,7 +92,8 @@ export function preparePreview(screen: Pick<ScreenInfo, "kind" | "document">): U
     throw new Error("Preview document exceeds the read-only budget.");
   const parsed = DocumentSchema.safeParse(screen.document);
   if (!parsed.success) throw new Error("The UIDL document does not match the runtime schema.");
-  assertSupportedDocumentVersion(parsed.data.version);
+  if (!supportedDocumentVersion(parsed.data.version))
+    throw new Error("The UIDL document version is not one the runtime supports.");
   const document = structuredClone(parsed.data) as UIDLDocument;
   document.root = withPreviewFallbacks(document.root);
   if (document.theme && !editorThemes.some((theme) => theme.id === document.theme))
@@ -156,21 +164,5 @@ export function previewPayload(
     revision,
     screen: { kind: screen.kind, document },
     synthetic: seed,
-  };
-}
-
-export function readOnlyAdapter(seed: Record<string, Array<Record<string, unknown>>>): DataAdapter {
-  const adapter = createInMemoryAdapter({ seed, persist: "none", latencyMs: 0, failureRate: 0 });
-  const deny = async (): Promise<never> => {
-    throw new Error("The synthetic preview is read-only.");
-  };
-  return {
-    query: adapter.query.bind(adapter),
-    get: adapter.get.bind(adapter),
-    report: adapter.report.bind(adapter),
-    create: deny,
-    update: deny,
-    remove: deny,
-    transition: deny,
   };
 }

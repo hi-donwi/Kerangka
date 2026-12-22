@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { preparePreview, previewPayload, readOnlyAdapter } from "./preview-policy";
+import { assertSupportedDocumentVersion } from "uidl-runtime";
+import { readOnlyAdapter } from "./preview-adapter";
+import { preparePreview, previewPayload, supportedDocumentVersion } from "./preview-policy";
 import type { ScreenInfo } from "../../../packages/studio-server/src/contracts.js";
 import { inspectProject } from "../../../packages/studio-server/src/inspection.js";
 
@@ -106,6 +108,19 @@ describe("synthetic static preview admission", () => {
       ),
     ).toThrow();
   });
+
+  it.each(["1.0", "1.0.0", "1.7", "1.12.3", "0.9", "2.0", "01.0", "10.0", "1", "1.", "1.0.", "1.0-beta", " 1.0", "1.0\n", "v1.0", ""])(
+    "agrees with the runtime on document version %j",
+    (version) => {
+      let runtime = true;
+      try {
+        assertSupportedDocumentVersion(version);
+      } catch {
+        runtime = false;
+      }
+      expect(supportedDocumentVersion(version)).toBe(runtime);
+    },
+  );
 
   it("allows synthetic reads but refuses all adapter writes", async () => {
     const adapter = readOnlyAdapter({ Request: [{ id: "preview-1", title: "Synthetic Request" }] });

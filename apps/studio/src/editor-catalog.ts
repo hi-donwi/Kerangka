@@ -1,9 +1,5 @@
-import {
-  defaultRegistry, defaultLightTheme, defaultDarkTheme, meridianLightTheme, meridianDarkTheme,
-  type ComponentPropDescriptor,
-} from "uidl-runtime";
-
-export const editorThemes = [defaultLightTheme, defaultDarkTheme, meridianLightTheme, meridianDarkTheme];
+import { defaultRegistry, type ComponentPropDescriptor } from "uidl-runtime";
+import { editorThemes } from "./editor-themes";
 
 // Generated into the trusted host assets at build time, never supplied by a document.
 export function editorCatalog() {
