@@ -1497,11 +1497,13 @@ export class Engine {
 
     const projectedRecord = this.exactlyComputed(entityName, nextRecord);
 
-    // Validate Invariants
+    // Validate Invariants. One that cannot be evaluated has not been shown to hold (ADR-0008).
     const validation = this.validate(entityName, projectedRecord);
-    const invariantErr = validation.errors.find((e) => e.code === "INVARIANT_FAILED");
+    const invariantErr = validation.errors.find(
+      (e) => e.code === "INVARIANT_FAILED" || e.code === "INVARIANT_EVALUATION_ERROR"
+    );
     if (invariantErr) {
-      return { ok: false, error: invariantErr.message, code: "INVARIANT_FAILED" };
+      return { ok: false, error: invariantErr.message, code: invariantErr.code };
     }
 
     // Compute diff patch

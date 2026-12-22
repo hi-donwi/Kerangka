@@ -133,6 +133,10 @@ All notable changes to this project are documented here. The format follows
   `invalid-params`. A delete that removes nothing answers `404`.
 
 ### Fixed
+- **An invariant that cannot be evaluated stops a transition or an action.** One that divides by
+  zero, for example, refused a create and an update, but a transition or an action that led to it was
+  carried out and stored. It now answers `422` with `INVARIANT_EVALUATION_ERROR` and the message of
+  the invariant, and nothing is stored (ADR-0008).
 - **Studio asks before a reload discards unsaved changes.** A draft exists only in the open page,
   and reloading or closing it dropped the changes without a word. The browser now asks first
   while there are unsaved changes.
