@@ -101,13 +101,15 @@ All notable changes to this project are documented here. The format follows
   primary key to it, or declare `"key": "<field>"` and make the field required to keep it.
 
 ### Security
-- **The workspace builds with Vite 8.3.7, which fixes GHSA-p4f5-76q4-ffq7 (CVE-2026-140097).** A
-  request to a Vite development server that is exposed to the network could run code on the
-  machine behind it. No published package depends on Vite: the workspace uses it to build Studio
-  and the `/app` host and to run the tests, and no script of the workspace starts its development
-  server on a network address. The fix is in Rolldown, which moves from 1.2.13 to 1.2.19 in the
-  lockfile. Run `npm ci` in an existing checkout to get both. The docs site, the kitchen sink and
-  the canvas spike have lockfiles of their own, which this does not change.
+- **Vite is upgraded for GHSA-p4f5-76q4-ffq7 (CVE-2026-140097).** A request to a Vite development
+  server that is exposed to the network could run code on the machine behind it. The workspace,
+  the docs site and the canvas spike now resolve Vite 8.3.7, and the kitchen sink 6.4.6. No
+  published package depends on Vite: it builds Studio, the `/app` host, the docs site and the
+  kitchen sink, and runs the tests. The `dev` scripts of the docs site and the kitchen sink do
+  start its development server, which listens on the local machine unless it is given a host. Run
+  `npm ci` in the root of an existing checkout and in each of those folders to get the fix.
+- **The docs site resolves `parse5` 8.1.1**, which fixes GHSA-wp8c-jm64-5g84, a denial of service
+  that `npm audit` reports at high severity in the toolchain that builds the site.
 
 ## [0.1.11] - 2026-12-07
 
