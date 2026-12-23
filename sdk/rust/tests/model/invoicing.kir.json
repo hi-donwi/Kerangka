@@ -1,0 +1,517 @@
+{
+ "$schema": "https://kerangka.dev/spec/kir.schema.json",
+ "kir": "0.1",
+ "app": "invoicing",
+ "roles": [
+  "admin",
+  "billing",
+  "viewer"
+ ],
+ "types": {
+  "std:Money": {
+   "type": "Money",
+   "description": "Monetary amount paired with a three-letter currency code (ISO 4217)",
+   "fields": {
+    "amount": "decimal(12,2)!",
+    "currency": "string! = 'USD'"
+   },
+   "rules": [
+    "length(currency) == 3"
+   ]
+  },
+  "@kerangka/std:Money": {
+   "type": "Money",
+   "description": "Monetary amount paired with a three-letter currency code (ISO 4217)",
+   "fields": {
+    "amount": "decimal(12,2)!",
+    "currency": "string! = 'USD'"
+   },
+   "rules": [
+    "length(currency) == 3"
+   ]
+  },
+  "Money": {
+   "type": "Money",
+   "description": "Monetary amount paired with a three-letter currency code (ISO 4217)",
+   "fields": {
+    "amount": "decimal(12,2)!",
+    "currency": "string! = 'USD'"
+   },
+   "rules": [
+    "length(currency) == 3"
+   ]
+  },
+  "std:Address": {
+   "type": "Address",
+   "description": "Postal or physical mailing address",
+   "fields": {
+    "street": "string!",
+    "city": "string!",
+    "state": "string",
+    "postalCode": "string!",
+    "country": "string!"
+   }
+  },
+  "@kerangka/std:Address": {
+   "type": "Address",
+   "description": "Postal or physical mailing address",
+   "fields": {
+    "street": "string!",
+    "city": "string!",
+    "state": "string",
+    "postalCode": "string!",
+    "country": "string!"
+   }
+  },
+  "Address": {
+   "type": "Address",
+   "description": "Postal or physical mailing address",
+   "fields": {
+    "street": "string!",
+    "city": "string!",
+    "state": "string",
+    "postalCode": "string!",
+    "country": "string!"
+   }
+  },
+  "std:Period": {
+   "type": "Period",
+   "description": "Date interval with start and end dates where endDate >= startDate",
+   "fields": {
+    "startDate": "date!",
+    "endDate": "date!"
+   },
+   "rules": [
+    "endDate >= startDate"
+   ]
+  },
+  "@kerangka/std:Period": {
+   "type": "Period",
+   "description": "Date interval with start and end dates where endDate >= startDate",
+   "fields": {
+    "startDate": "date!",
+    "endDate": "date!"
+   },
+   "rules": [
+    "endDate >= startDate"
+   ]
+  },
+  "Period": {
+   "type": "Period",
+   "description": "Date interval with start and end dates where endDate >= startDate",
+   "fields": {
+    "startDate": "date!",
+    "endDate": "date!"
+   },
+   "rules": [
+    "endDate >= startDate"
+   ]
+  }
+ },
+ "entities": {
+  "Customer": {
+   "key": "id",
+   "embedded": false,
+   "fields": {
+    "name": {
+     "type": "string",
+     "required": true
+    },
+    "email": {
+     "type": "email",
+     "required": true
+    },
+    "creditLimit": {
+     "type": "decimal",
+     "precision": 12,
+     "scale": 2,
+     "required": false,
+     "min": 0,
+     "default": 0
+    },
+    "tier": {
+     "type": "string",
+     "required": false,
+     "default": "standard"
+    }
+   }
+  },
+  "Invoice": {
+   "key": "number",
+   "embedded": false,
+   "fields": {
+    "number": {
+     "type": "string",
+     "required": true,
+     "unique": true
+    },
+    "customer": {
+     "type": "ref",
+     "target": "Customer",
+     "required": true
+    },
+    "issuedOn": {
+     "type": "date",
+     "required": true,
+     "default": "today()"
+    },
+    "dueDate": {
+     "type": "date",
+     "required": true
+    },
+    "lines": {
+     "type": "list",
+     "element": {
+      "type": "ref",
+      "target": "Line",
+      "required": true
+     },
+     "required": false
+    },
+    "status": {
+     "type": "enum",
+     "values": [
+      "draft",
+      "sent",
+      "paid",
+      "void"
+     ],
+     "required": false,
+     "default": "draft"
+    },
+    "paidAt": {
+     "type": "datetime",
+     "required": false
+    },
+    "total": {
+     "type": "decimal",
+     "precision": 12,
+     "scale": 2,
+     "required": false,
+     "compute": {
+      "$expr": "sum",
+      "args": [
+       {
+        "$bind": "lines"
+       },
+       {
+        "$expr": "*",
+        "args": [
+         {
+          "$bind": "qty"
+         },
+         {
+          "$bind": "unitPrice"
+         }
+        ]
+       }
+      ]
+     }
+    },
+    "auditTrail": {
+     "type": "list",
+     "element": {
+      "type": "string",
+      "required": true
+     },
+     "required": false,
+     "default": []
+    }
+   },
+   "rules": [
+    {
+     "id": "due-after-issue",
+     "field": "dueDate",
+     "message": "Due date cannot be before the issue date",
+     "check": {
+      "$expr": ">=",
+      "args": [
+       {
+        "$bind": "dueDate"
+       },
+       {
+        "$bind": "issuedOn"
+       }
+      ]
+     }
+    }
+   ],
+   "permissions": {
+    "read": [
+     "admin",
+     "billing",
+     "viewer"
+    ],
+    "create": [
+     "admin",
+     "billing"
+    ],
+    "update": {
+     "admin": true,
+     "billing": "status == 'draft'"
+    },
+    "delete": [
+     "admin"
+    ]
+   },
+   "workflow": {
+    "field": "status",
+    "states": [
+     "draft",
+     "sent",
+     "paid",
+     "void"
+    ],
+    "initial": "draft",
+    "transitions": {
+     "send": {
+      "from": "draft",
+      "to": "sent",
+      "roles": [
+       "billing"
+      ],
+      "when": {
+       "$expr": "&&",
+       "args": [
+        {
+         "$expr": ">",
+         "args": [
+          {
+           "$expr": "count",
+           "args": [
+            {
+             "$bind": "lines"
+            }
+           ]
+          },
+          {
+           "literal": 0
+          }
+         ]
+        },
+        {
+         "$expr": ">",
+         "args": [
+          {
+           "$bind": "total"
+          },
+          {
+           "literal": 0
+          }
+         ]
+        }
+       ]
+      },
+      "then": [
+       {
+        "if": "total > 1000",
+        "then": [
+         {
+          "append": {
+           "auditTrail": "concat('high-value-', number)"
+          }
+         }
+        ],
+        "else": [
+         {
+          "append": {
+           "auditTrail": "concat('sent-', number)"
+          }
+         }
+        ]
+       },
+       {
+        "emit": "InvoiceSent",
+        "data": {
+         "invoice": "id"
+        }
+       },
+       {
+        "call": "sendInvoiceEmail",
+        "with": {
+         "invoice": "id"
+        }
+       }
+      ]
+     },
+     "pay": {
+      "from": "sent",
+      "to": "paid",
+      "roles": [
+       "billing"
+      ],
+      "then": [
+       {
+        "set": {
+         "paidAt": "now()"
+        }
+       }
+      ]
+     },
+     "void": {
+      "from": [
+       "draft",
+       "sent"
+      ],
+      "to": "void",
+      "roles": [
+       "admin"
+      ]
+     }
+    }
+   }
+  },
+  "Line": {
+   "key": "id",
+   "embedded": true,
+   "fields": {
+    "description": {
+     "type": "string",
+     "required": true
+    },
+    "qty": {
+     "type": "int",
+     "required": true,
+     "min": 1
+    },
+    "unitPrice": {
+     "type": "decimal",
+     "precision": 12,
+     "scale": 2,
+     "required": true,
+     "min": 0
+    }
+   }
+  }
+ },
+ "events": {
+  "InvoiceSent": {
+   "invoice": "ref(Invoice)!"
+  }
+ },
+ "decisions": {
+  "creditLimitFor": {
+   "effectiveDate": "issuedOn",
+   "inputs": [
+    {
+     "name": "tier",
+     "type": "string"
+    }
+   ],
+   "outputs": [
+    {
+     "name": "limit",
+     "type": "decimal"
+    }
+   ],
+   "versions": [
+    {
+     "validFrom": "2026-01-01",
+     "rows": [
+      {
+       "tier": "-",
+       "limit": "5000.00"
+      }
+     ]
+    },
+    {
+     "validFrom": "2027-01-01",
+     "rows": [
+      {
+       "tier": "gold",
+       "limit": "25000.00"
+      },
+      {
+       "tier": "-",
+       "limit": "10000.00"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "extensions": {
+  "sendInvoiceEmail": {
+   "input": {
+    "invoice": "ref(Invoice)!"
+   },
+   "mode": "after-commit"
+  }
+ },
+ "views": {
+  "home": {
+   "dashboard": [
+    {
+     "kpi": "Outstanding",
+     "sum": "Invoice.total",
+     "where": "status == 'sent'"
+    },
+    {
+     "kpi": "Overdue",
+     "count": "Invoice",
+     "where": "status == 'sent' && dueDate < today()"
+    }
+   ]
+  },
+  "invoices": {
+   "list": "Invoice",
+   "columns": [
+    "number",
+    "customer.name",
+    "dueDate",
+    "total",
+    "status"
+   ],
+   "filters": [
+    "status"
+   ],
+   "open": "invoice"
+  },
+  "invoice": {
+   "form": "Invoice",
+   "actions": [
+    "send",
+    "pay",
+    "void"
+   ],
+   "sections": [
+    [
+     "number",
+     "customer",
+     "issuedOn",
+     "dueDate"
+    ],
+    [
+     "lines"
+    ],
+    [
+     "total",
+     "status"
+    ]
+   ]
+  }
+ },
+ "navigation": [
+  "home",
+  "invoices"
+ ],
+ "examples": [
+  {
+   "name": "an empty invoice cannot be sent",
+   "run": "Invoice.send",
+   "record": {
+    "status": "draft",
+    "lines": []
+   },
+   "actor": {
+    "roles": [
+     "billing"
+    ]
+   },
+   "expect": {
+    "ok": false,
+    "error": "GUARD_FAILED"
+   }
+  }
+ ]
+}

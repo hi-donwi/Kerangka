@@ -5,6 +5,38 @@
  * License: Apache-2.0
  */
 
+import { K1EvaluationError } from "./types.js";
+
+const INSTANT =
+  /^(\d{4})-(\d{2})-(\d{2})(?:T([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d)(?:\.(\d+))?)?(?:Z|([+-])([01]\d|2[0-3]):([0-5]\d))?)?$/;
+
+/**
+ * The instant an ISO 8601 text names, or `undefined` when it names none (spec/semantics/temporal.md
+ * section 2). A day is its midnight, and a time without a zone is read as UTC.
+ *
+ * `new Date(text)` is not that: it reads `"10"` as a month, moves `2026-02-30` to March, and takes a
+ * time without a zone in the zone of the host, so two servers gave one expression two answers.
+ */
+export function parseInstant(value: Date | string): Date | undefined {
+  if (typeof value !== "string") return Number.isNaN(value.getTime()) ? undefined : new Date(value.getTime());
+  const parts = INSTANT.exec(value.trim());
+  if (!parts) return undefined;
+  const [year, month, day, hour, minute, second] = parts.slice(1, 7).map((part) => Number(part ?? 0)) as number[];
+  const instant = new Date(0);
+  instant.setUTCFullYear(year!, month! - 1, day);
+  if (instant.getUTCMonth() !== month! - 1 || instant.getUTCDate() !== day) return undefined;
+  const milliseconds = Number((parts[7] ?? "").padEnd(3, "0").slice(0, 3));
+  const ahead = (Number(parts[9] ?? 0) * 60 + Number(parts[10] ?? 0)) * (parts[8] === "-" ? -1 : 1);
+  instant.setUTCHours(hour!, minute! - ahead, second, milliseconds);
+  return instant;
+}
+
+function instantOf(value: Date | string, use: string): Date {
+  const instant = parseInstant(value);
+  if (!instant) throw new K1EvaluationError(`Invalid date for ${use}: ${JSON.stringify(value)}`, "INVALID_DATE");
+  return instant;
+}
+
 export interface DurationObject {
   years: number;
   months: number;
@@ -28,7 +60,10 @@ const SHORTHAND_DURATION_REGEX = /^([+-])?(\d+)([smhd])$/i;
  */
 export function parseDuration(durationStr: string): DurationObject {
   if (typeof durationStr !== "string" || !durationStr.trim()) {
-    throw new Error(`Invalid duration string: expected non-empty string, got ${JSON.stringify(durationStr)}`);
+    throw new K1EvaluationError(
+      `Invalid duration string: expected non-empty string, got ${JSON.stringify(durationStr)}`,
+      "INVALID_DURATION",
+    );
   }
 
   const str = durationStr.trim();
@@ -56,7 +91,7 @@ export function parseDuration(durationStr: string): DurationObject {
   // 2. ISO 8601 duration check
   const isoMatch = str.match(ISO_DURATION_REGEX);
   if (!isoMatch) {
-    throw new Error(`Invalid ISO 8601 duration: "${durationStr}"`);
+    throw new K1EvaluationError(`Invalid ISO 8601 duration: "${durationStr}"`, "INVALID_DURATION");
   }
 
   const isNegative = isoMatch[1] === "-";
@@ -78,7 +113,7 @@ export function parseDuration(durationStr: string): DurationObject {
     isoMatch[7] === undefined &&
     isoMatch[8] === undefined
   ) {
-    throw new Error(`Invalid ISO 8601 duration: "${durationStr}" (no components)`);
+    throw new K1EvaluationError(`Invalid ISO 8601 duration: "${durationStr}" (no components)`, "INVALID_DURATION");
   }
 
   const seconds = Math.floor(fullSeconds);
@@ -136,11 +171,7 @@ export function addYearsClamped(base: Date, yearsToAdd: number): Date {
 export function addDuration(base: Date | string, duration: string | DurationObject): string {
   const isInputString = typeof base === "string";
   const isOnlyDate = isInputString && /^\d{4}-\d{2}-\d{2}$/.test(base.trim());
-  const parsedBase = typeof base === "string" ? new Date(base) : new Date(base.getTime());
-
-  if (isNaN(parsedBase.getTime())) {
-    throw new Error(`Invalid base date: ${JSON.stringify(base)}`);
-  }
+  const parsedBase = instantOf(base, "addDuration");
 
   const dur = typeof duration === "string" ? parseDuration(duration) : duration;
   const factor = dur.isNegative ? -1 : 1;
@@ -178,11 +209,7 @@ export function addDuration(base: Date | string, duration: string | DurationObje
 export function addDays(d: Date | string, n: number): string {
   const isInputString = typeof d === "string";
   const isOnlyDate = isInputString && /^\d{4}-\d{2}-\d{2}$/.test(d.trim());
-  const parsedDate = typeof d === "string" ? new Date(d) : new Date(d.getTime());
-
-  if (isNaN(parsedDate.getTime())) {
-    throw new Error(`Invalid date for addDays: ${JSON.stringify(d)}`);
-  }
+  const parsedDate = instantOf(d, "addDays");
 
   const result = new Date(parsedDate.getTime() + n * 24 * 60 * 60 * 1000);
   if (isOnlyDate) {
@@ -196,12 +223,8 @@ export function addDays(d: Date | string, n: number): string {
  * diffDays("2026-01-01", "2026-01-05") => 4
  */
 export function diffDays(d1: Date | string, d2: Date | string): number {
-  const date1 = typeof d1 === "string" ? new Date(d1) : d1;
-  const date2 = typeof d2 === "string" ? new Date(d2) : d2;
-
-  if (isNaN(date1.getTime()) || isNaN(date2.getTime())) {
-    throw new Error(`Invalid date arguments for diffDays: d1=${JSON.stringify(d1)}, d2=${JSON.stringify(d2)}`);
-  }
+  const date1 = instantOf(d1, "diffDays");
+  const date2 = instantOf(d2, "diffDays");
 
   // Normalize both to UTC midnight to measure calendar days
   const utc1 = Date.UTC(date1.getUTCFullYear(), date1.getUTCMonth(), date1.getUTCDate());
@@ -214,10 +237,7 @@ export function diffDays(d1: Date | string, d2: Date | string): number {
  * Evaluates today() in the specified timezone (defaults to "UTC" per spec/semantics/temporal.md §3).
  */
 export function today(timezone = "UTC", now?: Date | string): string {
-  const date = now ? (typeof now === "string" ? new Date(now) : now) : new Date();
-  if (isNaN(date.getTime())) {
-    throw new Error(`Invalid date for today(): ${JSON.stringify(now)}`);
-  }
+  const date = now ? instantOf(now, "today") : new Date();
 
   try {
     const formatter = new Intl.DateTimeFormat("en-CA", {
@@ -237,10 +257,7 @@ export function today(timezone = "UTC", now?: Date | string): string {
  * Evaluates now() returning UTC instant string ending in 'Z' (spec/semantics/temporal.md §2).
  */
 export function nowInstant(now?: Date | string): string {
-  const date = now ? (typeof now === "string" ? new Date(now) : now) : new Date();
-  if (isNaN(date.getTime())) {
-    throw new Error(`Invalid date for now(): ${JSON.stringify(now)}`);
-  }
+  const date = now ? instantOf(now, "now") : new Date();
   return date.toISOString();
 }
 

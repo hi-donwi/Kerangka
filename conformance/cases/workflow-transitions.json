@@ -927,6 +927,7 @@
       "id": "workflow-guard-decimal-wire-string",
       "description": "A decimal sent in its wire form (a JSON string) is compared as a number by a guard, including a total computed over embedded lines",
       "input": {
+        "entity": "Invoice",
         "model": {
           "kerangka": "0.1",
           "app": "wf-decimal",

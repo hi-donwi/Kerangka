@@ -6,6 +6,33 @@ import { compileExpression, evaluate, withoutDecimals } from "@kerangka/k1";
 import { compile, parseFieldShorthand, CompilerError } from "@kerangka/compiler";
 import { loadEngine } from "@kerangka/engine-ts";
 
+/**
+ * An engine in another language has no compiler, so the models of the suites are here in compiled
+ * form too: `models[suite][case id]`, each with the `types` that all of them share.
+ */
+it("has every model of the suites in compiled form", async () => {
+  const casesDir = resolve(__dirname, "cases");
+  const models: Record<string, Record<string, unknown>> = {};
+  let types: unknown;
+  for (const file of readdirSync(casesDir).filter((f) => f.endsWith(".json")).sort()) {
+    const { suite, cases } = JSON.parse(readFileSync(resolve(casesDir, file), "utf8"));
+    for (const { id, input } of cases) {
+      if (!input?.model) continue;
+      const { $schema, kir, meta, types: shared, ...model } = compile(input.model) as unknown as Record<string, unknown>;
+      types ??= shared;
+      expect(shared).toEqual(types);
+      (models[suite] ??= {})[id] = model;
+    }
+  }
+  const compiled = Object.entries(models).map(([suite, byCase]) => {
+    const lines = Object.entries(byCase).map(([id, model]) => `      ${JSON.stringify(id)}: ${JSON.stringify(model)}`);
+    return `    ${JSON.stringify(suite)}: {\n${lines.join(",\n")}\n    }`;
+  });
+  await expect(
+    `{\n  "types": ${JSON.stringify(types)},\n  "models": {\n${compiled.join(",\n")}\n  }\n}\n`,
+  ).toMatchFileSnapshot("compiled/models.json");
+});
+
 describe("Kerangka Conformance Test Suite", () => {
   const casesDir = resolve(__dirname, "cases");
   const caseFiles = readdirSync(casesDir).filter((f) => f.endsWith(".json"));
@@ -23,6 +50,9 @@ describe("Kerangka Conformance Test Suite", () => {
               if (tc.expect.ast) {
                 expect(ast).toEqual(tc.expect.ast);
               }
+              if (tc.expect.error !== undefined) {
+                expect(() => evaluate(ast, tc.input.context ?? {})).toThrow(expect.objectContaining({ code: tc.expect.error }));
+              }
               if (tc.expect.value !== undefined) {
                 const val = evaluate(ast, tc.input.context ?? {});
                 expect(withoutDecimals(val)).toEqual(tc.expect.value);
@@ -39,7 +69,7 @@ describe("Kerangka Conformance Test Suite", () => {
             case "workflow-transitions": {
               const kir = compile(tc.input.model);
               const engine = loadEngine(kir);
-              const entityName = Object.keys(kir.entities)[0]!;
+              const entityName = tc.input.entity ?? Object.keys(kir.entities)[0]!;
 
               const res = engine.transition(
                 entityName,
@@ -63,6 +93,24 @@ describe("Kerangka Conformance Test Suite", () => {
               break;
             }
 
+            case "operations": {
+              const engine = loadEngine(compile(tc.input.model));
+              const { entity, operation, record, input, actor, now } = tc.input;
+              const res = engine.run(entity, operation, record, input ?? {}, actor, { now });
+
+              expect({ ok: res.ok, error: res.error }).toEqual({ ok: tc.expect.ok, error: tc.expect.error });
+              if (tc.expect.record) {
+                expect(res.record).toMatchObject(tc.expect.record);
+              }
+              if (tc.expect.events) {
+                expect((res.events ?? []).map(({ type, data }) => ({ name: type, data }))).toEqual(tc.expect.events);
+              }
+              if (tc.expect.effects) {
+                expect(res.effects).toEqual(tc.expect.effects);
+              }
+              break;
+            }
+
             case "decimal-output": {
               const kir = compile(tc.input.model);
               const engine = loadEngine(kir);
@@ -76,7 +124,7 @@ describe("Kerangka Conformance Test Suite", () => {
             case "validation-rules": {
               const kir = compile(tc.input.model);
               const engine = loadEngine(kir);
-              const entityName = Object.keys(kir.entities)[0]!;
+              const entityName = tc.input.entity ?? Object.keys(kir.entities)[0]!;
 
               const res = engine.validate(entityName, tc.input.record);
               expect(res.valid).toBe(tc.expect.valid);

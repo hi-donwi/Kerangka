@@ -32,8 +32,7 @@ All rounding operations must use **Banker's Rounding (`HALF_EVEN`)**:
 ### 2.3 Division and Division by Zero
 - Division specifies a target scale. If unspecified, the result has ten fraction digits, or the maximum scale of the operands plus 4 when that is more.
 - A root, a logarithm, and a power with a fractional exponent have no exact decimal and are given to ten fraction digits.
-- In expression context, division by zero (`x / 0`) evaluates to `null` to avoid throwing unexpected unhandled exceptions in UI bindings.
-- In validation rules or action guards, division by zero is rejected with error code `DIVIDE_BY_ZERO`.
+- A division by zero (`x / 0`) has no value: the expression fails with `DIVISION_BY_ZERO`, and `x % 0` with `MODULO_BY_ZERO`. A computed field is then `null`, a rule reports `RULE_EVALUATION_ERROR`, and a guard does not hold.
 
 ## 3. Integers
 

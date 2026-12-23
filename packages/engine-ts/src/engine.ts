@@ -11,6 +11,7 @@ import {
   compileExpression,
   ExprNode,
   addDuration,
+  parseInstant,
   getNextCronRun,
   K1EvaluationError,
   Decimal,
@@ -926,87 +927,97 @@ export class Engine {
         continue;
       }
 
-      if (val !== undefined && val !== null) {
-        // Decoded above, so a decimal that is still not numeric was never one. Its min and
-        // max below compare numbers only, so letting it through would skip them silently.
-        if (f.type === "decimal" && !isNumeric(val)) {
-          errors.push({
-            field: path,
-            message: `Field '${path}' must be a decimal number, such as "12.50"`,
-            code: "INVALID_DECIMAL",
-          });
-          continue;
-        }
-        // A blank is how a form says "no value": `required` above already treats it so.
-        const temporal = val === "" ? undefined : temporalProblem(String(f.type), val);
-        if (temporal) {
-          errors.push({
-            field: path,
-            message: `Field '${path}' must be ${temporal}`,
-            code: "TYPE_MISMATCH",
-          });
-          continue;
-        }
-        // A value of the wrong type is reported as that, not as whatever the bounds below make
-        // of it. A blank is no value (see `required`), so it is neither a type nor a bound.
-        const wrong = val === "" ? undefined : this.valueProblem(f, val);
-        if (wrong) {
-          errors.push({
-            field: path,
-            message: `Field '${path}' must be ${wrong.expected}`,
-            code: wrong.code,
-          });
-          continue;
-        }
-        const size = val === "" ? undefined : sizeOf(fieldTypeName(f), val);
-        if (size !== undefined) {
-          const unit = (count: number) => `${count} ${size.unit}${count === 1 ? "" : "s"}`;
-          if (f.min !== undefined && size.count < f.min) {
-            errors.push({
-              field: path,
-              message: `Field '${path}' must have at least ${unit(f.min)}`,
-              code: "MIN_CONSTRAINT",
-            });
-          }
-          if (f.max !== undefined && size.count > f.max) {
-            errors.push({
-              field: path,
-              message: `Field '${path}' must have at most ${unit(f.max)}`,
-              code: "MAX_CONSTRAINT",
-            });
-          }
-        }
-        if (f.min !== undefined && isNumeric(val) && compareNumeric(val, Number(f.min)) < 0) {
-          errors.push({
-            field: path,
-            message: `Field '${path}' must be >= ${f.min}`,
-            code: "MIN_CONSTRAINT",
-          });
-        }
-        if (f.max !== undefined && isNumeric(val) && compareNumeric(val, Number(f.max)) > 0) {
-          errors.push({
-            field: path,
-            message: `Field '${path}' must be <= ${f.max}`,
-            code: "MAX_CONSTRAINT",
-          });
-        }
-        if (f.type === "enum" && Array.isArray(f.values) && !f.values.includes(String(val))) {
-          errors.push({
-            field: path,
-            message: `Field '${path}' must be one of: ${f.values.join(", ")}`,
-            code: "INVALID_ENUM_VALUE",
-          });
-        }
-        this.validateEmbedded(f, val, path, errors, depth);
+      if (val !== undefined && val !== null) this.validateValue(f, val, path, errors, depth);
+    }
+  }
+
+  /** Checks one value, of a field or of an entry of a list, against the type and bounds it is declared with. */
+  private validateValue(
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    f: any,
+    val: unknown,
+    path: string,
+    errors: ValidationErrorItem[],
+    depth: number
+  ): void {
+    // Decoded above, so a decimal that is still not numeric was never one. Its min and
+    // max below compare numbers only, so letting it through would skip them silently.
+    if (f.type === "decimal" && !isNumeric(val)) {
+      errors.push({
+        field: path,
+        message: `Field '${path}' must be a decimal number, such as "12.50"`,
+        code: "INVALID_DECIMAL",
+      });
+      return;
+    }
+    // A blank is how a form says "no value": `required` above already treats it so.
+    const temporal = val === "" ? undefined : temporalProblem(String(f.type), val);
+    if (temporal) {
+      errors.push({
+        field: path,
+        message: `Field '${path}' must be ${temporal}`,
+        code: "TYPE_MISMATCH",
+      });
+      return;
+    }
+    // A value of the wrong type is reported as that, not as whatever the bounds below make
+    // of it. A blank is no value (see `required`), so it is neither a type nor a bound.
+    const wrong = val === "" ? undefined : this.valueProblem(f, val);
+    if (wrong) {
+      errors.push({
+        field: path,
+        message: `Field '${path}' must be ${wrong.expected}`,
+        code: wrong.code,
+      });
+      return;
+    }
+    const size = val === "" ? undefined : sizeOf(fieldTypeName(f), val);
+    if (size !== undefined) {
+      const unit = (count: number) => `${count} ${size.unit}${count === 1 ? "" : "s"}`;
+      if (f.min !== undefined && size.count < f.min) {
+        errors.push({
+          field: path,
+          message: `Field '${path}' must have at least ${unit(f.min)}`,
+          code: "MIN_CONSTRAINT",
+        });
+      }
+      if (f.max !== undefined && size.count > f.max) {
+        errors.push({
+          field: path,
+          message: `Field '${path}' must have at most ${unit(f.max)}`,
+          code: "MAX_CONSTRAINT",
+        });
       }
     }
+    if (f.min !== undefined && isNumeric(val) && compareNumeric(val, Number(f.min)) < 0) {
+      errors.push({
+        field: path,
+        message: `Field '${path}' must be >= ${f.min}`,
+        code: "MIN_CONSTRAINT",
+      });
+    }
+    if (f.max !== undefined && isNumeric(val) && compareNumeric(val, Number(f.max)) > 0) {
+      errors.push({
+        field: path,
+        message: `Field '${path}' must be <= ${f.max}`,
+        code: "MAX_CONSTRAINT",
+      });
+    }
+    if (f.type === "enum" && Array.isArray(f.values) && !f.values.includes(String(val))) {
+      errors.push({
+        field: path,
+        message: `Field '${path}' must be one of: ${f.values.join(", ")}`,
+        code: "INVALID_ENUM_VALUE",
+      });
+    }
+    this.validateEmbedded(f, val, path, errors, depth);
   }
 
   /**
    * Whether a value is one of the field's type (PLAN.md section 9.1, spec/semantics/types.md): the
    * kind of JSON value it travels as, and for `email`, `url` and `uuid` the simple format check
    * that is specified. Returns what the value should have been, or `undefined` when it is fine.
-   * A decimal, a date and an enum are checked by their own rules in `validateFields`.
+   * A decimal, a date and an enum are checked by their own rules in `validateValue`.
    */
   private valueProblem(def: unknown, value: unknown): ValueProblem | undefined {
     const type = fieldTypeName(def);
@@ -1068,13 +1079,8 @@ export class Engine {
       const element = (def as { element?: unknown }).element;
       if (Array.isArray(value) && element !== undefined) {
         value.forEach((entry, index) => {
-          const at = `${path}.${index}`;
-          const wrong = entry === undefined || entry === null || entry === "" ? undefined : this.valueProblem(element, entry);
-          if (wrong) {
-            errors.push({ field: at, message: `Field '${at}' must be ${wrong.expected}`, code: wrong.code });
-            return;
-          }
-          this.validateEmbedded(element, entry, at, errors, depth + 1);
+          if (entry === undefined || entry === null || entry === "") return;
+          this.validateValue(element, entry, `${path}.${index}`, errors, depth + 1);
         });
       }
       return;
@@ -1443,8 +1449,8 @@ export class Engine {
                 // `at` names the field that holds the moment. An empty one asks for no timer.
                 const moment = nextRecord[t.timer.at];
                 if (moment) {
-                  const at = new Date(String(moment));
-                  if (Number.isNaN(at.getTime())) {
+                  const at = parseInstant(String(moment));
+                  if (!at) {
                     return { ok: false, error: `'${t.timer.at}' of '${tName}' holds no date`, code: "TIMER_INVALID" };
                   }
                   triggerAt = at.toISOString();
@@ -2632,8 +2638,8 @@ export class Engine {
             }
           }
         } else if (t.timer?.at) {
-          const at = record[t.timer.at] ? new Date(String(record[t.timer.at])) : undefined;
-          if (at && !Number.isNaN(at.getTime())) triggerAtIso = at.toISOString();
+          const at = record[t.timer.at] ? parseInstant(String(record[t.timer.at])) : undefined;
+          if (at) triggerAtIso = at.toISOString();
         }
 
         if (triggerAtIso) {
@@ -2789,21 +2795,10 @@ interface EffectiveVersion {
   rules?: DecisionRule[];
 }
 
-/** A date as a UTC day, or `null` when it is not one. Periods are days, not instants. */
+/** The day that a date or a moment is written with, or `null` when it starts with none. Periods are days. */
 function dayOf(value: unknown): number | null {
-  if (value instanceof Date) {
-    return Number.isNaN(value.getTime()) ? null : Date.UTC(value.getUTCFullYear(), value.getUTCMonth(), value.getUTCDate());
-  }
-  if (typeof value === "number") return Number.isNaN(value) ? null : value;
-  if (typeof value !== "string" || value.trim() === "") return null;
-  const text = value.trim();
-  const day = /^(?:"')?(\d{4}-\d{2}-\d{2})/.exec(text);
-  if (day) {
-    const parsed = Date.parse(`${day[1]}T00:00:00Z`);
-    return Number.isNaN(parsed) ? null : parsed;
-  }
-  const parsed = Date.parse(text);
-  return Number.isNaN(parsed) ? null : Date.UTC(new Date(parsed).getUTCFullYear(), new Date(parsed).getUTCMonth(), new Date(parsed).getUTCDate());
+  const text = value instanceof Date ? (parseInstant(value)?.toISOString() ?? "") : String(value ?? "");
+  return parseInstant(text.trim().slice(0, 10))?.getTime() ?? null;
 }
 
 function isoDay(ms: number): string {

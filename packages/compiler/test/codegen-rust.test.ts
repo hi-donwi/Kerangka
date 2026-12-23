@@ -35,7 +35,8 @@ describe("Rust Code Generation", () => {
 
     // Field mappings
     expect(rustCode).toContain("pub number: String,");
-    expect(rustCode).toContain("pub customer: Customer,");
+    // The record holds the key of its customer, and its lines themselves.
+    expect(rustCode).toContain("pub customer: String,");
     expect(rustCode).toContain("pub status: Option<InvoiceStatus>,");
     expect(rustCode).toContain("pub lines: Option<Vec<Line>>,");
     // A decimal is a JSON string on the wire (ADR-0004), not an `f64`.
@@ -70,5 +71,39 @@ describe("Rust Code Generation", () => {
     expect(rustCode).toContain("pub r#type: String,");
     expect(rustCode).toContain("pub r#match: Option<bool>,");
     expect(rustCode).toContain("pub r#fn: Option<String>,");
+  });
+
+  it("keeps every name of the model on the wire", () => {
+    const rustCode = RustCodegen.generate(
+      compile(
+        JSON.stringify({
+          kerangka: "0.1",
+          app: "names-test",
+          entities: {
+            Item: {
+              fields: {
+                tenant_id: "string!",
+                unitPrice: "decimal!",
+                self: "string",
+                stage: "enum(in_progress, 1st, done)!",
+              },
+            },
+          },
+        }),
+      ),
+    );
+
+    expect(rustCode).toContain('    #[serde(rename = "tenant_id")]\n    pub tenant_id: String,');
+    expect(rustCode).toContain("    pub unit_price: String,");
+    expect(rustCode).toContain("    pub self_: Option<String>,");
+    expect(rustCode).toContain('    #[serde(rename = "in_progress")]\n    InProgress,');
+    expect(rustCode).toContain('    #[serde(rename = "1st")]\n    V1st,');
+  });
+
+  it("is what the Rust SDK reads the records of a model with in its own tests", async () => {
+    const generated = "../../../sdk/rust/tests/model";
+    const { meta, ...model } = compile(JSON.parse(invoicingSource));
+    await expect(RustCodegen.generate(kir)).toMatchFileSnapshot(`${generated}/invoicing.rs`);
+    await expect(`${JSON.stringify(model, null, 1)}\n`).toMatchFileSnapshot(`${generated}/invoicing.kir.json`);
   });
 });
