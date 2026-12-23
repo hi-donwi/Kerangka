@@ -9,7 +9,7 @@ publishing; the publish step itself waits for the C3 review.
 |---|---|---|
 | C1 | Docs shell, first-model tutorial, sample contract | awaiting owner review |
 | C2 | Live execution required: disposable workers, bounded inputs/output, no host I/O, source-only fallback | awaiting owner review |
-| C3 | Pre-publication review: attribution, security limitations, versioned paths, artifact | approved for v0.2.0 on 2026-12-23 |
+| C3 | Pre-publication review: attribution, security limitations, versioned paths, artifact | awaiting owner review for v0.3.0; approved for v0.2.0 on 2026-12-23 |
 
 ## Checks before a release
 
@@ -72,7 +72,7 @@ requirements and the latest audit result.
 7. Reset `release.json` to `"channel": "preview"` on `main` if the release branch is
    kept, so daily builds stay on the preview path.
 
-## Previous release evidence (v0.1.1)
+## Earlier release evidence (v0.1.1)
 
 | Item | Value |
 |---|---|
@@ -86,7 +86,7 @@ requirements and the latest audit result.
 | C2 review | not separately recorded |
 | C3 review and publish approval | owner requested publication |
 
-## Current release evidence (v0.2.0)
+## Previous release evidence (v0.2.0)
 
 | Item | Value |
 |---|---|
@@ -101,7 +101,22 @@ requirements and the latest audit result.
 | C2 review | not separately recorded |
 | C3 review and publish approval | owner approved publication after the preview |
 
-The candidate of v0.1.11 (`9339484`, CI run `48764245447`) was never published. This release replaces it.
+The candidate of v0.1.11 (`9339484`, CI run `48764245447`) was never published. v0.2.0 replaced it.
+
+## Candidate release evidence (v0.3.0)
+
+| Item | Value |
+|---|---|
+| Release version | 0.3.0 |
+| Release commit | the commit of tag `v0.3.0`; C3 review pending |
+| CI run id | to be recorded with the publication |
+| Security audit | 2026-12-24: no finding in the root, the docs site or the kitchen sink |
+| Artifact path | `docs-site/dist/Kerangka/docs/v0.3.0/` |
+| Published site | not published; `latest` points to v0.2.0 |
+| Pages branch | current published site remains on `gh-pages` at `fe63a6b` |
+| C1 review | awaiting owner review |
+| C2 review | awaiting owner review |
+| C3 review and publish approval | awaiting owner review |
 
 ## Known follow-ups
 
@@ -110,7 +125,7 @@ The candidate of v0.1.11 (`9339484`, CI run `48764245447`) was never published. 
 - Mid-tier mobile TTI is measured at 412x823, 2x scale, 4x CPU, and Slow 4G. A local
   run on 2026-10-20 was under 1.1 s. CI asserts an 8 s regression ceiling. Sample deep
   links are in place.
-- `/Kerangka/docs/latest/` is a redirect to v0.1.1 on the published `gh-pages` branch.
+- `/Kerangka/docs/latest/` is a redirect to v0.2.0 on the published `gh-pages` branch.
 - Portal coverage: `docs/reference-applications.md` and `docs/usability-protocol.md`
   are published under Reference.
 - Studio guide: the public read-only workflow is documented in docs/studio/read-only.md;

@@ -6,6 +6,60 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-24
+
+What a model asks for is done now, or refused with a code. Several parts of a model were passed over in
+silence before: a schedule, a timer with a duration that is none, the condition of a policy, a filter with a
+misspelled name. If you use the Go or the Python engine, upgrade: a guard there did not know who acts. The
+format of a model is unchanged: it still starts with `"kerangka": "0.1"`.
+
+### Upgrading from 0.2
+
+`^0.2.0` does not take this release, so ask for `^0.3.0`. Each point has its entry below.
+
+- **Models.** Run `kerangka check` on yours first. A model that names a field, an entity or an operation that
+  does not exist, has a key in a statement that nothing reads, or a duration, a cron expression, a hit policy
+  or a time zone that is none, compiled before and is refused now. Every schedule needs a `for`.
+- **Schedules run.** A model with `schedules` did nothing with them. `kerangka serve` and `kerangka dev` run them
+  now, so read them before you start the new version. A policy with a text in `when` runs only when that holds.
+- **Lists.** Where a value can be missing, look at `<`, `<=`, `== null`, `!= null` and at comparisons with the
+  actor in every `readFilter`, query and `where`: they can give other records.
+- **Time.** `today()` and cron expressions go by `meta.timezone`. Without one it is UTC, as before.
+- **Databases.** The tables of the outbox and of the timers are upgraded by themselves. In a model with
+  `multitenancy`, `unique` changes only when `initSchema` or the output of `kerangka ddl` runs again on
+  PostgreSQL, and when the table is built again on SQLite. Stop the servers of 0.2.0 before you start the new ones
+  where an event or a timer must not be done twice.
+- **Events.** One whose handler fails comes again, so a handler takes the same `metadata.id` twice. Servers that
+  share a store need the same subscriptions.
+- **Go and Python.** In Go, call `TransitionAs` where a guard reads more of the actor than its roles. In Python,
+  `validate` checks rules and invariants, and what the engine cannot evaluate is refused with a code that ends
+  in `_UNSUPPORTED`. The README of each SDK lists what its engine leaves to the reference engine.
+
+### Security
+
+- **A guard in the Go and Python engines knows who acts.** It was evaluated without the actor, so with
+  `actor.id != createdBy` the author of a document could approve it. In Go, `TransitionAs` takes the whole actor, and
+  the server uses it. `Transition` still takes the roles alone, and answers `GUARD_UNSUPPORTED` to a guard that reads
+  anything else about the actor.
+- A guard or a permission in the Go and Python engines that depends on a computed field they do not compute is
+  refused. `!locked` held on such a field. An actor attribute that is a list, `actor.roles` too, works with `in`,
+  `contains` and `len` in Go.
+- **`kerangka check` reports a name that does not exist in a `readFilter`, a query or a policy.** With
+  `"readFilter": "!archivd"` a list showed every record, and a query with `wehre` for `where` did too. A field, an
+  entity or a key that is not there is refused now, so a model with such a mistake has to be corrected before
+  it compiles.
+- **A list treats a missing value as the specification says**, in a `readFilter`, a query and a `where`.
+  Three answers change:
+  - `team == actor.team` keeps no record for an actor without a team. It kept the records without one.
+  - `stock < 5` and `stock <= 5` leave out the records without `stock`. Write `stock < 5 || !isSet(stock)` to
+    keep them.
+  - `owner == null` keeps a record without `owner` also when it was never written, and `owner != null` leaves
+    it out.
+- A read in the Python engine is narrowed by `multitenancy.field`, and refused without a tenant for an entity with the
+  trait `std:tenantScoped`.
+- An MCP tool call that fails for a reason inside the server no longer answers with the text of that error, which
+  could name a file or a statement. The server logs it, and so does the Hono adapter.
+
 ### Added
 
 - **A model declares the indexes of its lists** (ADR-0060): `"indexes": ["email", ["status", "-dueDate"]]` on an
@@ -80,10 +134,6 @@ All notable changes to this project are documented here. The format follows
   call, `tierOf(total)`, was stored in the field.
 - **The `when` of a policy decides whether it runs.** Written as text, such as `"event.amount > 100"`, it was ignored,
   and the policy ran for every event.
-- **`kerangka check` reports a name that does not exist in a `readFilter`, a query or a policy.** With
-  `"readFilter": "!archivd"` a list showed every record, and a query with `wehre` for `where` did too. A field, an
-  entity or a key that is not there is refused now, so a model with such a mistake has to be corrected before
-  it compiles.
 - `spec/kir.schema.json` describes the compiled model as it is. It refused every model the compiler wrote. Its
   `$id` is the address that a compiled model names.
 - `kerangka add query` writes a query that runs, on the first entity of the context. It had keys that nothing reads.
@@ -106,15 +156,6 @@ All notable changes to this project are documented here. The format follows
 - A job that a timer or a schedule starts tells the change stream of the record. A refusal of the model is
   logged once and not tried again.
 - `KerangkaServer.start` fails when the port is taken. It never answered, and the error ended the process.
-- An MCP tool call that fails for a reason inside the server no longer answers with the text of that error, which
-  could name a file or a statement. The server logs it, and so does the Hono adapter.
-- **A guard in the Go and Python engines knows who acts.** It was evaluated without the actor, so with
-  `actor.id != createdBy` the author of a document could approve it. In Go, `TransitionAs` takes the whole actor, and
-  the server uses it. `Transition` still takes the roles alone, and answers `GUARD_UNSUPPORTED` to a guard that reads
-  anything else about the actor.
-- A guard or a permission in the Go and Python engines that depends on a computed field they do not compute is
-  refused. `!locked` held on such a field. An actor attribute that is a list, `actor.roles` too, works with `in`,
-  `contains` and `len` in Go.
 - The Go and Python engines raise the events in the `emit` list of a transition. They left them out.
 - A list condition in the Go and Python engines treats a missing value as the specification says, and a `readFilter`
   that is no condition, such as `false`, is refused with `READ_FILTER_NOT_COMPILED`. It was ignored.
@@ -124,15 +165,6 @@ All notable changes to this project are documented here. The format follows
   what the Go engine does of those now, and answers `STATEMENT_UNSUPPORTED` or `STATEMENT_UNKNOWN` to the rest. Its
   `validate` checks rules and invariants, a transition checks invariants, and a default of `now()` or `today()` is that
   moment and not its text. What it cannot evaluate is `RULE_UNSUPPORTED`, `INVARIANT_UNSUPPORTED` or `DEFAULT_UNSUPPORTED`.
-- A read in the Python engine is narrowed by `multitenancy.field`, and refused without a tenant for an entity with the
-  trait `std:tenantScoped`.
-- **A list treats a missing value as the specification says**, in a `readFilter`, a query and a `where`.
-  Three answers change:
-  - `team == actor.team` keeps no record for an actor without a team. It kept the records without one.
-  - `stock < 5` and `stock <= 5` leave out the records without `stock`. Write `stock < 5 || !isSet(stock)` to
-    keep them.
-  - `owner == null` keeps a record without `owner` also when it was never written, and `owner != null` leaves
-    it out.
 - **A condition that a list cannot evaluate is refused by `kerangka check`**, with `READ_FILTER_INVALID` or
   `QUERY_WHERE_INVALID` and its place in the model. `len(tags) > 0` or `status == lower('OPEN')` compiled, and
   then every list that found a record failed. `!archived`, `isSet(owner)`, `qty > -5` and `actor.isAuditor` failed
