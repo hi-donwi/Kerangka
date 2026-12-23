@@ -7,9 +7,12 @@
 
 import { randomUUID } from "node:crypto";
 import { ScheduledJob, SchedulerPort, ScheduleOptions } from "../scheduler.js";
+import type { WorkClaim, WorkFailure } from "../shared-work.js";
 
 export class MemoryScheduler implements SchedulerPort {
   private jobs: ScheduledJob[] = [];
+  /** Who holds a job, and until when. */
+  private readonly claims = new Map<string, { owner?: string; until: number }>();
 
   /**
    * Schedules a one-time job delayed by a specific number of seconds.
@@ -121,6 +124,20 @@ export class MemoryScheduler implements SchedulerPort {
       .map((j) => structuredClone(j));
   }
 
+  async claimDueJobs(claim: WorkClaim, now?: string | Date): Promise<ScheduledJob[]> {
+    const start = Date.now();
+    const free = (await this.getDueJobs(now)).filter((job) => (this.claims.get(job.id)?.until ?? 0) <= start);
+    for (const { id } of free) this.claims.set(id, { owner: claim.owner, until: start + claim.leaseMs });
+    return free;
+  }
+
+  async releaseJob(jobId: string, owner: string, failure?: WorkFailure): Promise<void> {
+    if (this.claims.get(jobId)?.owner !== owner) return;
+    this.claims.set(jobId, { until: Date.now() + (failure?.retryInMs ?? 0) });
+    const job = this.jobs.find((j) => j.id === jobId);
+    if (job && failure) job.attempts = (job.attempts ?? 0) + 1;
+  }
+
   /**
    * Marks a scheduled job as dispatched.
    */
@@ -143,5 +160,6 @@ export class MemoryScheduler implements SchedulerPort {
    */
   clear(): void {
     this.jobs = [];
+    this.claims.clear();
   }
 }

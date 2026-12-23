@@ -60,6 +60,24 @@ export function createSchedulerTestKit(
       }
     });
 
+    it("gives each due job to one owner, and again once it is released (ADR-0059)", async () => {
+      const scheduler = await factory();
+      if (!scheduler.claimDueJobs || !scheduler.releaseJob) return;
+      const past = new Date(Date.now() - 1000).toISOString();
+      const ids = [await scheduler.scheduleAt("a", past, {}), await scheduler.scheduleAt("b", past, {})];
+      const claim = async (owner: string) =>
+        (await scheduler.claimDueJobs!({ owner, leaseMs: 60_000 })).filter((job) => ids.includes(job.id));
+
+      const taken = await Promise.all([claim("one"), claim("two"), claim("three")]);
+      expect(taken.flat().map((job) => job.id).sort()).toEqual([...ids].sort());
+      const owner = ["one", "two", "three"][taken.findIndex((jobs) => jobs.some((job) => job.id === ids[0]))]!;
+
+      await scheduler.releaseJob(ids[0]!, "someone else", { error: "x", retryInMs: 0 });
+      expect(await claim("four")).toEqual([]);
+      await scheduler.releaseJob(ids[0]!, owner, { error: "no answer", retryInMs: 0 });
+      expect(await claim("four")).toMatchObject([{ id: ids[0], attempts: 1 }]);
+    });
+
     it("cancels scheduled jobs by ID", async () => {
       const scheduler = await factory();
       const pastTime = new Date(Date.now() - 1000).toISOString();

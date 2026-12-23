@@ -16,6 +16,7 @@ import {
   UniqueConstraintError,
   VersionConflictError,
 } from "../store.js";
+import type { WorkClaim, WorkFailure } from "../shared-work.js";
 import { TransactionGate, type TransactionScope } from "../transaction-gate.js";
 
 function readPath(record: Record<string, unknown>, path: string): unknown {
@@ -159,6 +160,8 @@ export class MemoryStore implements StorePort {
   private readonly sequence = { next: 0 };
   private readonly outbox: OutboxMessage[] = [];
   private readonly timers: TimerEntry[] = [];
+  /** Who holds a message or a timer, and until when. */
+  private readonly claims = new WeakMap<OutboxMessage | TimerEntry, { owner?: string; until: number }>();
 
   private readonly gate = new TransactionGate();
   /** Set on the store a transaction hands out. */
@@ -590,8 +593,9 @@ export class MemoryStore implements StorePort {
   // Transactional Outbox (ADR-0023 / PLAN.md §8.1)
   // ---------------------------------------------------------------------------
 
-  async enqueueOutbox(message: OutboxMessage): Promise<void> {
+  async enqueueOutbox(message: OutboxMessage, claim?: WorkClaim): Promise<void> {
     const entry = { ...message, createdAt: message.createdAt ?? new Date().toISOString() };
+    if (claim) this.claims.set(entry, { owner: claim.owner, until: Date.now() + claim.leaseMs });
     return this.gate.enter(() => this.undoable(
       () => void this.outbox.push(entry),
       () => void this.outbox.splice(this.outbox.indexOf(entry), 1)
@@ -607,6 +611,14 @@ export class MemoryStore implements StorePort {
 
   async markOutboxDispatched(id: string): Promise<void> {
     return this.gate.enter(() => this.markDispatched(this.outbox.find((m) => m.id === id)), this.scope);
+  }
+
+  async claimOutbox(claim: WorkClaim, limit = 100): Promise<OutboxMessage[]> {
+    return this.gate.enter(() => this.take(this.outbox, (m) => m.createdAt!, claim, limit), this.scope);
+  }
+
+  async releaseOutbox(id: string, owner: string, failure?: WorkFailure): Promise<void> {
+    return this.gate.enter(() => this.release(this.outbox, id, owner, failure), this.scope);
   }
 
   // ---------------------------------------------------------------------------
@@ -631,6 +643,53 @@ export class MemoryStore implements StorePort {
 
   async markTimerDispatched(id: string): Promise<void> {
     return this.gate.enter(() => this.markDispatched(this.timers.find((t) => t.id === id)), this.scope);
+  }
+
+  async claimDueTimers(claim: WorkClaim, now?: string | Date, limit = 100): Promise<TimerEntry[]> {
+    const nowMs = now ? new Date(now).getTime() : Date.now();
+    return this.gate.enter(
+      () => this.take(this.timers.filter((t) => new Date(t.triggerAt).getTime() <= nowMs), (t) => t.triggerAt, claim, limit),
+      this.scope
+    );
+  }
+
+  async releaseTimer(id: string, owner: string, failure?: WorkFailure): Promise<void> {
+    return this.gate.enter(() => this.release(this.timers, id, owner, failure), this.scope);
+  }
+
+  private take<T extends OutboxMessage | TimerEntry>(
+    entries: readonly T[],
+    since: (entry: T) => string,
+    claim: WorkClaim,
+    limit: number
+  ): T[] {
+    const now = Date.now();
+    const free = entries
+      .filter((e) => !e.dispatchedAt && (this.claims.get(e)?.until ?? 0) <= now)
+      .sort((a, b) => Date.parse(since(a)) - Date.parse(since(b)))
+      .slice(0, limit);
+    for (const entry of free) this.hold(entry, { owner: claim.owner, until: now + claim.leaseMs });
+    return free.map((entry) => structuredClone(entry));
+  }
+
+  private release(entries: readonly (OutboxMessage | TimerEntry)[], id: string, owner: string, failure?: WorkFailure): void {
+    const entry = entries.find((e) => e.id === id && !e.dispatchedAt);
+    if (!entry || this.claims.get(entry)?.owner !== owner) return;
+    this.hold(entry, { until: Date.now() + (failure?.retryInMs ?? 0) });
+    if (!failure) return;
+    const { attempts, lastError } = entry;
+    this.undoable(
+      () => void Object.assign(entry, { attempts: (attempts ?? 0) + 1, lastError: failure.error }),
+      () => void Object.assign(entry, { attempts, lastError })
+    );
+  }
+
+  private hold(entry: OutboxMessage | TimerEntry, claim: { owner?: string; until: number }): void {
+    const before = this.claims.get(entry);
+    this.undoable(
+      () => void this.claims.set(entry, claim),
+      () => void (before ? this.claims.set(entry, before) : this.claims.delete(entry))
+    );
   }
 
   private markDispatched(entry: { dispatchedAt?: string } | undefined): void {

@@ -5,6 +5,8 @@
  * License: Apache-2.0
  */
 
+import type { WorkClaim, WorkFailure } from "./shared-work.js";
+
 export interface AuditMetadata {
   createdAt?: string;
   updatedAt?: string;
@@ -83,6 +85,9 @@ export interface OutboxMessage {
   tenantId?: string;
   createdAt?: string;
   dispatchedAt?: string;
+  /** How often delivering it failed, and what the last failure was. */
+  attempts?: number;
+  lastError?: string;
 }
 
 export interface TimerEntry {
@@ -91,6 +96,9 @@ export interface TimerEntry {
   payload?: unknown;
   triggerAt: string;
   dispatchedAt?: string;
+  /** How often running it failed, and what the last failure was. */
+  attempts?: number;
+  lastError?: string;
 }
 
 /**
@@ -282,12 +290,26 @@ export interface StorePort {
   transaction<R>(fn: (txStore: StorePort) => Promise<R>): Promise<R>;
 
   // Transactional Outbox (ADR-0023 / PLAN.md §8.1)
-  enqueueOutbox(message: OutboxMessage): Promise<void>;
+  /** Stores a message. With a claim it belongs to its owner from the start, so no other server takes it. */
+  enqueueOutbox(message: OutboxMessage, claim?: WorkClaim): Promise<void>;
+  /** Reads the messages that are not dispatched, the claimed ones included. It takes none of them. */
   fetchPendingOutbox(limit?: number): Promise<OutboxMessage[]>;
   markOutboxDispatched(id: string): Promise<void>;
+  /**
+   * Takes messages that are not dispatched and that nobody holds, oldest first (ADR-0059). Two
+   * callers never get the same message while a lease lasts. A store without it hands every message
+   * to every server that asks.
+   */
+  claimOutbox?(claim: WorkClaim, limit?: number): Promise<OutboxMessage[]>;
+  /** Gives a message back, if the owner still holds it. With a failure the attempt is counted. */
+  releaseOutbox?(id: string, owner: string, failure?: WorkFailure): Promise<void>;
 
   // Database Timer Table (ADR-0015 / PLAN.md §8.1)
   enqueueTimer(entry: TimerEntry): Promise<void>;
+  /** Reads the timers that are due, the claimed ones included. It takes none of them. */
   fetchDueTimers(now?: string | Date, limit?: number): Promise<TimerEntry[]>;
   markTimerDispatched(id: string): Promise<void>;
+  /** Takes timers that are due at `now` and that nobody holds, as `claimOutbox` does with messages. */
+  claimDueTimers?(claim: WorkClaim, now?: string | Date, limit?: number): Promise<TimerEntry[]>;
+  releaseTimer?(id: string, owner: string, failure?: WorkFailure): Promise<void>;
 }

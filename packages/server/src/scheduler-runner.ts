@@ -5,12 +5,18 @@
  * License: Apache-2.0
  */
 
-import { ScheduledJob, SchedulerPort } from "@kerangka/ports";
+import { ScheduledJob, SchedulerPort, Worker } from "@kerangka/ports";
 
 export interface SchedulerRunnerOptions {
   scheduler: SchedulerPort;
   executeJob: (job: ScheduledJob) => Promise<void>;
   pollIntervalMs?: number;
+  /**
+   * For how many milliseconds this runner holds the jobs it takes, 60,000 by default. A job has to
+   * finish within it: after it, another server may run the job as well.
+   */
+  leaseMs?: number;
+  /** A job failed. It is tried again, after a second at first and five minutes at most. */
   onError?: (err: unknown, job: ScheduledJob) => void;
   /** The due jobs could not be read. Called once for each time the scheduler stops answering. */
   onPollError?: (err: unknown) => void;
@@ -20,32 +26,28 @@ export class SchedulerRunner {
   private timer: NodeJS.Timeout | null = null;
   private running = false;
   private readonly pollIntervalMs: number;
+  private readonly worker: Worker;
 
   constructor(private readonly options: SchedulerRunnerOptions) {
     this.pollIntervalMs = options.pollIntervalMs ?? 1000;
+    this.worker = new Worker(options.leaseMs);
   }
 
   /**
-   * Executes one tick: fetches due timers, executes them, and marks each dispatched.
-   * Returns number of executed jobs.
+   * Executes one tick: takes the due timers that no other server holds (ADR-0059), executes them,
+   * and marks each dispatched. Returns number of executed jobs.
    */
   async tick(now?: Date | string): Promise<number> {
-    const dueJobs = await this.options.scheduler.getDueJobs(now);
-    let executed = 0;
-
-    for (const job of dueJobs) {
-      try {
-        await this.options.executeJob(job);
-        if (this.options.scheduler.markDispatched) {
-          await this.options.scheduler.markDispatched(job.id);
-        }
-        executed++;
-      } catch (err) {
-        this.options.onError?.(err, job);
-      }
-    }
-
-    return executed;
+    const { scheduler, executeJob, onError } = this.options;
+    return this.worker.run<ScheduledJob>(
+      {
+        claim: (claim) => scheduler.claimDueJobs?.(claim, now) ?? scheduler.getDueJobs(now),
+        done: async (id) => scheduler.markDispatched?.(id),
+        release: async (id, owner, failure) => scheduler.releaseJob?.(id, owner, failure),
+      },
+      executeJob,
+      (err, job) => onError?.(err, job)
+    );
   }
 
   /**

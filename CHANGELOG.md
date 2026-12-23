@@ -6,6 +6,26 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **Several servers on one store do each event and each timer once** (ADR-0059). Every server that polled
+  delivered every pending event and ran every due timer: with three servers, 100 events were delivered 297
+  times. A server now claims its work first, for 60 seconds unless `leaseMs` says otherwise, and the work
+  of a server that stops is taken over after that. `PostgresStore`, `SqliteStore`, `MemoryStore` and the two
+  schedulers claim. A `StorePort` or `SchedulerPort` of your own works as before until it has the new
+  optional methods. The `_outbox` and `_timers` tables get four columns and an index by themselves.
+- **An event whose handler fails is no longer lost.** It was marked as dispatched. It stays in the outbox now
+  and is delivered again after a second, then two, up to five minutes, by a server that polls: call
+  `startPolling` also where events are delivered as they are published. All handlers get it again, so a
+  handler has to take the same `metadata.id` twice. `onError` of `DatabaseOutboxBus` hears of each failure.
+- A failed timer waits in the same way. It was tried again at every poll.
+- `DatabaseOutboxBus.startPolling` no longer starts a poll while the last one still runs. A handler slower
+  than the interval was called again and again for one event.
+- An event with a text as its payload is stored and read back as that text. PostgreSQL refused it, and
+  SQLite stored it in a form that made every later poll fail.
+- `PostgresStore.initSchema` can run on several servers at once. One of them failed when they started
+  together on an empty database.
+
 ## [0.2.0] - 2026-12-23
 
 A server of 0.1 let a caller read and write more than the model allows. Upgrade any server that a caller

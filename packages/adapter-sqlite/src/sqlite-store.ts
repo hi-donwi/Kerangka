@@ -34,6 +34,8 @@ import {
   type TransactionScope,
   UnknownFieldError,
   VersionConflictError,
+  type WorkClaim,
+  type WorkFailure,
 } from "@kerangka/ports";
 
 /** SQLITE_CONSTRAINT_FOREIGNKEY, the extended result code `node:sqlite` reports as `errcode`. */
@@ -102,6 +104,58 @@ function columnType(value: unknown): string {
   return typeof value === "boolean" ? "INTEGER" : "TEXT";
 }
 
+/** What a table of shared work has to hold: who has a row, until when, and how often it failed (ADR-0059). */
+const CLAIM_COLUMNS: ReadonlyArray<readonly [string, string]> = [
+  ["claimed_by", "TEXT"],
+  ["claimed_until", "TEXT"],
+  ["attempts", "INTEGER NOT NULL DEFAULT 0"],
+  ["last_error", "TEXT"],
+];
+
+/** So many milliseconds from now, as text that sorts as the instant does. */
+function after(milliseconds: number): string {
+  return new Date(Date.now() + milliseconds).toISOString();
+}
+
+function outboxMessage(r: Record<string, unknown>): OutboxMessage {
+  return {
+    id: r.id as string,
+    eventType: r.event_type as string,
+    payload: documentIn(r.payload),
+    aggregateId: (r.aggregate_id as string) ?? undefined,
+    aggregateType: (r.aggregate_type as string) ?? undefined,
+    tenantId: (r.tenant_id as string) ?? undefined,
+    createdAt: r.created_at as string,
+    dispatchedAt: (r.dispatched_at as string) ?? undefined,
+    ...attemptsOf(r),
+  };
+}
+
+function timerEntry(r: Record<string, unknown>): TimerEntry {
+  return {
+    id: r.id as string,
+    target: r.target as string,
+    payload: documentIn(r.payload) ?? undefined,
+    triggerAt: r.trigger_at as string,
+    dispatchedAt: (r.dispatched_at as string) ?? undefined,
+    ...attemptsOf(r),
+  };
+}
+
+function attemptsOf(r: Record<string, unknown>): { attempts?: number; lastError?: string } {
+  return r.attempts ? { attempts: Number(r.attempts), lastError: (r.last_error as string) ?? undefined } : {};
+}
+
+/** The value a column of JSON holds. 0.2.0 stored a text without quotes, so one that is no JSON is the value itself. */
+function documentIn(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return value;
+  }
+}
+
 export class SqliteStore implements StorePort {
   readonly db: DatabaseSync;
   readonly kir?: KIRDocument;
@@ -145,6 +199,23 @@ export class SqliteStore implements StorePort {
         dispatched_at TEXT
       );
     `);
+    for (const table of ["_outbox", "_timers"]) {
+      for (const [column, definition] of CLAIM_COLUMNS) this.addColumn(table, column, definition);
+    }
+    this.db.exec(`
+      CREATE INDEX IF NOT EXISTS _outbox_pending ON _outbox (created_at) WHERE dispatched_at IS NULL;
+      CREATE INDEX IF NOT EXISTS _timers_pending ON _timers (trigger_at) WHERE dispatched_at IS NULL;
+    `);
+  }
+
+  /** Adds a column to a table that an earlier version made. Another process may be doing the same. */
+  private addColumn(table: string, column: string, definition: string): void {
+    if (this.hasColumn(table, column)) return;
+    try {
+      this.db.exec(`ALTER TABLE ${quoteIdentifier(table)} ADD COLUMN ${quoteIdentifier(column)} ${definition};`);
+    } catch (err) {
+      if (!this.hasColumn(table, column)) throw err;
+    }
   }
 
   /**
@@ -673,20 +744,20 @@ export class SqliteStore implements StorePort {
   // Outbox Operations (ADR-0023 / PLAN.md §8.1)
   // ---------------------------------------------------------------------------
 
-  async enqueueOutbox(message: OutboxMessage): Promise<void> {
-    const createdAt = message.createdAt ?? new Date().toISOString();
-    const payload = typeof message.payload === "string" ? message.payload : JSON.stringify(message.payload);
+  async enqueueOutbox(message: OutboxMessage, claim?: WorkClaim): Promise<void> {
     await this.send(
-      `INSERT INTO _outbox (id, event_type, payload, aggregate_id, aggregate_type, tenant_id, created_at, dispatched_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO _outbox (id, event_type, payload, aggregate_id, aggregate_type, tenant_id, created_at, dispatched_at, claimed_by, claimed_until)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       message.id,
       message.eventType,
-      payload,
+      JSON.stringify(message.payload ?? null),
       message.aggregateId ?? null,
       message.aggregateType ?? null,
       message.tenantId ?? null,
-      createdAt,
-      message.dispatchedAt ?? null
+      message.createdAt ?? new Date().toISOString(),
+      message.dispatchedAt ?? null,
+      claim?.owner ?? null,
+      claim ? after(claim.leaseMs) : null
     );
   }
 
@@ -695,16 +766,15 @@ export class SqliteStore implements StorePort {
       `SELECT * FROM _outbox WHERE dispatched_at IS NULL ORDER BY created_at ASC LIMIT ?`,
       limit
     );
-    return rows.map((r) => ({
-      id: r.id as string,
-      eventType: r.event_type as string,
-      payload: typeof r.payload === "string" ? JSON.parse(r.payload) : r.payload,
-      aggregateId: (r.aggregate_id as string) ?? undefined,
-      aggregateType: (r.aggregate_type as string) ?? undefined,
-      tenantId: (r.tenant_id as string) ?? undefined,
-      createdAt: r.created_at as string,
-      dispatchedAt: (r.dispatched_at as string) ?? undefined,
-    }));
+    return rows.map(outboxMessage);
+  }
+
+  async claimOutbox(claim: WorkClaim, limit = 100): Promise<OutboxMessage[]> {
+    return (await this.claim("_outbox", "created_at", claim, limit)).map(outboxMessage);
+  }
+
+  async releaseOutbox(id: string, owner: string, failure?: WorkFailure): Promise<void> {
+    await this.release("_outbox", id, owner, failure);
   }
 
   async markOutboxDispatched(id: string): Promise<void> {
@@ -716,11 +786,7 @@ export class SqliteStore implements StorePort {
   // ---------------------------------------------------------------------------
 
   async enqueueTimer(entry: TimerEntry): Promise<void> {
-    const payload = entry.payload
-      ? typeof entry.payload === "string"
-        ? entry.payload
-        : JSON.stringify(entry.payload)
-      : null;
+    const payload = entry.payload === undefined ? null : JSON.stringify(entry.payload);
     await this.send(
       `INSERT INTO _timers (id, target, payload, trigger_at, dispatched_at)
        VALUES (?, ?, ?, ?, ?)`,
@@ -738,13 +804,16 @@ export class SqliteStore implements StorePort {
       new Date(now ?? Date.now()).toISOString(),
       limit
     );
-    return rows.map((r) => ({
-      id: r.id as string,
-      target: r.target as string,
-      payload: r.payload ? (typeof r.payload === "string" ? JSON.parse(r.payload) : r.payload) : undefined,
-      triggerAt: r.trigger_at as string,
-      dispatchedAt: (r.dispatched_at as string) ?? undefined,
-    }));
+    return rows.map(timerEntry);
+  }
+
+  async claimDueTimers(claim: WorkClaim, now?: string | Date, limit = 100): Promise<TimerEntry[]> {
+    const due = new Date(now ?? Date.now()).toISOString();
+    return (await this.claim("_timers", "trigger_at", claim, limit, due)).map(timerEntry);
+  }
+
+  async releaseTimer(id: string, owner: string, failure?: WorkFailure): Promise<void> {
+    await this.release("_timers", id, owner, failure);
   }
 
   async markTimerDispatched(id: string): Promise<void> {
@@ -754,6 +823,46 @@ export class SqliteStore implements StorePort {
   // ---------------------------------------------------------------------------
   // Internal Helpers
   // ---------------------------------------------------------------------------
+
+  /**
+   * Takes rows that nobody holds. SQLite runs one writing statement at a time, for all processes that
+   * have the file open, so no two of them take the same row.
+   */
+  private async claim(
+    table: "_outbox" | "_timers",
+    order: "created_at" | "trigger_at",
+    claim: WorkClaim,
+    limit: number,
+    due?: string
+  ): Promise<Record<string, unknown>[]> {
+    const rows = await this.fetch(
+      `UPDATE ${table} SET claimed_by = ?, claimed_until = ? WHERE id IN (
+         SELECT id FROM ${table}
+         WHERE dispatched_at IS NULL AND (claimed_until IS NULL OR claimed_until <= ?)${due === undefined ? "" : ` AND ${order} <= ?`}
+         ORDER BY ${order} ASC LIMIT ?
+       ) RETURNING *`,
+      claim.owner,
+      after(claim.leaseMs),
+      after(0),
+      ...(due === undefined ? [] : [due]),
+      limit
+    );
+    // `RETURNING` says nothing about an order.
+    return rows.sort((a, b) => (String(a[order]) < String(b[order]) ? -1 : String(a[order]) > String(b[order]) ? 1 : 0));
+  }
+
+  /** Gives a row back to everyone, unless its lease ran out and another holds it by now. */
+  private async release(table: "_outbox" | "_timers", id: string, owner: string, failure?: WorkFailure): Promise<void> {
+    await this.send(
+      `UPDATE ${table} SET claimed_by = NULL, claimed_until = ?, attempts = attempts + ?, last_error = COALESCE(?, last_error)
+       WHERE id = ? AND claimed_by = ? AND dispatched_at IS NULL`,
+      failure ? after(failure.retryInMs) : null,
+      failure ? 1 : 0,
+      failure?.error ?? null,
+      id,
+      owner
+    );
+  }
 
   private send(sql: string, ...params: SQLInputValue[]): Promise<unknown> {
     return this.gate.enter(() => this.statement(sql).run(...params), this.scope);

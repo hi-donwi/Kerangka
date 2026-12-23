@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { compile } from "@kerangka/compiler";
 import { ReferenceConstraintError, StoreScheduler, UniqueConstraintError } from "@kerangka/ports";
 import { createSchedulerTestKit, createStoreTestKit, storeTestKitModel } from "@kerangka/ports/test-kits";
@@ -390,4 +392,46 @@ describe("SQLite Store Adapter: keys and unique fields", () => {
     await store.create("Contact", { code: "c2", email: "" });
     await refusal(() => store.create("Contact", { code: "c3", email: "" }));
   });
+});
+
+describe("SQLite Store Adapter: work that several processes share (ADR-0059)", () => {
+  const inFile = async (test: (file: string) => Promise<void>) => {
+    const directory = mkdtempSync(join(tmpdir(), "kerangka-shared-"));
+    try {
+      await test(join(directory, "shared.db"));
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  };
+
+  it("gives each message to one of two stores on the same file", () => inFile(async (file) => {
+    const [one, two] = [new SqliteStore({ dbPath: file }), new SqliteStore({ dbPath: file })];
+    for (let n = 0; n < 20; n++) await one.enqueueOutbox({ id: `m${n}`, eventType: "E", payload: {} });
+    const taken: string[] = [];
+    for (let round = 0; round < 3; round++) {
+      const claims = await Promise.all([one, two].map((store, index) => store.claimOutbox({ owner: `s${index}`, leaseMs: 60_000 }, 5)));
+      taken.push(...claims.flat().map(({ id }) => id));
+    }
+    expect(new Set(taken).size).toBe(20);
+    expect(taken).toHaveLength(20);
+    one.db.close();
+    two.db.close();
+  }));
+
+  it("takes over a file of 0.2.0, with a text that is no JSON", () => inFile(async (file) => {
+    const old = new DatabaseSync(file);
+    old.exec(`
+      CREATE TABLE _outbox (id TEXT PRIMARY KEY, event_type TEXT NOT NULL, payload TEXT NOT NULL, aggregate_id TEXT,
+        aggregate_type TEXT, tenant_id TEXT, created_at TEXT NOT NULL, dispatched_at TEXT);
+      CREATE TABLE _timers (id TEXT PRIMARY KEY, target TEXT NOT NULL, payload TEXT, trigger_at TEXT NOT NULL, dispatched_at TEXT);
+      INSERT INTO _outbox VALUES ('old', 'E', 'hello', NULL, NULL, NULL, '2020-01-01T00:00:00.000Z', NULL);
+      INSERT INTO _timers VALUES ('old', 'Order.close', '{"a":1}', '2020-01-01T00:00:00.000Z', NULL);
+    `);
+    old.close();
+    const store = new SqliteStore({ dbPath: file });
+    const claim = { owner: "one", leaseMs: 60_000 };
+    expect(await store.claimOutbox(claim)).toMatchObject([{ id: "old", payload: "hello" }]);
+    expect(await store.claimDueTimers(claim)).toMatchObject([{ id: "old", payload: { a: 1 } }]);
+    store.db.close();
+  }));
 });

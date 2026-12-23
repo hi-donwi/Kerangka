@@ -35,5 +35,7 @@ export * from "./connectors/registry.js";
 
 // Transactional Outbox Bus & Store Scheduler
 export * from "./outbox-bus.js";
+export type { WorkClaim, WorkFailure } from "./shared-work.js";
+export { Worker } from "./shared-work.js";
 export * from "./store-scheduler.js";
 

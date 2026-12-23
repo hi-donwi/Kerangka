@@ -181,4 +181,37 @@ describe("polling in the background", () => {
     runner.stop();
     expect(onPollError).toHaveBeenCalledTimes(1);
   });
+
+  it.each([
+    ["a store", () => new StoreScheduler(new MemoryStore())],
+    ["memory", () => new MemoryScheduler()],
+  ])("runs a job on one of several servers, and one that fails later again, from %s", async (_, make) => {
+    vi.useFakeTimers({ now: Date.parse("2026-01-01T00:00:00Z") });
+    try {
+      const scheduler = make();
+      for (const name of ["a", "b", "broken"]) await scheduler.scheduleAt(name, "2025-12-31T00:00:00Z", {});
+      const ran: string[] = [];
+      const onError = vi.fn();
+      const runners = [1, 2, 3].map(() => new SchedulerRunner({
+        scheduler,
+        executeJob: async (job) => {
+          ran.push(job.name);
+          if (job.name === "broken") throw new Error("no answer");
+        },
+        onError,
+      }));
+      const tick = async () => (await Promise.all(runners.map((runner) => runner.tick()))).reduce((a, b) => a + b);
+
+      expect(await tick()).toBe(2);
+      expect(ran.sort()).toEqual(["a", "b", "broken"]);
+      expect(onError).toHaveBeenCalledTimes(1);
+      expect(await tick()).toBe(0);
+      expect(ran).toHaveLength(3);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(await tick()).toBe(0);
+      expect(ran.filter((name) => name === "broken")).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
