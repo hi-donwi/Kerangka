@@ -72,6 +72,15 @@ All notable changes to this project are documented here. The format follows
   that was not compiled, with `TIMER_INVALID`, `STATEMENT_UNKNOWN` or `READ_FILTER_NOT_COMPILED`.
 - An operation is refused when a cell of it asks a decision table that does not decide. The text of the
   call, `tierOf(total)`, was stored in the field.
+- **The `when` of a policy decides whether it runs.** Written as text, such as `"event.amount > 100"`, it was ignored,
+  and the policy ran for every event.
+- **`kerangka check` reports a name that does not exist in a `readFilter`, a query or a policy.** With
+  `"readFilter": "!archivd"` a list showed every record, and a query with `wehre` for `where` did too. A field, an
+  entity or a key that is not there is refused now, so a model with such a mistake has to be corrected before
+  it compiles.
+- `spec/kir.schema.json` describes the compiled model as it is. It refused every model the compiler wrote. Its
+  `$id` is the address that a compiled model names.
+- `kerangka add query` writes a query that runs, on the first entity of the context. It had keys that nothing reads.
 - A decision table with the hit policy `collect` answers an expression with a list. It was no value at all.
 - A decision table with periods, asked by an expression, decides with the `now` of the operation. It used
   the time of the clock. `Engine.compute` takes a `now` too.

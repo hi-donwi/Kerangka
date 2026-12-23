@@ -42,6 +42,9 @@ export interface Diagnostic {
 | `EXPRESSION_ERROR` | Expression violates AST node count limit or syntax rules |
 | `DECISION_INVALID` | A decision table has a hit policy, a key or a cell that no engine reads |
 | `SCHEDULE_INVALID` | A schedule has no cron expression that comes round, names nothing to run, or does not say on which records or with what input |
+| `POLICY_INVALID` | A policy has an unknown key or a condition that is none, or does not say on what event it runs or what it runs |
+| `QUERY_INVALID` | A query has an unknown key, reads from no entity, or has a `select` or an `orderBy` that is no list |
+| `UNKNOWN_ENTITY` | Reference to an entity that the model does not have |
 | `TIMEZONE_INVALID` | `meta.timezone` is no IANA time zone |
 | `UNKNOWN_TRANSITION` | The `onOverdue` of a task names no transition of its entity |
 

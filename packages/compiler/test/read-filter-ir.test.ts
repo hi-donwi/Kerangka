@@ -35,7 +35,7 @@ describe("a declared readFilter reaches the IR as a predicate", () => {
 
   it("is not a string, whatever the model says", () => {
     const kir = compileEntity({
-      fields: { id: "string!" },
+      fields: { id: "string!", status: "string" },
       readFilter: "status == 'open'"
     });
 

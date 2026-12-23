@@ -238,3 +238,28 @@ describe("Regression: a single-context policy still fires", () => {
     expect(engine.decide("approverRouting", { days: 2 }).matched).toBe(true);
   });
 });
+
+describe("the condition of a policy", () => {
+  const model = (when: string) => ({
+    kerangka: "0.1",
+    app: "shop",
+    entities: { Order: { fields: { id: "string!", status: "string" }, actions: { close: { then: [{ set: { status: "'closed'" } }] } } } },
+    events: { Paid: { order: "string!", amount: "decimal(12,2)" } },
+    policies: { close: { on: "Paid", when, run: "Order.close", target: "event.order" } },
+  });
+  const runs = (kir: unknown, amount: number) =>
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    loadEngine(kir as any).react({ type: "Paid", data: { order: "o-1", amount } }).invocations.length;
+
+  it.each([
+    ["compiled", (when: string) => compile(model(when) as never)],
+    ["not compiled", (when: string) => ({ ...model(when), kir: "0.1" })],
+  ])("decides whether it runs, in a model that was %s", (_, kir) => {
+    expect(runs(kir("event.amount > 100"), 1)).toBe(0);
+    expect(runs(kir("event.amount > 100"), 101)).toBe(1);
+  });
+
+  it("does not run a policy whose condition cannot be read", () => {
+    expect(runs({ ...model("event.amount >"), kir: "0.1" }, 101)).toBe(0);
+  });
+});

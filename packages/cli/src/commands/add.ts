@@ -3,8 +3,8 @@
  * Scaffolds bounded contexts, aggregates, actions, policies, queries, and views (PLAN.md §7.3, §7.9, §13).
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 
 export interface AddOptions {
@@ -294,6 +294,14 @@ function addPolicy(policyName: string, manifestPath?: string, options: AddOption
   return true;
 }
 
+/** The first entity of a manifest or of the `aggregates` beside it, or a name to replace when there is none. */
+function firstEntity(manifest: string, doc: Record<string, any>): string {
+  const aggregates = join(dirname(manifest), "aggregates");
+  const files = existsSync(aggregates) ? readdirSync(aggregates).sort() : [];
+  const named = files.map((file) => /^(\w+)\.kerangka\.(?:json|ya?ml)$/.exec(file)?.[1]).find(Boolean);
+  return Object.keys(doc.entities ?? {})[0] ?? named ?? "MainEntity";
+}
+
 function addQuery(queryName: string, manifestPath?: string, options: AddOptions = {}): boolean {
   const camelName = toCamelCase(queryName);
   const baseDir = manifestPath ? resolve(manifestPath, "..") : process.cwd();
@@ -309,9 +317,8 @@ function addQuery(queryName: string, manifestPath?: string, options: AddOptions 
   doc.queries = doc.queries ?? {};
 
   doc.queries[camelName] = {
-    entity: "MainEntity",
+    from: firstEntity(targetFile, doc),
     pageSize: 20,
-    filter: {},
   };
 
   writeConfigFile(targetFile, doc);

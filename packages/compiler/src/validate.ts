@@ -12,7 +12,7 @@
 import { compileExpression, getNextCronRun, isTimezone, K1_FUNCTIONS, K1_OPERATORS, K1_ROW_AGGREGATES, parseDuration } from "@kerangka/k1";
 import { pointer, suggestion } from "./diagnostics.js";
 import { COMPOSITE_TYPES, PRIMITIVE_TYPES } from "./shorthand.js";
-import { CompilerDiagnostic, EntityDefinition, FieldDefinition, KIRDocument } from "./types.js";
+import { CompilerDiagnostic, EntityDefinition, FieldDefinition, KIRDocument, QueryDefinition } from "./types.js";
 
 type CompiledEntity = KIRDocument["entities"][string];
 
@@ -48,10 +48,15 @@ export interface ValidationInput {
   origins: Record<string, EntityOrigins>;
   valueTypes: string[];
   decisions: Record<string, unknown>;
+  policies: Record<string, unknown>;
+  /** With `where` and `orderBy` in the form that a store evaluates. */
+  queries: Record<string, QueryDefinition>;
   schedules: Record<string, unknown>;
   timezone: string;
   /** Whether the records of every entity belong to a tenant. */
   multitenant: boolean;
+  /** The field that holds the tenant, which no entity has to declare. */
+  tenantField?: string;
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -74,7 +79,14 @@ const DECISION_KEYS: readonly string[] = [
 /** What a timer can run on any entity, besides the actions and transitions it declares. */
 const TIMER_OPERATIONS: readonly string[] = ["delete"];
 
-/** What a schedule can: it has no record of its own, so it can also create one. */
+/** What a store adds to a record besides those. */
+const STORED_FIELDS: readonly string[] = ["id", ...AUDIT_FIELDS, "version", "deleted", "deletedAt", "deletedBy"];
+
+const QUERY_KEYS: readonly string[] = ["from", "where", "select", "orderBy", "pageSize", "maxLimit"];
+
+const POLICY_KEYS: readonly string[] = ["on", "when", "run", "target", "with", "input"];
+
+/** What a schedule and a policy can: they have no record of their own, so they can also create one. */
 const SCHEDULE_OPERATIONS: readonly string[] = ["create", "delete"];
 
 const SCHEDULE_KEYS: readonly string[] = ["cron", "run", "action", "for", "input"];
@@ -117,6 +129,8 @@ export class ModelValidator {
     for (const [name, table] of Object.entries(this.model.decisions)) {
       this.checkDecision(name, table, pointer("decisions", name));
     }
+    this.checkQueries(this.model.queries);
+    this.checkPolicies(this.model.policies);
     if (!isTimezone(this.model.timezone)) {
       this.report({
         code: "TIMEZONE_INVALID",
@@ -153,6 +167,7 @@ export class ModelValidator {
       this.checkExpression(inv.assert, scope, `${origins.invariants[i] ?? at("invariants", i)}/assert`);
     });
 
+    this.checkCondition(entity.readFilter, name, entity, at("readFilter"));
     this.checkIndexes(name, entity);
     this.checkTasks(name, entity);
 
@@ -379,6 +394,79 @@ export class ModelValidator {
           hint: suggestion(String(task.onOverdue), operations, "transitions"),
         });
       }
+    }
+  }
+
+  /**
+   * The fields that a list is filtered by. One that is not there has no value in any record, so
+   * `!archivd` lets every record through.
+   */
+  private checkCondition(condition: unknown, entityName: string, entity: CompiledEntity, path: string): void {
+    if (!Array.isArray(condition)) return;
+    const [tag, ...operands] = condition as unknown[];
+    if (tag === "literal" || tag === "actor") return;
+    if (tag === "get") this.checkStoredField(operands[0] as string, entityName, entity, path);
+    else for (const operand of operands) this.checkCondition(operand, entityName, entity, path);
+  }
+
+  private checkStoredField(name: string, entityName: string, entity: CompiledEntity, path: string): void {
+    const [root = ""] = String(name).split(".");
+    if (root in entity.fields || root === entity.key || root === this.model.tenantField || STORED_FIELDS.includes(root)) return;
+    this.unknownField(root, { label: entityName, fields: entity.fields }, path);
+  }
+
+  private checkQueries(queries: Record<string, QueryDefinition>): void {
+    for (const [name, query] of Object.entries(queries)) {
+      const path = (...rest: string[]) => pointer("queries", name, ...rest);
+      const invalid = (message: string, at: string, hint: string) => this.report({ code: "QUERY_INVALID", message, path: at, hint });
+      for (const key of Object.keys(query)) {
+        if (!QUERY_KEYS.includes(key)) invalid(`'${key}' is no part of a query.`, path(key), suggestion(key, QUERY_KEYS, "keys"));
+      }
+      if (typeof query.from !== "string") {
+        invalid(`The query '${name}' reads from no entity.`, path(), 'Write "from": "Invoice".');
+        continue;
+      }
+      const entity = this.model.entities[query.from];
+      if (!entity) {
+        this.report({
+          code: "UNKNOWN_ENTITY",
+          message: `'${query.from}' is no entity of the model.`,
+          path: path("from"),
+          hint: suggestion(query.from, this.entityNames, "entities"),
+        });
+        continue;
+      }
+      for (const key of ["select", "orderBy"] as const) {
+        if (query[key] !== undefined && !Array.isArray(query[key])) invalid(`'${key}' is a list of fields.`, path(key), `Write "${key}": ["name"].`);
+      }
+      this.checkCondition(query.where, query.from, entity, path("where"));
+      for (const field of [query.select ?? []].flat()) this.checkStoredField(field, query.from, entity, path("select"));
+      if (!Array.isArray(query.orderBy)) continue;
+      for (const order of query.orderBy) this.checkStoredField((order as { field: string }).field, query.from, entity, path("orderBy"));
+    }
+  }
+
+  /**
+   * A policy that hears of nothing, runs nothing or decides by a name that is not there would pass without a
+   * word. Whether the operation it runs is in the model is for `kerangka verify` to say.
+   */
+  private checkPolicies(policies: Record<string, unknown>): void {
+    const scope: Scope = {
+      label: "a policy, which reads `event`",
+      fields: { event: { type: "json", required: true }, eventMetadata: { type: "json", required: true } },
+    };
+    for (const [name, policy] of Object.entries(policies)) {
+      if (!isObject(policy)) continue;
+      const path = (...rest: string[]) => pointer("policies", name, ...rest);
+      const invalid = (message: string, at: string, hint: string) => this.report({ code: "POLICY_INVALID", message, path: at, hint });
+      for (const key of Object.keys(policy)) {
+        if (!POLICY_KEYS.includes(key)) invalid(`'${key}' is no part of a policy.`, path(key), suggestion(key, POLICY_KEYS, "keys"));
+      }
+      if (typeof policy.on !== "string") invalid(`The policy '${name}' names no event.`, path(), 'Write "on": "InvoicePaid".');
+      if (typeof policy.run !== "string") invalid(`The policy '${name}' runs nothing.`, path(), 'Write "run": "Order.markPaid".');
+      if (policy.when === undefined) continue;
+      if (isObject(policy.when)) this.checkExpression(policy.when, scope, path("when"));
+      else invalid("`when` must be a condition.", path("when"), 'Write "when": "event.amount > 100".');
     }
   }
 

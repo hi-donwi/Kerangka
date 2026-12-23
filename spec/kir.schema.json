@@ -1,12 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://kerangka.org/spec/0.1/kir.schema.json",
+  "$id": "https://kerangka.dev/spec/kir.schema.json",
   "title": "Kerangka Intermediate Representation (KIR) Schema v0.1",
   "description": "The canonical, typed, fully-resolved Intermediate Representation consumed by all Kerangka runtime engines.",
   "type": "object",
   "required": ["kir", "app", "entities"],
   "additionalProperties": false,
   "properties": {
+    "$schema": { "type": "string" },
     "kir": {
       "type": "string",
       "const": "0.1",
@@ -14,16 +15,19 @@
     },
     "app": {
       "type": "string",
-      "pattern": "^[a-z][a-z0-9-]*$",
-      "description": "Unique identifier for the application (kebab-case)."
+      "minLength": 1,
+      "description": "Unique identifier for the application, in kebab-case by convention."
     },
     "meta": {
       "type": "object",
       "properties": {
         "title": { "type": "string" },
         "description": { "type": "string" },
-        "timezone": { "type": "string", "default": "UTC" },
-        "locale": { "type": "string", "default": "en" }
+        "version": { "type": "string", "description": "The version of the application." },
+        "timezone": { "type": "string", "default": "UTC", "description": "A name of the IANA database, such as Asia/Jakarta." },
+        "locale": { "type": "string", "default": "en" },
+        "compiledAt": { "type": "string", "description": "An RFC 3339 date and time." },
+        "compilerVersion": { "type": "string" }
       },
       "additionalProperties": false
     },
@@ -35,7 +39,7 @@
     },
     "multitenancy": {
       "type": "object",
-      "required": ["strategy", "field"],
+      "required": ["strategy"],
       "additionalProperties": false,
       "properties": {
         "strategy": {
@@ -45,8 +49,19 @@
         "field": {
           "type": "string",
           "default": "tenantId"
-        }
+        },
+        "header": { "type": "string" },
+        "claim": { "type": "string" }
       }
+    },
+    "packages": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "types": {
+      "type": "object",
+      "description": "Value types, by the name a field gives as its type.",
+      "additionalProperties": { "type": ["string", "object"] }
     },
     "entities": {
       "type": "object",
@@ -89,6 +104,31 @@
       "additionalProperties": {
         "$ref": "#/$defs/extension"
       }
+    },
+    "views": {
+      "type": "object",
+      "additionalProperties": { "type": "object" }
+    },
+    "navigation": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          { "type": "string" },
+          {
+            "type": "object",
+            "required": ["view"],
+            "additionalProperties": false,
+            "properties": {
+              "view": { "type": "string" },
+              "roles": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        ]
+      }
+    },
+    "examples": {
+      "type": "array",
+      "items": { "type": "object" }
     }
   },
   "$defs": {
@@ -126,6 +166,17 @@
         }
       ]
     },
+    "condition": {
+      "description": "What a list is filtered by: a comparison of two values, or conditions joined by `and`, `or` and `not`. A value is a field `[\"get\", name]`, an attribute of the actor `[\"actor\", name]`, `[\"literal\", value]` or `[\"now\"]`.",
+      "oneOf": [
+        { "type": "boolean" },
+        {
+          "type": "array",
+          "minItems": 2,
+          "prefixItems": [{ "enum": ["and", "or", "not", "get", "is_null", "==", "!=", "<>", "<", "<=", ">", ">=", "in"] }]
+        }
+      ]
+    },
     "entity": {
       "type": "object",
       "required": ["fields"],
@@ -145,22 +196,11 @@
             "required": ["fields"],
             "additionalProperties": false,
             "properties": {
-              "fields": {
-                "type": "array",
-                "minItems": 1,
-                "items": {
-                  "type": "object",
-                  "required": ["field", "direction"],
-                  "additionalProperties": false,
-                  "properties": {
-                    "field": { "type": "string" },
-                    "direction": { "enum": ["asc", "desc"] }
-                  }
-                }
-              }
+              "fields": { "$ref": "#/$defs/order", "minItems": 1 }
             }
           }
         },
+        "readFilter": { "$ref": "#/$defs/condition" },
         "rules": {
           "type": "array",
           "items": { "$ref": "#/$defs/rule" }
@@ -183,19 +223,24 @@
     },
     "field": {
       "type": "object",
-      "required": ["type", "required"],
+      "required": ["type"],
       "additionalProperties": false,
       "properties": {
         "type": {
           "type": "string",
-          "enum": [
-            "string", "int", "decimal", "bool", "date", "instant", "uuid", "email", "enum", "object", "list", "ref"
+          "description": "A scalar type, `enum`, `list`, `ref`, or the name of a value type in `types`.",
+          "examples": [
+            "string", "text", "int", "decimal", "float", "bool", "date", "time", "datetime", "instant", "uuid", "email", "url", "json",
+            "enum", "list", "ref"
           ]
         },
         "required": { "type": "boolean", "default": true },
         "default": {},
         "unique": { "type": "boolean", "default": false },
+        "min": { "type": "number", "description": "The least value, or the least size of a text or a list." },
+        "max": { "type": "number", "description": "The greatest value, or the greatest size of a text or a list." },
         "immutable": { "type": "boolean", "default": false },
+        "system": { "type": "boolean", "default": false, "description": "Set by the engine, never by a caller." },
         "sensitive": { "type": "boolean", "default": false },
         "personal": { "type": "boolean", "default": false },
         "renamedFrom": { "type": "string" },
@@ -207,10 +252,11 @@
           "items": { "type": "string" },
           "description": "Allowed string values for enum types."
         },
-        "item": {
+        "element": {
           "$ref": "#/$defs/field",
-          "description": "Item type for list collections."
+          "description": "What a list holds. Its type is `ref` for the rows of an embedded entity."
         },
+        "description": { "type": "string" },
         "compute": {
           "$ref": "#/$defs/expression",
           "description": "Deterministic computation expression."
@@ -225,7 +271,23 @@
         "id": { "type": "string" },
         "field": { "type": "string" },
         "check": { "$ref": "#/$defs/expression" },
-        "message": { "type": "string" }
+        "message": { "type": "string" },
+        "effectiveDate": { "type": "string", "description": "The field that says which version applies." },
+        "versions": {
+          "type": "array",
+          "description": "The check of each period, for a rule that changes with time.",
+          "items": {
+            "type": "object",
+            "required": ["validFrom", "check"],
+            "additionalProperties": false,
+            "properties": {
+              "validFrom": { "type": "string" },
+              "validTo": { "type": "string" },
+              "check": { "$ref": "#/$defs/expression" },
+              "message": { "type": "string" }
+            }
+          }
+        }
       }
     },
     "invariant": {
@@ -241,11 +303,11 @@
     },
     "permissions": {
       "type": "object",
+      "description": "The roles that may do an operation, as a list or with a condition for each.",
       "additionalProperties": {
         "oneOf": [
           { "type": "array", "items": { "type": "string" } },
-          { "type": "boolean" },
-          { "$ref": "#/$defs/expression" }
+          { "type": "object", "additionalProperties": { "type": ["boolean", "string"] } }
         ]
       }
     },
@@ -255,11 +317,14 @@
       "additionalProperties": false,
       "properties": {
         "field": { "type": "string" },
+        "states": { "type": "array", "items": { "type": "string" } },
+        "initial": { "type": "string" },
+        "terminal": { "type": "array", "items": { "type": "string" } },
         "tasks": {
           "type": "object",
           "additionalProperties": {
             "type": "object",
-            "required": ["state", "actions"],
+            "required": ["state"],
             "additionalProperties": false,
             "properties": {
               "state": { "type": "string" },
@@ -289,6 +354,18 @@
               "then": {
                 "type": "array",
                 "items": { "type": "object" }
+              },
+              "emit": { "$ref": "#/$defs/emit" },
+              "after": { "type": "string", "description": "An ISO 8601 duration, such as PT1H." },
+              "timer": {
+                "oneOf": [
+                  { "type": "string" },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": { "after": { "type": "string" }, "at": { "type": "string" } }
+                  }
+                ]
               }
             }
           }
@@ -306,6 +383,7 @@
         },
         "when": { "$ref": "#/$defs/expression" },
         "run": { "type": "object" },
+        "emit": { "$ref": "#/$defs/emit" },
         "do": {
           "type": "array",
           "items": { "type": "object" }
@@ -316,9 +394,28 @@
         }
       }
     },
+    "emit": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          { "type": "string" },
+          {
+            "type": "object",
+            "anyOf": [{ "required": ["event"] }, { "required": ["name"] }],
+            "properties": { "event": { "type": "string" }, "name": { "type": "string" }, "data": {} }
+          }
+        ]
+      }
+    },
     "event": {
       "type": "object",
-      "additionalProperties": { "$ref": "#/$defs/field" }
+      "description": "The payload: a field for each name, as text such as `ref(Invoice)!` or as an object.",
+      "additionalProperties": {
+        "oneOf": [
+          { "type": "string" },
+          { "type": "object", "required": ["type"], "properties": { "type": { "type": "string" } } }
+        ]
+      }
     },
     "policy": {
       "type": "object",
@@ -329,7 +426,8 @@
         "when": { "$ref": "#/$defs/expression" },
         "run": { "type": "string" },
         "target": { "type": "string" },
-        "with": { "type": "object" }
+        "with": { "type": "object" },
+        "input": { "type": "object", "description": "An older name of `with`." }
       }
     },
     "query": {
@@ -338,16 +436,26 @@
       "additionalProperties": false,
       "properties": {
         "from": { "type": "string" },
-        "where": { "$ref": "#/$defs/expression" },
-        "orderBy": {
-          "type": "array",
-          "items": { "type": "string" }
-        },
+        "where": { "$ref": "#/$defs/condition" },
+        "orderBy": { "$ref": "#/$defs/order" },
         "select": {
           "type": "array",
           "items": { "type": "string" }
         },
-        "pageSize": { "type": "integer", "default": 20 }
+        "pageSize": { "type": "integer", "default": 20 },
+        "maxLimit": { "type": "integer", "default": 100, "description": "The largest page that a caller may ask for." }
+      }
+    },
+    "order": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["field", "direction"],
+        "additionalProperties": false,
+        "properties": {
+          "field": { "type": "string" },
+          "direction": { "enum": ["asc", "desc"] }
+        }
       }
     },
     "decisionTable": {
@@ -432,7 +540,6 @@
     },
     "extension": {
       "type": "object",
-      "additionalProperties": false,
       "properties": {
         "connector": { "type": "string" },
         "input": { "type": "object" },

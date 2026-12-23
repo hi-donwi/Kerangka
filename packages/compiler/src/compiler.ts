@@ -213,6 +213,13 @@ export class Compiler {
       compiledEntities[entityName] = this.compileEntity(entityName, inlined.entity, inlined.origins);
     }
 
+    const policies = this.compilePolicies(doc.policies);
+
+    const queries: Record<string, QueryDefinition> = {};
+    for (const [queryName, query] of Object.entries(doc.queries ?? {})) {
+      queries[queryName] = this.normalizeQuery(query as QueryDefinition, pointer("queries", queryName));
+    }
+
     // 2. Resolve every name: types, references, fields, functions, states
     new ModelValidator(
       {
@@ -221,40 +228,15 @@ export class Compiler {
         origins,
         valueTypes: Object.keys(allTypes),
         decisions: doc.decisions ?? {},
+        policies: policies ?? {},
+        queries,
         schedules: doc.schedules ?? {},
         timezone: doc.meta?.timezone ?? "UTC",
         multitenant: doc.multitenancy !== undefined,
+        tenantField: doc.multitenancy && (doc.multitenancy.field ?? "tenantId"),
       },
       (diagnostic) => this.addError(diagnostic.code, diagnostic.message, diagnostic.path, diagnostic.hint)
     ).validate();
-
-    if (this.hasErrors()) {
-      this.attachPositions(text);
-      throw new CompilerError(
-        `Compilation failed with ${this.diagnostics.length} diagnostic error(s)`,
-        [...this.diagnostics]
-      );
-    }
-
-    // Named queries: top-level plus per-entity, with orderBy strings normalized.
-    const allQueries: Record<string, QueryDefinition> = {};
-    for (const [queryName, query] of Object.entries(doc.queries ?? {})) {
-      allQueries[queryName] = this.normalizeQuery(query as QueryDefinition, pointer("queries", queryName));
-    }
-    for (const entity of Object.values(compiledEntities)) {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const entityQueries = (entity as any).queries as Record<string, QueryDefinition> | undefined;
-      if (entityQueries) {
-        for (const [queryName, query] of Object.entries(entityQueries)) {
-          if (!allQueries[queryName]) {
-            const normalized = this.normalizeQuery({ ...query, from: query.from ?? "?" }, pointer("queries", queryName));
-            normalized.from = query.from || (entity.key !== undefined ? "?" : "?");
-            normalized.from = (query as QueryDefinition).from || Object.keys(compiledEntities).find((e) => compiledEntities[e] === entity) || "";
-            allQueries[queryName] = normalized;
-          }
-        }
-      }
-    }
 
     if (this.hasErrors()) {
       this.attachPositions(text);
@@ -283,9 +265,9 @@ export class Compiler {
       ...(doc.packages ? { packages: doc.packages } : {}),
       ...(Object.keys(allTypes).length > 0 ? { types: allTypes } : {}),
       entities: compiledEntities,
-      ...(Object.keys(allQueries).length > 0 ? { queries: allQueries } : {}),
+      ...(Object.keys(queries).length > 0 ? { queries } : {}),
       ...(doc.events ? { events: doc.events } : {}),
-      ...(doc.policies ? { policies: doc.policies } : {}),
+      ...(policies ? { policies } : {}),
       ...(doc.decisions ? { decisions: doc.decisions } : {}),
       ...(doc.schedules ? { schedules: doc.schedules } : {}),
       ...(doc.extensions ? { extensions: doc.extensions } : {}),
@@ -295,6 +277,18 @@ export class Compiler {
     };
 
     return kir;
+  }
+
+  /** The policies, with the condition of each parsed. */
+  private compilePolicies(policies: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
+    if (!policies) return undefined;
+    const compiled = Object.entries(policies).map(([name, policy]) => {
+      const when = (policy as { when?: unknown } | null)?.when;
+      if (typeof when !== "string") return [name, policy];
+      const parsed = this.compileCheck(when, pointer("policies", name, "when"), `policy '${name}'`);
+      return [name, { ...(policy as object), when: parsed }];
+    });
+    return Object.fromEntries(compiled) as Record<string, unknown>;
   }
 
   private normalizeQuery(query: QueryDefinition, at: string): QueryDefinition {
@@ -322,7 +316,7 @@ export class Compiler {
       );
     }
     let orderBy: QueryOrderBy[] | undefined;
-    if (query.orderBy) {
+    if (Array.isArray(query.orderBy)) {
       orderBy = query.orderBy.map((entry) => (typeof entry === "string" ? parseOrderBy(entry) : entry));
     }
     return {

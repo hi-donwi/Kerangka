@@ -98,6 +98,10 @@ describe("Kerangka CLI Scaffolding Commands (init and add)", () => {
 
       // 5. Add query
       expect(addCommand("query", "getInvoices", { context: "billing" })).toBe(true);
+      expect(JSON.parse(fs.readFileSync(path.join(wsDir, "contexts/billing/context.kerangka.json"), "utf-8")).queries.getInvoices).toEqual({
+        from: "Invoice",
+        pageSize: 20,
+      });
 
       // 6. Add view
       expect(addCommand("view", "invoice-list", { context: "billing" })).toBe(true);
