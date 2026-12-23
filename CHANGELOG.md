@@ -102,6 +102,12 @@ All notable changes to this project are documented here. The format follows
   `addDuration`, timers and schedules took any text that JavaScript takes: `"10"` was a month,
   `2026-02-30` became March 2, and a time without an offset depended on the timezone of the server. Such a
   text now fails with `INVALID_DATE`, and a time without an offset is UTC.
+- **The app host and Studio run on `uidl-runtime` 0.3.0.** Kerangka bundles the runtime, so a project
+  gets it with this release. A document that reads `$data.<source>.error` now sees the code and the
+  message of a failure of the server, such as `forbidden` or `not_found`; every one of them was
+  `server`. `@kerangka/uidl-projector` asks for `^0.3.0`.
+- **`DataErrorCode` of `@kerangka/uidl` has two more values**, `unauthorized` and `rate_limited`, as in
+  the runtime. A `switch` or a `Record` in your code that lists every code must add them.
 - **A list costs what it returns.** SQLite and PostgreSQL answer a page and its total themselves when
   they can evaluate the whole condition, read filters included. Over HTTP on 50,000 SQLite records, a
   page with a condition a third of them meet went from 6 to 416 requests per second, a page behind a
@@ -190,6 +196,11 @@ All notable changes to this project are documented here. The format follows
 - **A scaffolded Go backend compiles.** It had two packages in one folder.
 - **The specification names the error codes that engines use**, such as `PERMISSION_DENIED` and
   `INVALID_STATE_TRANSITION`, and lists those of expressions.
+- **The data adapter tells a missing sign-in and a rate limit from a wrong input.** `@kerangka/uidl` gave
+  a `401`, a `412` and a `429` the code `validation`. They are now `unauthorized`, `conflict` and
+  `rate_limited`. A server of Kerangka sends none of the three itself: they come from what you put in
+  front of it, such as a sign-in check, a proxy or a rate limiter. A code of Kerangka in the body still
+  decides over the status.
 - **`record.<field>` inside `sum` and `avg` reaches the outer record.** `sum(lines, qty * record.rate)`
   passed `kerangka check` and then came to `0`, since `record` was the row. A bare name is now a name of
   the row alone: one that the row lacks is null, and never the field of that name on the record. A field
