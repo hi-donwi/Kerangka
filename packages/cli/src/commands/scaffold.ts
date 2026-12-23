@@ -21,6 +21,10 @@ export type BackendStack = "go" | "python" | "rust" | "node";
 export type FrontendStack = "react" | "flutter";
 export type DatabaseDialect = "sqlite" | "postgres";
 
+/** Kept equal to what this repository uses itself; `scaffold-stacks.test.ts` checks that. */
+const UIDL_RUNTIME_RANGE = "^0.3.0";
+const HONO_RANGE = "^4.13.26";
+
 export interface ScaffoldOptions {
   name?: string;
   output?: string;
@@ -199,13 +203,17 @@ async fn main() {
           {
             name: `${kir.app}-backend`,
             version: "0.1.0",
+            private: true,
             type: "module",
             scripts: {
               dev: "tsx server.ts"
             },
             dependencies: {
-              "@kerangka/server": "workspace:*",
-              "@kerangka/adapter-hono": "workspace:*"
+              "@hono/node-server": "^2.1.13",
+              "hono": HONO_RANGE
+            },
+            devDependencies: {
+              "tsx": "^4.23.16"
             }
           },
           null,
@@ -215,18 +223,35 @@ async fn main() {
       );
       fs.writeFileSync(
         path.join(backendDir, "server.ts"),
-        `import { Hono } from "hono";
+        `import { serve } from "@hono/node-server";
+import { Hono } from "hono";
 
 const app = new Hono();
 app.get("/api/health", (c) => c.json({ status: "ok", backend: "node" }));
 
-export default app;
+serve({ fetch: app.fetch, port: 8080 }, () => {
+  console.log("Kerangka Node backend listening on :8080");
+});
 `,
         "utf-8"
       );
       break;
     }
   }
+}
+
+/** A Dart package name holds lowercase letters, digits and underscores, and starts with a letter. */
+function dartPackageName(app: string): string {
+  const name = app.toLowerCase().replace(/[^a-z0-9_]+/g, "_");
+  return /^[a-z]/.test(name) ? name : `app_${name}`;
+}
+
+/** The screen a new frontend opens on: the first that needs no record, which a form does. */
+function firstScreen(documents: Record<string, { route?: string }>): string {
+  const ids = Object.keys(documents);
+  const id = ids.find((candidate) => !documents[candidate]!.route?.includes(":")) ?? ids[0];
+  if (id === undefined) throw new Error("the model has no list or form, so there is no screen for a frontend");
+  return id;
 }
 
 export function scaffoldFrontend(targetDir: string, kir: any, frontend: FrontendStack): void {
@@ -237,6 +262,7 @@ export function scaffoldFrontend(targetDir: string, kir: any, frontend: Frontend
   const screensDir = path.join(frontendDir, "screens");
   fs.mkdirSync(screensDir, { recursive: true });
   const uidlDocs = generateUIDL(kir);
+  const screen = firstScreen(uidlDocs);
   for (const refused of UIDLGenerator.refusedDashboards(kir)) {
     console.error(refused.message);
   }
@@ -254,10 +280,21 @@ export function scaffoldFrontend(targetDir: string, kir: any, frontend: Frontend
           name: `${kir.app}-frontend`,
           version: "0.1.0",
           private: true,
+          type: "module",
+          scripts: {
+            dev: "vite",
+            build: "tsc && vite build"
+          },
           dependencies: {
-            "react": "^18.3.1",
-            "react-dom": "^18.3.1",
-            "@hi-donwi/uidl-runtime": "^0.1.0"
+            "react": "^19.3.0",
+            "react-dom": "^19.3.0",
+            "uidl-runtime": UIDL_RUNTIME_RANGE
+          },
+          devDependencies: {
+            "@types/react": "^19.3.0",
+            "@types/react-dom": "^19.3.0",
+            "typescript": "^5.8.2",
+            "vite": "^8.3.7"
           }
         },
         null,
@@ -266,17 +303,68 @@ export function scaffoldFrontend(targetDir: string, kir: any, frontend: Frontend
       "utf-8"
     );
     fs.writeFileSync(
-      path.join(srcDir, "App.tsx"),
-      `import React from "react";
-import { UIDocumentRenderer } from "@hi-donwi/uidl-runtime";
-import taskListScreen from "../screens/task-list.uidl.json";
+      path.join(frontendDir, "tsconfig.json"),
+      JSON.stringify(
+        {
+          compilerOptions: {
+            target: "ES2022",
+            lib: ["ES2022", "DOM", "DOM.Iterable"],
+            module: "ESNext",
+            moduleResolution: "Bundler",
+            jsx: "react-jsx",
+            types: ["vite/client"],
+            resolveJsonModule: true,
+            skipLibCheck: true,
+            strict: true,
+            noEmit: true
+          },
+          include: ["src"]
+        },
+        null,
+        2
+      ) + "\n",
+      "utf-8"
+    );
+    fs.writeFileSync(
+      path.join(frontendDir, "index.html"),
+      `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>${kir.app}</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+`,
+      "utf-8"
+    );
+    fs.writeFileSync(
+      path.join(srcDir, "main.tsx"),
+      `import { createRoot } from "react-dom/client";
+import "uidl-runtime/style.css";
+import { App } from "./App";
 
+createRoot(document.getElementById("root")!).render(<App />);
+`,
+      "utf-8"
+    );
+    fs.writeFileSync(
+      path.join(srcDir, "App.tsx"),
+      `import { UIDocumentRenderer, createInMemoryAdapter, type UIDLDocument } from "uidl-runtime";
+import screen from "../screens/${screen}.uidl.json";
+
+// No records yet: this adapter keeps them in the page. Pass a \`DataAdapter\` that calls your
+// backend to show its records, such as \`createHttpAdapter\` of \`uidl-runtime\`.
+const dataAdapter = createInMemoryAdapter();
+
+// One screen. \`onRouteChange\` is told when a button leads to another, and \`commandHandler\` when a
+// form is saved. Pass both to go further.
 export function App() {
-  return (
-    <div className="app-container">
-      <UIDocumentRenderer document={taskListScreen as any} />
-    </div>
-  );
+  return <UIDocumentRenderer document={screen as unknown as UIDLDocument} dataAdapter={dataAdapter} />;
 }
 `,
       "utf-8"
@@ -286,7 +374,7 @@ export function App() {
     // Flutter
     fs.writeFileSync(
       path.join(frontendDir, "pubspec.yaml"),
-      `name: ${kir.app}_frontend
+      `name: ${dartPackageName(kir.app)}_frontend
 description: UIDL Flutter Application
 version: 0.1.0
 
@@ -296,7 +384,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  uidl_flutter: ^0.1.4
+  uidl_flutter: ^0.3.0
 
 flutter:
   assets:
@@ -316,15 +404,19 @@ flutter:
     fs.writeFileSync(
       path.join(libDir, "main.dart"),
       `import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:uidl_flutter/uidl_flutter.dart';
-import 'models.dart';
 
-void main() {
-  runApp(const PolyglotApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final screen = await rootBundle.loadString('screens/${screen}.uidl.json');
+  runApp(PolyglotApp(screen: UidlParser.parse(screen)));
 }
 
 class PolyglotApp extends StatelessWidget {
-  const PolyglotApp({super.key});
+  const PolyglotApp({super.key, required this.screen});
+
+  final UidlDocument screen;
 
   @override
   Widget build(BuildContext context) {
@@ -334,9 +426,14 @@ class PolyglotApp extends StatelessWidget {
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepPurple),
         useMaterial3: true,
       ),
-      home: const Scaffold(
+      home: Scaffold(
         body: SafeArea(
-          child: UIDLScreen(assetPath: 'screens/task-list.uidl.json'),
+          child: UidlRenderer(
+            document: screen,
+            // No records yet: return those of your backend here. \`onNavigate\` is told when a button
+            // leads to another screen, and \`onCommand\` when a form is saved.
+            onQuery: (target, params) async => const [],
+          ),
         ),
       ),
     );
@@ -347,6 +444,17 @@ class PolyglotApp extends StatelessWidget {
     );
   }
 }
+
+const START: Record<BackendStack | FrontendStack, string> = {
+  node: "- Backend: `npm install`, then `npm run dev` in `backend/`. It listens on port 8080.",
+  go: "- Backend: `go mod tidy`, then `go run .` in `backend/`. It listens on port 8080.",
+  python: "- Backend: `pip install -r requirements.txt`, then `uvicorn main:app --port 8080` in `backend/`.",
+  rust: "- Backend: `cargo run` in `backend/`. It listens on port 8080.",
+  react: "- Frontend: `npm install`, then `npm run dev` in `frontend/`. `src/App.tsx` says where your records go.",
+  flutter:
+    "- Frontend: `flutter create .` once for the folders of your platforms, then `flutter run` in " +
+    "`frontend/`. `lib/main.dart` says where your records go."
+};
 
 function writeRootReadme(
   targetDir: string,
@@ -366,6 +474,11 @@ It uses a **Single Source of Truth** architecture powered by **Kerangka** and **
 - **Backend Stack**: \`${backend.toUpperCase()}\` (\`backend/\`).
 - **Frontend Stack**: \`${frontend.toUpperCase()}\` (\`frontend/\`) driven by **UIDL JSON Screens** (\`frontend/screens/\`).
 - **Database**: \`${db.toUpperCase()}\` (\`docker-compose.yml\`).
+
+## Start It
+
+${START[backend]}
+${START[frontend]}
 
 ## Stack Switcher Guide
 

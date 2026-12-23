@@ -7,7 +7,11 @@
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "module": "ESNext",
     "moduleResolution": "Bundler",
-    "types": ["vite/client", "node"]
+    "types": ["vite/client", "node"],
+    "baseUrl": ".",
+    "paths": {
+      "@kerangka/k1": ["../../packages/k1/src/index.ts"]
+    }
   },
   "include": ["src/**/*", "vite.config.ts"]
 }
