@@ -13,6 +13,7 @@
 import { FieldDefinition, KIRDocument } from "../types.js";
 import {
   DDLGenerator,
+  declaredIndexes,
   formatSqlDefault,
   isSqlExpressionDefault,
   quoteIdentifier,
@@ -573,7 +574,35 @@ export class DBMigrationDiffer {
         }
       }
 
-      // C. Dropped Columns (Contract phase - Destructive)
+      // C. Declared indexes. One that goes is dropped before the columns are: SQLite keeps a column that is indexed.
+      const oldIndexes = declaredIndexes(this.oldKir, entityName);
+      const newIndexes = declaredIndexes(this.newKir, entityName);
+      for (const [name, sql] of newIndexes) {
+        if (oldIndexes.has(name)) continue;
+        allSteps.push({
+          type: "create_index",
+          table: tableName,
+          destructive: false,
+          phase: "expand",
+          sql: isPg
+            ? `-- Writes to '${tableName}' wait until it is built. For a large table, run it by itself as CREATE INDEX CONCURRENTLY.\n${sql}`
+            : sql,
+          description: `Create index '${name}' on '${tableName}'`,
+        });
+      }
+      for (const name of oldIndexes.keys()) {
+        if (newIndexes.has(name)) continue;
+        allSteps.push({
+          type: "drop_index",
+          table: tableName,
+          destructive: false,
+          phase: "contract",
+          sql: `DROP INDEX IF EXISTS ${quoteIdentifier(name)};`,
+          description: `Drop index '${name}' on '${tableName}'`,
+        });
+      }
+
+      // D. Dropped Columns (Contract phase - Destructive)
       for (const [oldFieldName, oldField] of Object.entries(oldFields)) {
         if (handledOldFields.has(oldFieldName) || newFields[oldFieldName]) continue;
 
@@ -582,17 +611,7 @@ export class DBMigrationDiffer {
           ? `ALTER TABLE ${quoteIdentifier(tableName)} DROP COLUMN IF EXISTS ${quoteIdentifier(colName)} CASCADE;`
           : `ALTER TABLE ${quoteIdentifier(tableName)} DROP COLUMN ${quoteIdentifier(colName)};`;
 
-        allSteps.push({
-          type: "drop_column",
-          table: tableName,
-          column: colName,
-          destructive: true,
-          phase: "contract",
-          sql: dropColSql,
-          description: `Drop column '${colName}' from table '${tableName}'`,
-        });
-
-        // The foreign-key index on a dropped reference column goes with it.
+        // The foreign-key index on a dropped reference column goes before it: SQLite keeps a column that is indexed.
         if (oldField.type === "ref" && oldField.target) {
           const idxName = `idx_${tableName}_${colName}`;
           allSteps.push({
@@ -605,9 +624,18 @@ export class DBMigrationDiffer {
             description: `Drop index '${idxName}' for removed reference column '${colName}' on '${tableName}'`,
           });
         }
+        allSteps.push({
+          type: "drop_column",
+          table: tableName,
+          column: colName,
+          destructive: true,
+          phase: "contract",
+          sql: dropColSql,
+          description: `Drop column '${colName}' from table '${tableName}'`,
+        });
       }
 
-      // D. Modified Columns
+      // E. Modified Columns
       for (const [fieldName, oldField] of Object.entries(oldFields)) {
         const newField = newFields[fieldName];
         if (!newField || handledOldFields.has(fieldName)) continue;

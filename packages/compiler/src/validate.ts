@@ -28,6 +28,9 @@ export type Report = (diagnostic: Omit<CompilerDiagnostic, "severity">) => void;
 /** Roots that are always available and not checked further (PLAN.md section 5.5). */
 const OPEN_ROOTS = new Set(["actor", "uses", "ctx"]);
 
+/** What every table has besides the fields of its entity. */
+const AUDIT_FIELDS: readonly string[] = ["createdAt", "updatedAt", "createdBy", "updatedBy"];
+
 interface Scope {
   /** How the scope is named in messages, e.g. "Invoice" or "Line (a row of Invoice.lines)". */
   label: string;
@@ -107,6 +110,8 @@ export class ModelValidator {
     (entity.invariants ?? []).forEach((inv, i) => {
       this.checkExpression(inv.assert, scope, `${origins.invariants[i] ?? at("invariants", i)}/assert`);
     });
+
+    this.checkIndexes(name, entity);
 
     for (const [actionName, action] of Object.entries(entity.actions ?? {})) {
       const inputFields = action.input ?? {};
@@ -397,6 +402,50 @@ export class ModelValidator {
       path,
       hint: suggestion(name, Object.keys(scope.fields), `fields of ${scope.label}`),
     });
+  }
+
+  /**
+   * An index has to be one the database can build and a list can use. One that repeats an index the
+   * table has anyway would cost every write and speed up no read.
+   */
+  private checkIndexes(entityName: string, entity: CompiledEntity): void {
+    const seen = new Set<string>();
+    entity.indexes?.forEach(({ fields }, position) => {
+      const path = pointer("entities", entityName, "indexes", position);
+      const refuse = (message: string, hint: string) => this.report({ code: "INDEX_INVALID", message, path, hint });
+      if (entity.embedded) {
+        refuse(`${entityName} is embedded, so it has no table to index`, "Index a field of the entity that holds it.");
+        return;
+      }
+      const names = fields.map(({ field }) => field);
+      for (const name of names) {
+        const field = entity.fields[name];
+        const why = field && this.notIndexable(field);
+        if (why) refuse(`'${name}' of ${entityName} cannot be indexed: ${why}`, "Index the fields that lists are filtered and sorted by.");
+        else if (!field && name !== entity.key && !AUDIT_FIELDS.includes(name)) {
+          this.unknownField(name, { label: entityName, fields: entity.fields }, path);
+        }
+      }
+      if (new Set(names).size < names.length) refuse(`An index of ${entityName} names a field twice`, "Name each field once.");
+
+      const [only] = names;
+      const field = entity.fields[only!];
+      const reason = only === entity.key ? "the key" : field?.unique ? "unique" : field?.type === "ref" ? "a reference" : undefined;
+      if (names.length === 1 && reason) {
+        refuse(`'${only}' of ${entityName} has an index already, because it is ${reason}`, "Remove this index.");
+      }
+      const written = JSON.stringify(fields);
+      if (seen.has(written)) refuse(`${entityName} declares the same index twice`, "Remove one of them.");
+      seen.add(written);
+    });
+  }
+
+  private notIndexable(field: FieldDefinition): string | undefined {
+    if (field.type === "text") return "a long text does not fit into an index";
+    if (field.type === "json" || field.type === "list" || (field.type === "ref" && this.model.entities[field.target ?? ""]?.embedded)) {
+      return "it holds a document, not a value";
+    }
+    return undefined;
   }
 
   /**

@@ -137,6 +137,30 @@
           "type": "object",
           "additionalProperties": { "$ref": "#/$defs/field" }
         },
+        "indexes": {
+          "type": "array",
+          "description": "Indexes of the entity's table, each over its fields in the order given.",
+          "items": {
+            "type": "object",
+            "required": ["fields"],
+            "additionalProperties": false,
+            "properties": {
+              "fields": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "required": ["field", "direction"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "field": { "type": "string" },
+                    "direction": { "enum": ["asc", "desc"] }
+                  }
+                }
+              }
+            }
+          }
+        },
         "rules": {
           "type": "array",
           "items": { "$ref": "#/$defs/rule" }

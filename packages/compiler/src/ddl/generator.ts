@@ -5,6 +5,7 @@
  * License: Apache-2.0
  */
 
+import { createHash } from "node:crypto";
 import { FieldDefinition, KIRDocument } from "../types.js";
 
 export type SQLDialect = "postgres" | "sqlite";
@@ -135,10 +136,40 @@ export function schemaStatements(schema: string): string {
   return `CREATE SCHEMA IF NOT EXISTS ${name};\nSET search_path TO ${name}, public;`;
 }
 
+function tenantColumnOf(kir: KIRDocument): string | undefined {
+  return kir.multitenancy?.strategy === "discriminator" ? toSnakeCase(kir.multitenancy.field ?? "tenantId") : undefined;
+}
+
 /** The columns of a reference's index, and of its foreign key: a tenant's record points within the tenant. */
 export function referenceColumns(kir: KIRDocument, column: string): string {
-  const tenant = kir.multitenancy?.strategy === "discriminator" ? toSnakeCase(kir.multitenancy.field ?? "tenantId") : undefined;
+  const tenant = tenantColumnOf(kir);
   return (tenant === undefined || tenant === column ? [column] : [tenant, column]).map(quoteIdentifier).join(", ");
+}
+
+/**
+ * The statements that create the indexes an entity declares, by the name of each. A list is read within
+ * one tenant, so the tenant comes first.
+ *
+ * The name says what is indexed, and ends in a hash of all of it. PostgreSQL cuts a name at 63 bytes and
+ * `IF NOT EXISTS` looks at nothing else, so without the hash one index could stand in for another.
+ */
+export function declaredIndexes(kir: KIRDocument, entityName: string): Map<string, string> {
+  const table = toSnakeCase(entityName);
+  const tenant = tenantColumnOf(kir);
+  return new Map(
+    (kir.entities[entityName]?.indexes ?? []).map(({ fields }) => {
+      const declared = fields.map(({ field, direction }) => ({ column: toSnakeCase(field), direction }));
+      const columns = declared.some(({ column }) => column === tenant) || tenant === undefined
+        ? declared
+        : [{ column: tenant, direction: "asc" }, ...declared];
+      const on = `${quoteIdentifier(table)} (${columns
+        .map(({ column, direction }) => `${quoteIdentifier(column)}${direction === "desc" ? " DESC" : ""}`)
+        .join(", ")})`;
+      const hash = createHash("sha256").update(on).digest("hex").slice(0, 8);
+      const name = `idx_${[table, ...declared.map(({ column }) => column)].join("_").slice(0, 50)}_${hash}`;
+      return [name, `CREATE INDEX IF NOT EXISTS ${quoteIdentifier(name)} ON ${on};`];
+    })
+  );
 }
 
 export class DDLGenerator {
@@ -333,6 +364,8 @@ export class DDLGenerator {
           `CREATE INDEX IF NOT EXISTS ${quoteIdentifier(`idx_${tableName}_tenant`)} ON ${quoteIdentifier(tableName)} (${quoteIdentifier(tenantColName)});`
         );
       }
+
+      indexStatements.push(...declaredIndexes(this.kir, entityName).values());
 
       // Emit indexes
       if (indexStatements.length > 0) {
