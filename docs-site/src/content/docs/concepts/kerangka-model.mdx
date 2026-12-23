@@ -15,6 +15,31 @@ Kerangka describes an application as a structured JSON document with the followi
 
 The canonical, machine-checked semantics live under `spec/` in the repository. For context on projectors and presentation, see `docs/projectors.md` and related reference pages.
 
+## Indexes
+
+A database finds a record by its key, by a `unique` field and by a reference without reading the whole
+table. For any other list of a large table, declare an index on the entity. This is newer than version
+0.2.0.
+
+```json
+"Order": {
+  "indexes": ["customerCode", ["status", "-dueDate"]],
+  "fields": {
+    "id": "string!",
+    "customerCode": "string!",
+    "status": "enum(open, paid)!",
+    "dueDate": "date"
+  }
+}
+```
+
+Each index is a field or a list of fields. Put the fields that a list compares with a value first, and
+the one it sorts by last. `-dueDate` means newest first. In an application with tenants, the tenant is
+added in front.
+
+`kerangka db diff` writes the statements that create a new index and drop an old one. Each index makes
+writes a little slower, so declare the ones your lists use.
+
 ## Design Principles
 
 - JSON-first and human-readable.

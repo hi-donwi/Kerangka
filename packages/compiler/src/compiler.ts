@@ -311,21 +311,7 @@ export class Compiler {
     }
     let orderBy: QueryOrderBy[] | undefined;
     if (query.orderBy) {
-      orderBy = query.orderBy.map((entry) => {
-        if (typeof entry === "string") {
-          const trimmed = entry.trim();
-          // Accept both "createdAt desc" and cursor-style "-createdAt" (+ = asc).
-          if (trimmed.startsWith("-") || trimmed.startsWith("+")) {
-            return {
-              field: trimmed.slice(1),
-              direction: trimmed.startsWith("-") ? ("desc" as const) : ("asc" as const),
-            };
-          }
-          const [field, direction] = trimmed.split(/\s+/);
-          return { field: field!, direction: direction?.toLowerCase() === "desc" ? ("desc" as const) : ("asc" as const) };
-        }
-        return entry;
-      });
+      orderBy = query.orderBy.map((entry) => (typeof entry === "string" ? parseOrderBy(entry) : entry));
     }
     return {
       ...query,
@@ -685,6 +671,9 @@ export class Compiler {
       key,
       embedded,
       fields: compiledFields,
+      ...(entity.indexes?.length
+        ? { indexes: entity.indexes.map((index) => ({ fields: [index].flat().map(parseOrderBy) })) }
+        : {}),
       ...(compiledRules.length > 0 ? { rules: compiledRules } : {}),
       ...(compiledInvariants.length > 0 ? { invariants: compiledInvariants } : {}),
       ...(entity.readFilter ? { readFilter: entity.readFilter } : {}),
@@ -821,4 +810,10 @@ function parseErrorPosition(text: string, err: unknown): { line?: number; column
   if (linePos) return { line: linePos.line, column: linePos.col };
   const offset = /position (\d+)/.exec((err as Error).message ?? "");
   return offset ? offsetToPosition(text, Number(offset[1])) : {};
+}
+
+/** Reads "createdAt", "createdAt desc" and the cursor style "-createdAt" (+ = asc). */
+function parseOrderBy(entry: string): QueryOrderBy {
+  const [, sign, field = "", direction] = /^([-+]?)(\S*)(?:\s+(\S+))?/.exec(entry.trim())!;
+  return { field, direction: sign === "-" || (!sign && direction?.toLowerCase() === "desc") ? "desc" : "asc" };
 }

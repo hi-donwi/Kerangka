@@ -89,6 +89,7 @@ export const ENTITY_KEYS = [
   "embedded",
   "exclude",
   "fields",
+  "indexes",
   "invariants",
   "key",
   "permissions",
@@ -173,6 +174,9 @@ export const INVARIANT_KEYS = ["id", "message", "assert"] as const;
 
 /** The keys one period of a versioned rule may declare. */
 export const VERSION_KEYS = ["validFrom", "validTo", "check", "message"] as const;
+
+/** A field to order by: `name`, `-name`, `+name`, `name asc` or `name desc`. */
+const ORDER_BY = /^(?:[-+][A-Za-z_]\w*|[A-Za-z_]\w*(?: (?:asc|desc))?)$/;
 
 type Diagnostic = Omit<CompilerDiagnostic, "severity">;
 
@@ -515,12 +519,33 @@ class StructuralValidator {
         return;
       }
       this.validateFields(fields, at("fields"), name);
+      this.validateIndexes(entity.indexes, at("indexes"), name);
       this.validateWorkflow(entity.workflow, at, name);
       this.validateActions(entity.actions, at, name);
       this.validateRules(entity.rules, at, name);
       this.validateInvariants(entity.invariants, at, name);
       this.validatePermissions(entity.permissions, at);
     }
+  }
+
+  /** Check that `indexes` is a list, and that each index names a field or a list of them. */
+  private validateIndexes(indexes: unknown, at: string, entityName: string): void {
+    if (indexes === undefined) return;
+    const hint = 'Write "indexes": ["email", ["status", "-dueDate"]]: a field, or a list of fields.';
+    if (!Array.isArray(indexes)) {
+      this.error("SCHEMA_INVALID", `'indexes' of '${entityName}' must be an array, not ${describe(indexes)}.`, at, hint);
+      return;
+    }
+    indexes.forEach((index: unknown, position) => {
+      const fields: unknown[] = Array.isArray(index) ? index : [index];
+      if (fields.length > 0 && fields.every((field) => typeof field === "string" && ORDER_BY.test(field))) return;
+      this.error(
+        "SCHEMA_INVALID",
+        `Index ${position} of '${entityName}' must name a field or a list of fields, each as "name", "-name" or "name desc".`,
+        `${at}/${position}`,
+        hint
+      );
+    });
   }
 
   /**
@@ -1267,6 +1292,15 @@ export function modelSchema(): Record<string, unknown> {
                   enum: { type: "array" }
                 },
                 additionalProperties: true
+              }
+            },
+            indexes: {
+              type: "array",
+              items: {
+                oneOf: [
+                  { type: "string", pattern: ORDER_BY.source },
+                  { type: "array", minItems: 1, items: { type: "string", pattern: ORDER_BY.source } }
+                ]
               }
             },
             rules: { type: "array" },

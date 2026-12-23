@@ -42,6 +42,11 @@ export interface QueryOrderBy {
   direction: "asc" | "desc";
 }
 
+/** An index of the database over fields of one entity, in the order they are given (ADR-0060). */
+export interface IndexDefinition {
+  fields: QueryOrderBy[];
+}
+
 export interface QueryDefinition {
   /** Entity the query reads from. */
   from: string;
@@ -171,6 +176,8 @@ export interface EntityDefinition {
   uses?: TraitDeclaration[];
   exclude?: string[];
   readFilter?: string;
+  /** What lists are filtered and sorted by: `["status", ["customer", "-dueDate"]]` declares two indexes. */
+  indexes?: Array<string | string[]>;
   fields: Record<string, FieldDefinition | string>;
   rules?: RuleDefinition[];
   invariants?: InvariantDefinition[];
@@ -237,6 +244,7 @@ export interface KIRDocument {
     key: string;
     embedded: boolean;
     fields: Record<string, FieldDefinition>;
+    indexes?: IndexDefinition[];
     /**
      * The read predicate, already lowered to the engine's tuple AST.
      *

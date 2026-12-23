@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **A model declares the indexes of its lists** (ADR-0060): `"indexes": ["email", ["status", "-dueDate"]]` on an
+  entity. The generated schema has them, with the tenant first where there is one, and `kerangka db diff`
+  creates and drops them. On 500,000 records a filtered page took 0.4 ms instead of 22.5 ms. On a large
+  PostgreSQL table, build a new index with `CONCURRENTLY` before you start a server with the new model.
+
 ### Fixed
 
 - **Several servers on one store do each event and each timer once** (ADR-0059). Every server that polled
@@ -23,6 +30,7 @@ All notable changes to this project are documented here. The format follows
   than the interval was called again and again for one event.
 - An event with a text as its payload is stored and read back as that text. PostgreSQL refused it, and
   SQLite stored it in a form that made every later poll fail.
+- A migration for SQLite that drops a reference drops its index first. SQLite refused it.
 - `PostgresStore.initSchema` can run on several servers at once. One of them failed when they started
   together on an empty database.
 
