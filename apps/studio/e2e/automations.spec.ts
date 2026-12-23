@@ -77,9 +77,9 @@ test("draws what starts each operation and what it leads to", async ({ page }) =
   expect(errors).toEqual([]);
 });
 
-test("warns when a schedule runs an operation the model does not have", async ({ page }) => {
+test("warns when a policy runs an operation the model does not have", async ({ page }) => {
   const changed = JSON.parse(model);
-  changed.schedules.nightlySweep = { cron: "0 2 * * *", run: "Request.archive" };
+  changed.policies.tidyUp = { on: "RequestSubmitted", run: "Request.archive" };
   await writeFile(join(root, "app.kerangka.json"), JSON.stringify(changed, null, 2));
   await openAutomations(page);
   await expect(page.locator(".canvas-warn")).toContainText("1 card names something the model does not have.");
