@@ -217,7 +217,7 @@ func (s *Server) handleTransition(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := s.engine.Transition(entity, existing, r.PathValue("transition"), actor.Roles)
+	result, err := s.engine.TransitionAs(entity, existing, r.PathValue("transition"), actor)
 	if err != nil || !result.OK {
 		status := http.StatusUnprocessableEntity
 		switch result.Error {

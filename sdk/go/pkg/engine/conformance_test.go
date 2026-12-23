@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/hi-donwi/kerangka/sdk/go/pkg/kir"
@@ -53,6 +54,78 @@ func TestDecisionTableConformance(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A case that asks for more than this engine does has to be refused as such, never answered otherwise.
+func TestWorkflowTransitionConformance(t *testing.T) {
+	var cases []struct {
+		ID    string `json:"id"`
+		Input struct {
+			Entity     string         `json:"entity"`
+			Record     map[string]any `json:"record"`
+			Transition string         `json:"transition"`
+			Actor      ActorContext   `json:"actor"`
+		} `json:"input"`
+		Expect struct {
+			OK     bool             `json:"ok"`
+			Error  string           `json:"error"`
+			Record map[string]any   `json:"record"`
+			Events []map[string]any `json:"events"`
+		} `json:"expect"`
+	}
+	readSuite(t, "workflow-transitions", &cases)
+	compiled := compiledModels(t, "workflow-transitions")
+	unsupported := 0
+	for _, tc := range cases {
+		t.Run(tc.ID, func(t *testing.T) {
+			doc := compiled[tc.ID]
+			entity := tc.Input.Entity
+			for name := range doc.Entities {
+				if entity == "" && len(doc.Entities) == 1 {
+					entity = name
+				}
+			}
+			got, _ := New(&doc).TransitionAs(entity, tc.Input.Record, tc.Input.Transition, &tc.Input.Actor)
+			if strings.HasSuffix(got.Error, "_UNSUPPORTED") {
+				unsupported++
+				return
+			}
+			if got.OK != tc.Expect.OK || (tc.Expect.Error != "" && got.Error != tc.Expect.Error) {
+				t.Fatalf("expected ok=%v error=%q, got %+v", tc.Expect.OK, tc.Expect.Error, got)
+			}
+			record, _ := asJSON(t, got.Record).(map[string]any)
+			for name, value := range tc.Expect.Record {
+				if compute := computeOf(doc.Entities[entity].Fields[name]); compute != nil && !isCallForm(compute) {
+					continue // Left empty, which the README says.
+				}
+				if !reflect.DeepEqual(record[name], value) {
+					t.Errorf("expected %s to be %v, got %v", name, value, record[name])
+				}
+			}
+			if len(tc.Expect.Events) > 0 && !reflect.DeepEqual(asJSON(t, got.Events), asJSON(t, tc.Expect.Events)) {
+				t.Errorf("expected the events %v, got %v", tc.Expect.Events, got.Events)
+			}
+		})
+	}
+	if unsupported > 3 {
+		t.Errorf("%d of %d cases are not supported", unsupported, len(cases))
+	}
+}
+
+// compiledModels returns the model of each case of a suite, in compiled form.
+func compiledModels(t *testing.T, suite string) map[string]kir.Document {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "conformance", "compiled", "models.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var compiled struct {
+		Models map[string]map[string]kir.Document `json:"models"`
+	}
+	if err := json.Unmarshal(raw, &compiled); err != nil {
+		t.Fatal(err)
+	}
+	return compiled.Models[suite]
 }
 
 // asJSON is a value as a reader of its JSON sees it, so a typed map compares with a decoded one.

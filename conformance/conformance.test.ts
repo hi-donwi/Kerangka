@@ -18,10 +18,11 @@ it("has every model of the suites in compiled form", async () => {
     const { suite, cases } = JSON.parse(readFileSync(resolve(casesDir, file), "utf8"));
     for (const { id, input } of cases) {
       if (!input?.model) continue;
-      const { $schema, kir, meta, types: shared, ...model } = compile(input.model) as unknown as Record<string, unknown>;
+      const { $schema, kir, meta: _, types: shared, ...model } = compile(input.model) as unknown as Record<string, unknown>;
       types ??= shared;
       expect(shared).toEqual(types);
-      (models[suite] ??= {})[id] = model;
+      const { meta } = input.model;
+      (models[suite] ??= {})[id] = meta ? { meta, ...model } : model;
     }
   }
   const compiled = Object.entries(models).map(([suite, byCase]) => {

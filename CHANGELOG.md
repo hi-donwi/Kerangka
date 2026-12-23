@@ -102,6 +102,24 @@ All notable changes to this project are documented here. The format follows
 - `KerangkaServer.start` fails when the port is taken. It never answered, and the error ended the process.
 - An MCP tool call that fails for a reason inside the server no longer answers with the text of that error, which
   could name a file or a statement. The server logs it, and so does the Hono adapter.
+- **A guard in the Go and Python engines knows who acts.** It was evaluated without the actor, so with
+  `actor.id != createdBy` the author of a document could approve it. In Go, `TransitionAs` takes the whole actor, and
+  the server uses it. `Transition` still takes the roles alone, and answers `GUARD_UNSUPPORTED` to a guard that reads
+  anything else about the actor.
+- A guard or a permission in the Go and Python engines that depends on a computed field they do not compute is
+  refused. `!locked` held on such a field. An actor attribute that is a list, `actor.roles` too, works with `in`,
+  `contains` and `len` in Go.
+- The Go and Python engines raise the events in the `emit` list of a transition. They left them out.
+- A list condition in the Go and Python engines treats a missing value as the specification says, and a `readFilter`
+  that is no condition, such as `false`, is refused with `READ_FILTER_NOT_COMPILED`. It was ignored.
+- `today()` follows `meta.timezone` in the Go, Python and Rust engines too.
+- **The Python engine runs what a model asks for, or refuses it.** A `set` stored the text of an expression, the data of
+  an event kept the names of the fields in place of their values, and other statements were skipped. It evaluates
+  what the Go engine does of those now, and answers `STATEMENT_UNSUPPORTED` or `STATEMENT_UNKNOWN` to the rest. Its
+  `validate` checks rules and invariants, a transition checks invariants, and a default of `now()` or `today()` is that
+  moment and not its text. What it cannot evaluate is `RULE_UNSUPPORTED`, `INVARIANT_UNSUPPORTED` or `DEFAULT_UNSUPPORTED`.
+- A read in the Python engine is narrowed by `multitenancy.field`, and refused without a tenant for an entity with the
+  trait `std:tenantScoped`.
 - **A list treats a missing value as the specification says**, in a `readFilter`, a query and a `where`.
   Three answers change:
   - `team == actor.team` keeps no record for an actor without a team. It kept the records without one.

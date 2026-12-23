@@ -19,6 +19,8 @@ pub(crate) type Fields = IndexMap<String, Field>;
 #[derive(Debug, Default)]
 pub(crate) struct Model {
     pub(crate) app: String,
+    /// The time zone of the application, a name of the IANA database.
+    pub(crate) timezone: String,
     pub(crate) entities: IndexMap<String, Entity>,
     /// Value types such as `Money`, which are held inside a record.
     pub(crate) types: IndexMap<String, Fields>,
@@ -382,6 +384,11 @@ impl Model {
         let tenancy = root.get("multitenancy");
         Ok(Model {
             app: root.text_of("app")?.unwrap_or_else(|| "app".into()),
+            timezone: match root.get("meta") {
+                Some(meta) => meta.text_of("timezone")?,
+                None => None,
+            }
+            .unwrap_or_else(|| "UTC".into()),
             entities: root.each("entities", Entity::read)?,
             types: root.each("types", |part| part.each("fields", Field::read))?,
             decisions: root.each("decisions", |part| Decision::read(&part))?,

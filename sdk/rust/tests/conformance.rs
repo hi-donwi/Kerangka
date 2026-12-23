@@ -215,7 +215,7 @@ fn workflow_transitions() {
 #[test]
 fn operations() {
     let engine = engines("operations");
-    each_case("operations", 35, |case, id| {
+    each_case("operations", 44, |case, id| {
         let engine = engine(id);
         let text = |key: &str| case["input"][key].as_str().ok_or(format!("has no {key}"));
         let (record, input) = (

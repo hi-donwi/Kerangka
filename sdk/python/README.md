@@ -124,6 +124,21 @@ deployment brings its own database. The store is in memory, per sidecar process.
 `scripts/sidecar-smoke.py` runs the whole invoicing workflow this way, asserts that a
 persisted record reads back, and is part of CI.
 
+## What the native engine does not do yet
+
+`kerangka.engine` evaluates less than the reference engine, and refuses what it cannot evaluate
+rather than skip it (ADR-0008). Run a model that needs the rest through the sidecar.
+
+| Model declares | `ReferenceEngine` |
+|---|---|
+| A guard, a permission, a rule or an invariant made of comparisons, `&&`, `\|\|`, `!`, field and actor paths, and `abs`, `round`, `ceil`, `floor`, `min`, `max`, `lower`, `upper`, `trim`, `len`, `contains`, `startsWith`, `concat`, `coalesce`, `in`, `isSet` | Evaluated |
+| One outside that subset, or that reads a computed field this engine leaves empty | `GUARD_UNSUPPORTED`, `RULE_UNSUPPORTED` or `INVARIANT_UNSUPPORTED`; a permission grants nothing. The same for a rule with `versions` |
+| `set` and `emit` in the `then` of a transition, and its `emit` list | Run. A cell can be a text, a field, `now()` or `today()` |
+| A cell with another expression, or any other statement in `then` | `STATEMENT_UNSUPPORTED`, or `STATEMENT_UNKNOWN` when it is not of the vocabulary. Put a text with operators or parentheses in quotes |
+| A default that is an expression | `now()` and `today()` are evaluated. Any other is `DEFAULT_UNSUPPORTED` when the field has no value |
+| A computed field with a compiled expression | Left empty |
+| The type, `min`, `max` and format of a field | Not checked, apart from decimals and enums |
+
 ## Quickstart
 
 ```python
