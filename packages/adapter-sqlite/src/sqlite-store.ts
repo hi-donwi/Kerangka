@@ -848,7 +848,12 @@ export class SqliteStore implements StorePort {
    */
   private readColumn(entityName: string, property: string, columns: ReadonlySet<string>): string | undefined {
     const column = columnOf(this.kir, entityName, property);
-    if (column !== undefined && columns.has(column)) return quoteIdentifier(column);
+    if (column !== undefined && columns.has(column)) {
+      // As text `10` is less than `9`.
+      const numberInText = this.readings(entityName).get(column)?.as === "float"
+        && this.tableColumns(toSnakeCase(entityName))?.get(column)?.numeric === false;
+      return numberInText ? `CAST(NULLIF(${quoteIdentifier(column)}, '') AS REAL)` : quoteIdentifier(column);
+    }
     if (column !== undefined && isDeclaredProperty(this.kir, entityName, property)) return undefined;
     throw new UnknownFieldError(entityName, property);
   }
@@ -979,7 +984,11 @@ function readColumnValue(as: ColumnReading["as"], value: unknown): unknown {
   if (value === null || value === undefined) return null;
   if (as === "boolean") return Boolean(value);
   // The column of a `float` was TEXT until 0.2.0, and SQLite cannot change the type of a column.
-  if (as === "float") return typeof value === "string" && value.trim() !== "" && Number.isFinite(Number(value)) ? Number(value) : value;
+  // A blank was kept there as it came.
+  if (as === "float" && typeof value === "string") {
+    if (value.trim() === "") return null;
+    return Number.isFinite(Number(value)) ? Number(value) : value;
+  }
   // Nothing says what an undeclared column holds, so there the text itself has to.
   if (as === "json" || (as === "undeclared" && typeof value === "string" && /^[[{]/.test(value))) {
     try {

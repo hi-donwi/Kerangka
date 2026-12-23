@@ -7,7 +7,7 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
-import { generateDDL, KIRDocument, sqlColumnType, tenantColumn, toSnakeCase } from "@kerangka/compiler";
+import { generateDDL, KIRDocument, sqlColumnType, sqlIdentifier, tenantColumn, toSnakeCase } from "@kerangka/compiler";
 import {
   OutboxMessage,
   QueryFilter,
@@ -124,6 +124,7 @@ export class PostgresStore implements StorePort {
   /** Set on the store a transaction hands out. */
   private readonly pinned?: Connection;
   private readonly properties = new Map<string, Map<string, string>>();
+  private readonly textNumbers = new Map<string, ReadonlySet<string>>();
 
   constructor(options: PostgresStoreOptions) {
     this.executor = options.executor;
@@ -189,7 +190,9 @@ export class PostgresStore implements StorePort {
     filter?: QueryFilter,
     options?: QueryOptions
   ): Promise<QueryResult<T>> {
-    const { dataQuery, countQuery, exact } = this.builder.buildFind(entityName, filter, options);
+    const compares = filter !== undefined || options?.where !== undefined || options?.sort !== undefined;
+    const numbersInText = compares ? await this.numbersInText(entityName) : undefined;
+    const { dataQuery, countQuery, exact } = this.builder.buildFind(entityName, filter, options, numbersInText);
     const page = exact ? options?.exactPage : options;
     const { limit, offset } = page ?? {};
 
@@ -468,6 +471,24 @@ export class PostgresStore implements StorePort {
     return this.kir?.entities[type]?.embedded === true || this.kir?.types?.[type] !== undefined;
   }
 
+  /**
+   * The columns of a `float` that are text, in a table that 0.1.11 made. Compared as text they gave
+   * a range that left out records, so the store looks once before it compares one.
+   */
+  private async numbersInText(entityName: string): Promise<ReadonlySet<string>> {
+    const known = this.textNumbers.get(entityName);
+    if (known) return known;
+    const floats = Object.entries(this.kir?.entities[entityName]?.fields ?? {})
+      .filter(([, field]) => field.type === "float")
+      .map(([property]) => toSnakeCase(property));
+    const { fields } = floats.length > 0
+      ? await this.send(`SELECT * FROM ${sqlIdentifier(toSnakeCase(entityName))} LIMIT 0`)
+      : { fields: undefined };
+    const found = new Set(floats.filter((column) => isTextColumn(fields, column)));
+    this.textNumbers.set(entityName, found);
+    return found;
+  }
+
   /** The property each column is read back as. The tenant's is what the engine's read filter looks for. */
   private propertiesByColumn(entityName: string): ReadonlyMap<string, string> {
     let known = this.properties.get(entityName);
@@ -524,12 +545,14 @@ function documentIn(text: string): unknown {
  * A column value as the other stores hand it out. The `pg` driver turns a `date` into a `Date` at
  * local midnight, which reads as the day before once it is written as UTC, and every update that
  * sent the record back moved the field a day. Timestamps become the text they serialize to. A
- * `float` in a table made before the column was `double precision` comes back as text.
+ * `float` in a table made before the column was `double precision` comes back as text, where a blank
+ * was kept as it came.
  */
 function decodeColumn(type: string | undefined, value: unknown): unknown {
   if (value instanceof Date) return type === "date" ? calendarDate(value) : value.toISOString();
-  if (type === "float" && typeof value === "string" && value.trim() !== "" && Number.isFinite(Number(value))) {
-    return Number(value);
+  if (type === "float" && typeof value === "string") {
+    if (value.trim() === "") return null;
+    if (Number.isFinite(Number(value))) return Number(value);
   }
   return value;
 }

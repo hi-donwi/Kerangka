@@ -159,4 +159,35 @@ describePostgres("PostgreSQL Store integration", () => {
     }
     expect(await stored("n-2")).toBe('"plain text"');
   });
+
+  it("compares a float as a number in a table that 0.1.11 made, before and after its column is changed", async () => {
+    const tenant = { tenantId: "tenant-f" };
+    await client.query("ALTER TABLE note ALTER COLUMN ratio TYPE TEXT");
+    await client.query(
+      `INSERT INTO note (id, tenant_id, title, ratio) VALUES
+         ('f-1', 'tenant-f', 'one', '1.5'), ('f-2', 'tenant-f', 'two', '9'), ('f-3', 'tenant-f', 'three', '10'),
+         ('f-4', 'tenant-f', 'four', '100'), ('f-5', 'tenant-f', 'blank', ''), ('f-6', 'tenant-f', 'none', NULL)`,
+    );
+    const ratio = ["get", "ratio"];
+    const ratios = async (filter?: Record<string, unknown>, options?: Record<string, unknown>) =>
+      (await store.find<{ ratio: number | null }>("Note", filter, { ...tenant, ...options })).items.map((item) => item.ratio);
+    const check = async () => {
+      expect(await ratios(undefined, { sort: { ratio: "asc" } })).toEqual([1.5, 9, 10, 100, null, null]);
+      expect(await ratios(undefined, { sort: { ratio: "asc" }, limit: 2, offset: 1 })).toEqual([9, 10]);
+      expect(await ratios({ ratio: 10 })).toEqual([10]);
+      expect(await ratios(undefined, { where: [">", ratio, 9.5], sort: { ratio: "asc" } })).toEqual([10, 100]);
+      expect(await ratios(undefined, { where: ["is_null", ratio] })).toEqual([null, null]);
+      expect(await store.find("Note", undefined, { ...tenant, where: [">", ratio, 9.5], exactPage: { limit: 1, offset: 0 } }))
+        .toMatchObject({ total: 2, exact: true });
+    };
+
+    // A store that has not looked at the table yet, as after the upgrade.
+    store = new PostgresStore({ kir, executor: store.executor });
+    await check();
+    // The statement of the changelog, while the same store goes on.
+    await client.query("ALTER TABLE note ALTER COLUMN ratio TYPE DOUBLE PRECISION USING NULLIF(ratio, '')::double precision");
+    await check();
+    store = new PostgresStore({ kir, executor: store.executor });
+    await check();
+  });
 });

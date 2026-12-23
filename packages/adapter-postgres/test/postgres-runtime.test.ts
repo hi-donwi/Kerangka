@@ -155,6 +155,31 @@ describe("a json field in a table that an earlier version made", () => {
     expect(await readFrom(TEXT, null)).toBeNull();
   });
 
+  it("compares a float column as it is unless it is text", async () => {
+    const statements: string[] = [];
+    const storeOver = (dataTypeID: number) =>
+      new PostgresStore({
+        kir,
+        executor: {
+          query: async (sql: string) => {
+            statements.push(sql);
+            return { rows: [], fields: [{ name: "ratio", dataTypeID }] } as never;
+          },
+        },
+      });
+
+    // A cast would keep PostgreSQL from using an index on the column.
+    const current = storeOver(701);
+    await current.find("Task", { ratio: 1 }, { sort: { ratio: "asc" } });
+    await current.find("Task", { ratio: 2 });
+    expect(statements.join()).not.toContain("::double precision");
+    expect(statements.filter((sql) => sql.includes("LIMIT 0"))).toHaveLength(1);
+
+    statements.length = 0;
+    await storeOver(TEXT).find("Task");
+    expect(statements).toHaveLength(1);
+  });
+
   it("leaves what the driver has read from a JSONB column", async () => {
     // A document can be a text that looks like another document.
     expect(await readFrom(JSONB, '{"k":[1]}')).toBe('{"k":[1]}');

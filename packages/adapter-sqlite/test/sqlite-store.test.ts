@@ -34,6 +34,26 @@ describe("SQLite Store Adapter (KIR-based)", () => {
     expect(await store.update("Task", "t1", { ratio: 10 })).toMatchObject({ ratio: 10 });
   });
 
+  it("compares a float as a number in a table that 0.1.11 made", async () => {
+    const kir = compile({
+      kerangka: "0.1",
+      app: "sqlite-float-order",
+      entities: { Task: { fields: { id: "string!", ratio: "float" } } },
+    } as never);
+    const store = new SqliteStore({ kir });
+    store.db.exec("CREATE TABLE task (id TEXT PRIMARY KEY, ratio TEXT, created_at TEXT, updated_at TEXT, created_by TEXT, updated_by TEXT)");
+    store.initSchema();
+    store.db.exec("INSERT INTO task (id, ratio) VALUES ('t1', '100.0'), ('t2', '9.0'), ('t3', '10.0'), ('t4', '1.5'), ('t5', '')");
+    const ratios = async (filter?: Record<string, unknown>, options?: Record<string, unknown>) =>
+      (await store.find<{ ratio: number | null }>("Task", filter, options)).items.map((item) => item.ratio);
+
+    expect(await ratios(undefined, { sort: { ratio: "asc" } })).toEqual([null, 1.5, 9, 10, 100]);
+    expect(await ratios(undefined, { sort: { ratio: "desc" }, limit: 2 })).toEqual([100, 10]);
+    expect(await ratios({ ratio: 10 })).toEqual([10]);
+    // A range stays with the engine there, which gets every record it could keep.
+    expect(await ratios(undefined, { where: [">", ["get", "ratio"], 9.5] })).toEqual(expect.arrayContaining([10, 100]));
+  });
+
   it("upgrades an existing table with runtime system columns", async () => {
     const kir = compile({
       kerangka: "0.1",
