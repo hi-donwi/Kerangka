@@ -72,7 +72,11 @@ describe("a query's where written as text", () => {
   });
 
   it("is a diagnostic at the query when no store could evaluate it", () => {
-    const diagnostics = diagnosticsOf({ ...base, queries: { mine: { from: "Task", where: "user.id == 'x'" } } });
-    expect(diagnostics).toEqual([expect.objectContaining({ code: "QUERY_WHERE_INVALID", path: "/queries/mine/where" })]);
+    const unknown = ["user.id == 'x'", "upper(status) == 'OPEN'", ["nonsense", ["get", "status"], 1], [">", ["len"], 0], { status: "open" }];
+    for (const where of unknown) {
+      expect(diagnosticsOf({ ...base, queries: { mine: { from: "Task", where } } }), JSON.stringify(where)).toEqual([
+        expect.objectContaining({ code: "QUERY_WHERE_INVALID", path: "/queries/mine/where" }),
+      ]);
+    }
   });
 });

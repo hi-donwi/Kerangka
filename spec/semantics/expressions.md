@@ -36,3 +36,20 @@ Expressions evaluate under strict non-Turing-complete safety constraints:
 - **Relational Comparisons:** `<` , `<=`, `>`, `>=` against `null` evaluate to `false`.
 - **Equality:** `null == null` evaluates to `true`; `x == null` evaluates to `false` if `x` is non-null.
 - **Fail-Closed Conditionals:** In guards and permission conditions, an expression evaluating to `null` is treated as `false` (`GUARD_FAILED`).
+
+## 4. Conditions on a List
+
+The `readFilter` of an entity or a trait, and the `where` of a query, are evaluated for every record of a
+list, also by a database. They are conditions of a smaller language:
+
+- **Values:** a field of the record, a literal, an attribute of the actor (`actor.team`), and `now()`.
+- **Conditions:** `==`, `!=`, `<`, `<=`, `>`, `>=` and `in(value, list)` on two values, `isSet(value)`, a field that
+  is a flag, an attribute of the actor that is `true`, and `!`, `&&`, `||` on conditions.
+
+Anything else is refused when the model is compiled, with `READ_FILTER_INVALID` or `QUERY_WHERE_INVALID`.
+A missing value is treated as in section 3, with two additions:
+
+- A field compared with `false` is equal to it when it was never set: `archived == false` keeps the records
+  without `archived`.
+- An attribute that the actor does not have equals nothing, not even a missing field. Someone without a
+  team does not get the records without one from `team == actor.team`.

@@ -7,7 +7,7 @@
  * License: Apache-2.0
  */
 
-import type { KIRDocument } from "@kerangka/compiler";
+import { conditionProblem, type KIRDocument } from "@kerangka/compiler";
 import { QueryPlan, ActorContext, compareNumeric, exactDecimal, isNumeric, sameScalar } from "@kerangka/engine-ts";
 import type { QueryFilter, QueryOptions, StorePort } from "@kerangka/ports";
 
@@ -72,58 +72,14 @@ export function equalityConstraints(_where: ExprNode | undefined, _actor?: Actor
 }
 
 /**
- * Rejects a predicate the evaluator cannot honour, before any row is examined.
- *
- * The `default` branch of `matchesExpr` throws for an unknown operator, and that was the whole of
- * the fail-closed behaviour (ADR-0008). It was not enough, because `matchesExpr` runs inside
- * `Array.prototype.filter`: on an empty candidate set the callback is never invoked, so the
- * unknown operator was never reached and the query answered `200` with an empty list. Probed, not
- * assumed — a `where` of `["nonsense", ["get", "weight"], 1]` answers 200 against an empty table
- * and 422 against a table holding one row.
- *
- * So whether a model the adapter claims to serve is actually evaluated depended on how much data
- * happened to be in the database. The operator is now checked where the predicate is, and the
- * per-row throw stays as the backstop for anything reached dynamically.
+ * Rejects a predicate the evaluator cannot honour, before any row is examined: `matchesExpr` runs
+ * for each record, so for as long as there are none it would refuse nothing, and a model the
+ * adapter cannot serve would be found out only once there is data (ADR-0008).
  */
-export function validatePredicate(where: ExprNode | undefined, seen = new Set<string>()): void {
-  if (!Array.isArray(where)) return;
-
-  const [op, ...operands] = where as [string, ...ExprNode[]];
-
-  switch (op) {
-    case "and":
-    case "or":
-      operands.forEach((branch) => validatePredicate(branch, seen));
-      return;
-    case "not":
-      validatePredicate(operands[0], seen);
-      return;
-    case "==":
-    case "!=":
-    case "<>":
-    case "<":
-    case "<=":
-    case ">":
-    case ">=":
-    case "in":
-    case "is_null":
-      // Binary: either side may itself be a nested expression.
-      operands.forEach((operand) => validatePredicate(operand, seen));
-      return;
-    case "get":
-    case "count":
-    case "now":
-    case "len":
-    case "literal":
-    case "actor":
-      return; // leaves, or operators carrying no nested predicate
-    default:
-      if (seen.has(op)) return; // one report per operator, not one per occurrence
-      seen.add(op);
-      throw new QueryEvaluationError(
-        `Query predicate operator '${op}' is not supported by the REST query evaluator`
-      );
-  }
+export function validatePredicate(where: ExprNode | undefined): void {
+  if (isAbsent(where)) return;
+  const problem = conditionProblem(where);
+  if (problem) throw new QueryEvaluationError(`Query predicate is not supported by the REST query evaluator: ${problem}`);
 }
 
 /** No predicate at all. `false` is one: it keeps nothing, and must not be taken for its absence. */
@@ -156,6 +112,19 @@ export function evaluateWhereInMemory(
   return records.filter((record) => matchesExpr(record, where, actor, fieldType));
 }
 
+const isMissing = (value: unknown): value is null | undefined => value === null || value === undefined;
+const isActor = (node: ExprNode): boolean => Array.isArray(node) && node[0] === "actor";
+const same = (a: unknown, b: unknown): boolean => (isMissing(a) ? isMissing(b) : sameScalar(a, b));
+
+/** A missing value is neither before nor after another (`spec/semantics/expressions.md`, section 3). */
+function isInOrder(operator: string, a: unknown, b: unknown): boolean {
+  if (isMissing(a) || isMissing(b)) return false;
+  const order = compare(a, b);
+  if (operator === "<") return order < 0;
+  if (operator === "<=") return order <= 0;
+  return operator === ">" ? order > 0 : order >= 0;
+}
+
 function matchesExpr(
   record: Record<string, unknown>,
   expr: ExprNode,
@@ -178,28 +147,28 @@ function matchesExpr(
     case "==": {
       const l = valueOf(record, left, actor, fieldType);
       const r = valueOf(record, right, actor, fieldType);
-      if (r === false && (l === false || l === undefined || l === null)) return true;
-      if (l === false && (r === false || r === undefined || r === null)) return true;
-      return sameScalar(l, r);
+      // What the actor does not have equals nothing. Someone without a team would otherwise be let
+      // into every record without one.
+      if ((isActor(left) && isMissing(l)) || (isActor(right) && isMissing(r))) return false;
+      // A flag that was never set is not set.
+      if ((l === false && isMissing(r)) || (r === false && isMissing(l))) return true;
+      return same(l, r);
     }
     case "!=":
     case "<>":
-      return !sameScalar(valueOf(record, left, actor, fieldType), valueOf(record, right, actor, fieldType));
+      return !same(valueOf(record, left, actor, fieldType), valueOf(record, right, actor, fieldType));
     case ">":
-      return compare(valueOf(record, left, actor, fieldType), valueOf(record, right, actor, fieldType)) > 0;
     case ">=":
-      return compare(valueOf(record, left, actor, fieldType), valueOf(record, right, actor, fieldType)) >= 0;
     case "<":
-      return compare(valueOf(record, left, actor, fieldType), valueOf(record, right, actor, fieldType)) < 0;
     case "<=":
-      return compare(valueOf(record, left, actor, fieldType), valueOf(record, right, actor, fieldType)) <= 0;
+      return isInOrder(op, valueOf(record, left, actor, fieldType), valueOf(record, right, actor, fieldType));
     case "in": {
       const members = valueOf(record, right, actor, fieldType);
       const value = valueOf(record, left, actor, fieldType);
-      return Array.isArray(members) && members.some((member) => sameScalar(member, value));
+      return !isMissing(value) && Array.isArray(members) && members.some((member) => sameScalar(member, value));
     }
     case "is_null":
-      return valueOf(record, left, actor, fieldType) === null || valueOf(record, left, actor, fieldType) === undefined;
+      return isMissing(valueOf(record, left, actor, fieldType));
     default:
       // Unknown operators must not widen the result set (readFilter safety).
       throw new QueryEvaluationError(
@@ -258,6 +227,7 @@ function normalizeFieldValue(value: unknown, type?: string): unknown {
   return value;
 }
 
+/** The order of a sort, where a missing value comes first. */
 function compare(a: unknown, b: unknown): number {
   if (isNumeric(a) && isNumeric(b)) return compareNumeric(a, b);
   const sa = String(a ?? "");

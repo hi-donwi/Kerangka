@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
+import { compile, type CompilerError } from "../src/index.js";
 
 /**
  * `readFilter` reached the IR as a string, and the engine only accepted an object
@@ -98,30 +98,38 @@ describe("a trait's readFilter combines with the entity's as predicates", () => 
 });
 
 describe("a readFilter that cannot be lowered fails the build", () => {
+  // Before this, a model with an unusable read filter compiled and shipped. Now the author
+  // finds out at the point where they can still do something about it.
+  const refusal = (document: Record<string, unknown>) => {
+    try {
+      compile(JSON.stringify({ kerangka: "0.1", app: "rf", ...document }));
+    } catch (error) {
+      return (error as CompilerError).diagnostics;
+    }
+    return [];
+  };
+  const doc = (readFilter: string) => ({ Doc: { fields: { id: "string!", email: "string", n: "int", ok: "bool" }, readFilter } });
+  const at = (path: string) => [expect.objectContaining({ code: "READ_FILTER_INVALID", path })];
+
   it("reports a filter naming `user`, which is neither the record nor the caller", () => {
-    // Before this, a model with an unusable read filter compiled and shipped. Now the author
-    // finds out at the point where they can still do something about it.
-    expect(() =>
-      compileEntity({ fields: { id: "string!", email: "string!" }, readFilter: "email == user.email" })
-    ).toThrow(/readFilter/);
+    expect(refusal({ entities: doc("email == user.email") })).toEqual(at("/entities/Doc/readFilter"));
   });
 
   it("reports a filter that does not parse", () => {
-    expect(() => compileEntity({ fields: { id: "string!" }, readFilter: "tenantId ==" })).toThrow(
-      /readFilter/
-    );
+    expect(refusal({ entities: doc("tenantId ==") })).toEqual(at("/entities/Doc/readFilter"));
   });
 
   it("reports a bad trait readFilter, not just the entity's", () => {
-    expect(() =>
-      compile(
-        JSON.stringify({
-          kerangka: "0.1",
-          app: "rf",
-          traits: { Broken: { readFilter: "x == user.x", fields: { x: "string!" } } },
-          entities: { Doc: { fields: { id: "string!", x: "string!" }, uses: ["Broken"] } }
-        })
-      )
-    ).toThrow(/readFilter/);
+    const traits = { Broken: { readFilter: "x == user.x", fields: { x: "string!" } } };
+    expect(refusal({ traits, entities: { Doc: { fields: { id: "string!" }, uses: ["Broken"] } } })).toEqual(
+      at("/traits/Broken/readFilter")
+    );
   });
+
+  it.each(["len(email) > 0", "lower(email) == 'a'", "n + 1 == 4", "coalesce(n, 0) < 5", "(n < 5) == true", "n < today()", "true", "'x'"])(
+    "reports `%s`, which failed every list that found a record",
+    (source) => {
+      expect(refusal({ entities: doc(source) })).toEqual(at("/entities/Doc/readFilter"));
+    }
+  );
 });

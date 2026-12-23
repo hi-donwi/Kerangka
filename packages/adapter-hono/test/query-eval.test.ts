@@ -4,6 +4,7 @@ import {
   applyOrderBy,
   evaluateWhereInMemory,
   fieldTypeLookup,
+  QueryEvaluationError,
   resolveActorReferences,
 } from "../src/query-eval.js";
 
@@ -44,6 +45,49 @@ describe("typed query evaluation", () => {
     expect(evaluateWhereInMemory(rows, ["==", get("amount"), "20.00"], undefined, fieldType))
       .toEqual([]);
   });
+
+  it("compares a missing value as an expression does", () => {
+    const people = [
+      { id: "none" },
+      { id: "null", team: null, level: null, active: null },
+      { id: "core", team: "core", level: 3, active: true },
+    ];
+    const keeps = (where: unknown, actor?: unknown) =>
+      evaluateWhereInMemory(people, where, actor as never).map((person) => person.id);
+
+    // Neither before nor after another value.
+    for (const operator of ["<", "<=", ">", ">="]) {
+      expect(keeps([operator, get("level"), 3]), operator).toEqual(operator.length === 2 ? ["core"] : []);
+      expect(keeps([operator, get("level"), ["literal", null]]), operator).toEqual([]);
+    }
+    expect(keeps(["not", ["<", get("level"), 5]])).toEqual(["none", "null"]);
+    // Whether it was never written or written as null.
+    expect(keeps(["==", get("team"), ["literal", null]])).toEqual(["none", "null"]);
+    expect(keeps(["!=", get("team"), ["literal", null]])).toEqual(["core"]);
+    expect(keeps(["==", get("active"), false])).toEqual(["none", "null"]);
+  });
+
+  it("does not let an actor without a team into the records without one", () => {
+    const documents = [{ id: "open" }, { id: "null", team: null, secret: false }, { id: "core", team: "core", secret: true }];
+    const keeps = (where: unknown, actor?: unknown) =>
+      evaluateWhereInMemory(documents, where, actor as never).map((document) => document.id);
+
+    const ofMyTeam = ["==", get("team"), ["actor", "team"]];
+    expect(keeps(ofMyTeam)).toEqual([]);
+    expect(keeps(ofMyTeam, { id: "u-1" })).toEqual([]);
+    expect(keeps(ofMyTeam, { id: "u-1", team: null })).toEqual([]);
+    expect(keeps(ofMyTeam, { id: "u-1", team: "core" })).toEqual(["core"]);
+    expect(keeps(["==", ["actor", "clearance"], get("secret")], { id: "u-1" })).toEqual([]);
+    expect(keeps(["in", get("team"), ["actor", "teams"]], { teams: ["core", null] })).toEqual(["core"]);
+  });
+
+  it.each([[["count", get("id")]], [[">", ["len", get("id")], 0]], [["==", ["<", get("id"), 1], true]], [["not"]], ["id == 1"]])(
+    "refuses %j whether or not there is a record",
+    (where) => {
+      expect(() => evaluateWhereInMemory([], where)).toThrow(QueryEvaluationError);
+      expect(() => evaluateWhereInMemory(rows, where)).toThrow(QueryEvaluationError);
+    }
+  );
 
   it("sorts declared decimal fields numerically", () => {
     expect(applyOrderBy(rows, [{ field: "amount", direction: "asc" }], fieldType).map((row) => row.id))

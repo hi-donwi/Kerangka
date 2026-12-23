@@ -50,8 +50,11 @@ const ACTOR_ROOT = "actor";
 /** Bind roots that mean something else entirely, and so cannot be lowered to a record read. */
 const FOREIGN_ROOTS = new Set(["user", "state", "data", "functions", "now", "record"]);
 
-/** Operators k1 emits with no arguments. They lower to themselves. */
-const NULLARY: ReadonlySet<string> = new Set(["now", "len", "count", "uuid", "lower", "upper", "abs"]);
+/** Conditions on two values. Everything else a list can evaluate is made of these. */
+const COMPARISONS: ReadonlySet<string> = new Set(["==", "!=", "<>", "<", "<=", ">", ">=", "in"]);
+
+const HAS_VALUE = "isSet";
+const NO_VALUE: ReadonlySet<string> = new Set(["is_null", "isNull"]);
 
 export function lowerReadFilter(source: string): TupleExpr {
   let ast: K1Node;
@@ -63,29 +66,84 @@ export function lowerReadFilter(source: string): TupleExpr {
       source
     );
   }
-  return lowerNode(ast, source);
+  return lowerCondition(ast, source);
 }
 
-function lowerNode(node: K1Node, source: string): TupleExpr {
-  if (node === null || typeof node !== "object") {
-    throw new ReadFilterLoweringError("produced a node that is not an expression", source);
+/**
+ * What a list cannot evaluate in a condition, or undefined when it can evaluate all of it.
+ *
+ * A list compares fields, literals, attributes of the caller and the time. A condition with
+ * anything else in it compiled, and then failed every request that found a record.
+ */
+export function conditionProblem(node: TupleExpr): string | undefined {
+  if (typeof node === "boolean") return undefined;
+  if (!Array.isArray(node)) return "it is not a condition";
+  const [operator, ...operands] = node as unknown[];
+  switch (operator) {
+    case "and":
+    case "or":
+      return firstProblem(operands, conditionProblem);
+    case "not":
+      return operands.length === 1 ? conditionProblem(operands[0]) : "'not' takes one condition";
+    case "get":
+      return operandProblem(node);
+    case "is_null":
+      return operands.length === 1 ? operandProblem(operands[0]) : "'is_null' takes one value";
+    default:
+      if (typeof operator !== "string" || !COMPARISONS.has(operator)) return `operator '${String(operator)}' is not supported`;
+      return operands.length === 2 ? firstProblem(operands, operandProblem) : `'${operator}' takes two values`;
   }
+}
 
-  if ("literal" in node) {
-    // A bare literal. `["literal", v]` so it stays a tuple the evaluator can read, rather than a
-    // naked JS value that would be indistinguishable from a field name.
-    return ["literal", node.literal];
+function operandProblem(node: unknown): string | undefined {
+  if (!Array.isArray(node)) return undefined;
+  const [tag, ...path] = node as unknown[];
+  const known =
+    tag === "get" ? path.length > 0 && path.every((name) => typeof name === "string")
+    : tag === "actor" ? path.length === 1 && typeof path[0] === "string"
+    : tag === "literal" ? path.length === 1
+    : tag === "now" && path.length === 0;
+  return known ? undefined : `'${String(tag)}' is not a field, a literal, an attribute of the actor or \`now()\``;
+}
+
+function firstProblem(nodes: readonly unknown[], problemOf: (node: unknown) => string | undefined): string | undefined {
+  for (const node of nodes) {
+    const problem = problemOf(node);
+    if (problem) return problem;
   }
+  return undefined;
+}
 
-  if ("$bind" in node) {
-    return lowerBind(node.$bind, source);
+function lowerCondition(node: K1Node, source: string): TupleExpr {
+  if (node !== null && typeof node === "object") {
+    if ("$bind" in node) {
+      const value = lowerBind(node.$bind, source) as unknown[];
+      // A flag of the caller has to be set. An attribute the caller lacks is no value to compare.
+      return value[0] === "actor" ? ["==", value, ["literal", true]] : value;
+    }
+    if ("$expr" in node) return lowerCall(node.$expr, node.args ?? [], source);
   }
+  throw new ReadFilterLoweringError("holds a value where it needs a condition", source);
+}
 
-  if ("$expr" in node) {
-    return lowerCall(node.$expr, node.args ?? [], source);
+function lowerOperand(node: K1Node, source: string): TupleExpr {
+  if (node !== null && typeof node === "object") {
+    // `["literal", v]`, so that a text is not taken for the name of a field.
+    if ("literal" in node) return ["literal", node.literal];
+    if ("$bind" in node) return lowerBind(node.$bind, source);
+    if ("$expr" in node && node.$expr === "now" && !node.args?.length) return ["now"];
+    if ("$expr" in node && node.$expr === "-" && node.args?.length === 1) {
+      const [number] = node.args;
+      if (number && "literal" in number && typeof number.literal === "number") return ["literal", -number.literal];
+    }
+    if ("$expr" in node) {
+      throw new ReadFilterLoweringError(
+        `compares the result of '${node.$expr}', and a list compares only fields, literals, attributes of the actor and now()`,
+        source
+      );
+    }
   }
-
-  throw new ReadFilterLoweringError("produced an unrecognised node", source);
+  throw new ReadFilterLoweringError("compares something that is no value", source);
 }
 
 function lowerBind(path: string, source: string): TupleExpr {
@@ -124,20 +182,23 @@ function lowerCall(op: string, args: K1Node[], source: string): TupleExpr {
   if (op === "&&" || op === "and") return flatten("and", args, source);
   if (op === "||" || op === "or") return flatten("or", args, source);
 
-  const lowered = args.map((arg) => lowerNode(arg, source));
-
-  if (lowered.length === 0) return [op];
-  if (NULLARY.has(op)) return [op];
-  if (lowered.length === 1) return [op, lowered[0]];
-
-  return [op, lowered[0], lowered[1]];
+  const [first, second] = args;
+  if (first && !second) {
+    if (op === "!" || op === "not") return ["not", lowerCondition(first, source)];
+    if (NO_VALUE.has(op)) return ["is_null", lowerOperand(first, source)];
+    if (op === HAS_VALUE) return ["not", ["is_null", lowerOperand(first, source)]];
+  }
+  if (first && second && args.length === 2 && COMPARISONS.has(op)) {
+    return [op, lowerOperand(first, source), lowerOperand(second, source)];
+  }
+  throw new ReadFilterLoweringError(`uses '${op}', which a list cannot evaluate`, source);
 }
 
 /** `["and", a, b, c]`, with any nested `and` spliced into the same list. */
 function flatten(connector: "and" | "or", args: K1Node[], source: string): TupleExpr {
   const flat: TupleExpr[] = [];
   for (const arg of args) {
-    const lowered = lowerNode(arg, source);
+    const lowered = lowerCondition(arg, source);
     if (Array.isArray(lowered) && lowered[0] === connector) {
       flat.push(...(lowered.slice(1) as TupleExpr[]));
     } else {
