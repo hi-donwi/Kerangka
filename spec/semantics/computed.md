@@ -52,9 +52,12 @@ All `compute` expressions must be **pure functions**:
 
 1. **Read-Only Ingress:**
    - Computed fields cannot be set directly by external clients via create/update APIs or action `input`. Passing a value for a computed field is ignored or rejected.
-2. **Recomputation Points:**
+2. **Failure:**
+   - An expression that cannot be evaluated, such as a division by zero, gives the field no value: it is `null`, never the value the record came with.
+   - A decision table that does not decide refuses the operation with the code of the table.
+3. **Recomputation Points:**
    - Evaluated during record instantiation (after defaults are applied).
    - Re-evaluated in step 6 of action execution (`run`), after all state mutation statements have executed on the working copy, immediately prior to validating rules and invariants.
-3. **Persistence and Projections:**
+4. **Persistence and Projections:**
    - Storage adapters (PostgreSQL, SQLite) may persist computed values as standard columns or virtual generated columns.
    - API projections (REST, GraphQL, MCP) serialize computed fields as normal readable properties.

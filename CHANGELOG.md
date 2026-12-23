@@ -7,12 +7,13 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Security
-- **A computed field no longer keeps the caller's value when its decision table does not decide.** Where
-  two rows of a `unique` table matched, or no version covered the date, the engine left the field as it
-  came, so a caller could choose the outcome the table was to compute. The operation is now refused
-  with the code of the table (`UNIQUE_VIOLATION`, `EFFECTIVE_VERSION_GAP`), as it was already when no
-  row matched. `run`, `plan` and `can` answer with that code in place of an exception, `compute` throws
-  a `DecisionError`, and both servers answer `422`, not `500`.
+- **A computed field no longer keeps the caller's value when it cannot be computed.** Where two rows of a
+  `unique` decision table matched, or no version covered the date, the engine left the field as it came,
+  so a caller could choose the outcome the table was to compute. The operation is now refused with the
+  code of the table (`UNIQUE_VIOLATION`, `EFFECTIVE_VERSION_GAP`), as it was already when no row matched.
+  `run`, `plan` and `can` answer with that code in place of an exception, `compute` throws a
+  `DecisionError`, and both servers answer `422`, not `500`. After any other failure, such as a division
+  by zero, the field is null, so a `required` one refuses the record.
 - **A record of another tenant is not read through a model that only declares the field.** The
   PostgreSQL store ignored the tenant of a request when the model has a `tenantId` field and no
   `multitenancy`, where the memory and SQLite stores apply it. It does now, and also without a model.
@@ -170,6 +171,9 @@ All notable changes to this project are documented here. The format follows
 - **A model can call `startsWith()`.** The specification and the engine have it; the compiler refused it.
 - **An operation cell takes one argument without a list**, as `spec/semantics/cells.md` says:
   `{ "operator": "neg", "path": "amount" }` failed with an internal error.
+- **A timer that names no moment refuses the operation** with `TIMER_INVALID`. An invalid duration in a
+  statement, and an empty field in `"timer": { "at": "sendAt" }`, ended in an internal error; an empty
+  field now asks for no timer.
 - `coalesce()` no longer evaluates what comes after the value it returns, and arguments of `concat()`
   and of a decision table are evaluated once.
 - **Concurrent requests no longer lose each other's writes.** Of a hundred actions on one record at

@@ -886,12 +886,13 @@ export class Engine {
           );
           result[fieldName] = heldBy(f, val);
         } catch (err) {
-          // A decision table that cannot decide must fail the operation, not leave the field with
-          // the value it came with, which may be the caller's (ADR-0008, fail closed). Other
-          // evaluation failures keep the prior value, which is what validation then reports on.
+          // The value it came with may be the caller's, so it never stands in for the one that could
+          // not be computed (ADR-0008, fail closed). A table that does not decide fails the operation;
+          // after any other failure the field has no value, which validation then reports on.
           if (err instanceof DecisionError) {
             throw err;
           }
+          result[fieldName] = null;
         }
       }
     }
@@ -1439,9 +1440,14 @@ export class Engine {
                   // Ignore
                 }
               } else if (t.timer?.at) {
-                const atVal = nextRecord[t.timer.at] ?? evaluate(t.timer.at as ExprNode, this.evalContext({ record: nextRecord, now: nowIso }));
-                if (atVal) {
-                  triggerAt = new Date(String(atVal)).toISOString();
+                // `at` names the field that holds the moment. An empty one asks for no timer.
+                const moment = nextRecord[t.timer.at];
+                if (moment) {
+                  const at = new Date(String(moment));
+                  if (Number.isNaN(at.getTime())) {
+                    return { ok: false, error: `'${t.timer.at}' of '${tName}' holds no date`, code: "TIMER_INVALID" };
+                  }
+                  triggerAt = at.toISOString();
                 }
               }
 
@@ -1712,9 +1718,15 @@ export class Engine {
           (typeof statement.timer === "string" ? statement.timer : (statement.timer as { after?: string })?.after);
         const act = (statement.action as string) ?? `${ctx.entityName}.${ctx.opName}`;
         if (dur) {
+          let at: string;
+          try {
+            at = addDuration(ctx.nowIso, String(dur));
+          } catch {
+            return { ok: false, error: `'${String(dur)}' is not a duration`, code: "TIMER_INVALID" };
+          }
           ctx.effects.push({
             type: "timer",
-            at: addDuration(ctx.nowIso, String(dur)),
+            at,
             action: act,
             target: String(ctx.record.id ?? ""),
             payload: (statement.payload as Record<string, unknown> | undefined) ?? {
@@ -1792,9 +1804,8 @@ export class Engine {
       };
     }
 
-    const field = entity.workflow?.field;
-    if (field && target.to) {
-      ctx.record[field] = target.to;
+    if (target.to) {
+      ctx.record[entity.workflow.field ?? "status"] = target.to;
     }
     return this.applyStatements(target.then, ctx, depth);
   }
@@ -2621,10 +2632,8 @@ export class Engine {
             }
           }
         } else if (t.timer?.at) {
-          const atVal = record[t.timer.at] ?? evaluate(t.timer.at as ExprNode, this.evalContext({ record, now: nowIso }));
-          if (atVal) {
-            triggerAtIso = new Date(String(atVal)).toISOString();
-          }
+          const at = record[t.timer.at] ? new Date(String(record[t.timer.at])) : undefined;
+          if (at && !Number.isNaN(at.getTime())) triggerAtIso = at.toISOString();
         }
 
         if (triggerAtIso) {
