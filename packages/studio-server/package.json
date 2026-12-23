@@ -1,6 +1,6 @@
 {
   "name": "@kerangka/studio-server",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Loopback-only read-only Kerangka Studio host",
   "type": "module",
   "main": "./dist/index.js",
@@ -22,11 +22,11 @@
     "node": ">=22.23.4 <23 || >=24.22.1 <25 || >=26.12.1 <27"
   },
   "dependencies": {
-    "@kerangka/compiler": "0.2.0",
-    "@kerangka/engine-ts": "0.2.0",
-    "@kerangka/k1": "0.2.0",
-    "@kerangka/std": "0.2.0",
-    "@kerangka/uidl-projector": "0.2.0",
+    "@kerangka/compiler": "0.3.0",
+    "@kerangka/engine-ts": "0.3.0",
+    "@kerangka/k1": "0.3.0",
+    "@kerangka/std": "0.3.0",
+    "@kerangka/uidl-projector": "0.3.0",
     "yaml": "^2.7.0"
   },
   "devDependencies": {
