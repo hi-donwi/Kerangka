@@ -12,12 +12,12 @@ import datetime
 import operator
 import re
 
-from .decimals import add, exact, held, is_numeric, multiply, plain, read_decimal
+from .decimals import add, exact, held, is_numeric, multiply, plain, read_decimal, written
 from .eval import guard_allows, eval_condition, eval_node, _truthy
 
 DECIMAL_WIRE = re.compile(r"^-?\d+(\.\d+)?$")
 _BOUNDS = ((">=", operator.ge), (">", operator.gt), ("<=", operator.le), ("<", operator.lt))
-RANGE_PATTERN = re.compile(r"^([\[(])\s*([0-9.]+)\s*\.\.\s*([0-9.]+)\s*([\])])$")
+RANGE_PATTERN = re.compile(r"^([\[(])\s*(-?[0-9.]+)\s*\.\.\s*(-?[0-9.]+)\s*([\])])$")
 
 
 def _amount(row: Dict[str, Any], name: str) -> Decimal:
@@ -426,10 +426,10 @@ class ReferenceEngine:
 
             if "," in trimmed:
                 parts = [p.strip().strip("'\"") for p in trimmed.split(",")]
-                return str(val) in parts
+                return val is not None and written(val) in parts
 
             clean = trimmed.strip("'\"")
-            return str(val) == clean
+            return val is not None and written(val) == clean
 
         if isinstance(cell, (int, float)) and not isinstance(cell, bool):
             return is_numeric(val) and exact(cell) == exact(val)

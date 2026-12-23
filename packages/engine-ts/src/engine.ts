@@ -82,6 +82,9 @@ const BLANK_IS_ABSENT = new Set([
   "date", "datetime", "instant", "time", "email", "url", "uuid", "enum", "ref",
 ]);
 
+/** A decision cell that names a range, such as `[0..100)` or `[-5 .. 5]`. */
+const DECISION_RANGE = /^([[(])\s*(-?[0-9.]+)\s*\.\.\s*(-?[0-9.]+)\s*([\])])$/;
+
 /** The JSON string form of a decimal (spec/semantics/numbers.md §2.1). */
 const DECIMAL_WIRE = /^-?\d+(\.\d+)?$/;
 
@@ -1542,7 +1545,7 @@ export class Engine {
 
   /**
    * The first value an operation would store that its field cannot hold (spec/semantics/cells.md
-   * §5). A field it leaves as stored is not rechecked, so a record older than a constraint of its
+   * §6). A field it leaves as stored is not rechecked, so a record older than a constraint of its
    * model can still move through its workflow; an update is what validates a record whole.
    */
   private changedFieldError(
@@ -2451,8 +2454,11 @@ export class Engine {
 
         if (typeof cell === "string") {
           const trimmed = cell.trim();
-          if (trimmed === "-") continue;
+          if (trimmed === "-" || trimmed === "") continue;
 
+          // A cell that is no range is a text, and a value that is no number is inside no range:
+          // both go on to the comparison as text, so neither matches a row it does not name.
+          const range = isNumeric(val) ? DECISION_RANGE.exec(trimmed) : null;
           const against = (bound: string) => compareNumeric(val as Numeric, exactDecimal(bound.trim()) ?? Number(bound));
           if (trimmed.startsWith(">=") && isNumeric(val)) {
             if (!(against(trimmed.slice(2)) >= 0)) { ruleMatched = false; break; }
@@ -2462,14 +2468,11 @@ export class Engine {
             if (!(against(trimmed.slice(2)) <= 0)) { ruleMatched = false; break; }
           } else if (trimmed.startsWith("<") && isNumeric(val)) {
             if (!(against(trimmed.slice(1)) < 0)) { ruleMatched = false; break; }
-          } else if (trimmed.startsWith("[") || trimmed.startsWith("(")) {
-            const m = trimmed.match(/^([[(])\s*([0-9.]+)\s*\.\.\s*([0-9.]+)\s*([\])])$/);
-            if (m && isNumeric(val)) {
-              const [, leftBracket, minStr, maxStr, rightBracket] = m;
-              const minOk = leftBracket === "[" ? against(minStr!) >= 0 : against(minStr!) > 0;
-              const maxOk = rightBracket === "]" ? against(maxStr!) <= 0 : against(maxStr!) < 0;
-              if (!minOk || !maxOk) { ruleMatched = false; break; }
-            }
+          } else if (range) {
+            const [, leftBracket, minStr, maxStr, rightBracket] = range;
+            const minOk = leftBracket === "[" ? against(minStr!) >= 0 : against(minStr!) > 0;
+            const maxOk = rightBracket === "]" ? against(maxStr!) <= 0 : against(maxStr!) < 0;
+            if (!minOk || !maxOk) { ruleMatched = false; break; }
           } else if (trimmed.includes(",")) {
             const allowed = trimmed.split(",").map((s) => s.trim().replace(/^['"]|['"]$/g, ""));
             if (!allowed.includes(String(val))) {

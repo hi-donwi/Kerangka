@@ -93,7 +93,26 @@ entity, including that transition's own statements. It is not a recursive workfl
 may not chain transitions into a cycle, and nesting deeper than eight levels is refused with
 `STATEMENT_TOO_DEEP`.
 
-## 5. Why the rule is fail-safe
+## 5. Decision-table input cells
+
+An input cell is a test of the value in its column. The first shape that applies decides:
+
+| Cell | Matches |
+|---|---|
+| `null`, `"-"`, or a blank string | Every value, a missing one included |
+| Number, boolean | The value that equals it |
+| `">= 10"`, `"> 10"`, `"<= 10"`, `"< 10"`, and the value is a number | A number on that side of the bound |
+| `"[0..100]"`, `"(0..100)"`, `"[-5 .. 5)"`, and the value is a number | A number in the range; `[` and `]` include the bound, `(` and `)` do not |
+| Text that holds a comma: `"gold, silver"` | A value whose text is one of the entries, quotes stripped |
+| Any other text | The value whose text it is, quotes stripped |
+
+A bound may be negative and is compared exactly. **A missing value, or one that is no number, is
+inside no range and on no side of a bound.** A cell such as `"[a..b]"` or `"(none)"` names no range,
+so it is a text like any other. A table that matches no row answers `DECISION_NO_MATCH`.
+
+The `decision-tables` conformance suite covers this section.
+
+## 6. Why the rule is fail-safe
 
 - A wrong value is visible: the record fails validation and the action is refused, rather than
   committing a silent corruption. The check covers every field whose value the action changes,
@@ -105,7 +124,7 @@ may not chain transitions into a cycle, and nesting deeper than eight levels is 
 - The same cell text in a Go, Dart, or JVM implementation resolves identically, so a decision
   table is portable.
 
-## 6. Conformance
+## 7. Conformance
 
 Cases live in `conformance/`. Each case that sets a field from a cell must assert both the
 computed result and the literal fallback.

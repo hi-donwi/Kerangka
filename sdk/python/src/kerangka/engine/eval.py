@@ -10,7 +10,7 @@ An operator or syntax outside that subset is unsupported: the caller must refuse
 import math
 from typing import Any, Dict, List, Optional, Tuple
 
-from .decimals import exact, held, round_half_even
+from .decimals import exact, held, round_half_even, written
 
 
 def eval_expr(node: Any, record: Optional[Dict[str, Any]] = None) -> Tuple[bool, Any]:
@@ -157,7 +157,7 @@ def _call(
             return False, None
         if val is None:
             return True, None
-        s = str(val)
+        s = written(val)
         if op == "lower":
             return True, s.lower()
         if op == "upper":
@@ -188,7 +188,7 @@ def _call(
         if haystack is None or needle is None:
             return True, False
         if isinstance(haystack, str):
-            return True, str(needle) in haystack
+            return True, written(needle) in haystack
         if isinstance(haystack, list):
             return True, any(_compare("==", item, needle) for item in haystack)
         return True, False
@@ -204,7 +204,7 @@ def _call(
             return False, None
         if s is None or p is None:
             return True, False
-        return True, str(s).startswith(str(p))
+        return True, written(s).startswith(written(p))
 
     if op == "concat":
         out = []
@@ -214,7 +214,7 @@ def _call(
                 return False, None
             if val is None:
                 return True, None
-            out.append(str(val))
+            out.append(written(val))
         return True, "".join(out)
 
     if op == "coalesce":

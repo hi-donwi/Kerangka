@@ -62,6 +62,14 @@ def text(value: Decimal) -> str:
     return written.rstrip("0").rstrip(".") if "." in written else written
 
 
+def written(value: Any) -> str:
+    """A scalar as the text that K1 makes of it: `true`, not `True`, and `2`, not `2.0`."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    number = exact(value)
+    return str(value) if number is None else text(number)
+
+
 def plain(value: Any) -> Any:
     """`value` as JSON data, with each Decimal in it as its wire string."""
     if isinstance(value, Decimal):
