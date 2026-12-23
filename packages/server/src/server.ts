@@ -34,7 +34,7 @@ import {
   StoreScheduler,
   ScheduledJob,
 } from "@kerangka/ports";
-import { CloudEvent, Effect, Engine, type ActorContext, type ExecutionResult, type WriteDecision } from "@kerangka/engine-ts";
+import { CloudEvent, DecisionError, Effect, Engine, type ActorContext, type ExecutionResult, type WriteDecision } from "@kerangka/engine-ts";
 import {
   assertQueryFields,
   BadRequestError,
@@ -388,6 +388,10 @@ export class KerangkaServer {
             this.sendProblem(res, 422, "Unprocessable Entity", err.message, err.code, [
               { field: err.field, code: err.code, message: err.message },
             ]);
+            return;
+          }
+          if (err instanceof DecisionError) {
+            this.sendProblem(res, 422, "Unprocessable Entity", err.message, err.code);
             return;
           }
           // Its message may hold a connection string, a path, or a fragment of SQL. The operator

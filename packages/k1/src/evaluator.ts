@@ -11,6 +11,7 @@ import {
   ExprNode,
   K1EvaluationError,
 } from "./types.js";
+import { K1_FUNCTIONS, K1_OPERATORS } from "./builtins.js";
 import { DecimalMath, compareNumeric, isNumeric, sameScalar, type Numeric } from "./decimal.js";
 import {
   addDays,
@@ -20,27 +21,36 @@ import {
   nowInstant,
 } from "./temporal.js";
 
+/** Marks the scope of one row of `sum` or `avg`, where a bare name is a name of the row alone. */
+const ROW = Symbol("row");
+
+/** The scope one row is evaluated in: its fields by name, and the outer record as `record`. */
+function rowScope(ctx: EvalContext, item: unknown): EvalContext {
+  const names = typeof item === "object" && item !== null ? (item as Record<string, unknown>) : { item };
+  return { ...ctx, ...names, record: ctx.record, [ROW]: true } as EvalContext;
+}
+
+/** The object a bare name belongs to when the context itself does not have it. */
+function holderOf(name: string, ctx: EvalContext): Record<string, unknown> | undefined {
+  if (ROW in ctx) return undefined;
+  for (const held of [ctx.record, ctx.state, ctx.data]) {
+    if (typeof held === "object" && held !== null && name in held) return held as Record<string, unknown>;
+  }
+  return undefined;
+}
+
 /**
  * Resolves a dot/bracket path against an evaluation context.
  * E.g. "lines[0].amount" or "discountRate"
  */
 export function resolvePath(path: string, ctx: EvalContext): unknown {
-  // If the path is a direct key in ctx
+  // If the path is a direct key in ctx, or in the record it is about
   if (path in ctx) {
     return ctx[path];
   }
-
-  // Check state or record if present
-  if (ctx.record && typeof ctx.record === "object" && path in (ctx.record as Record<string, unknown>)) {
-    return (ctx.record as Record<string, unknown>)[path];
-  }
-
-  if (ctx.state && typeof ctx.state === "object" && path in (ctx.state as Record<string, unknown>)) {
-    return (ctx.state as Record<string, unknown>)[path];
-  }
-
-  if (ctx.data && typeof ctx.data === "object" && path in (ctx.data as Record<string, unknown>)) {
-    return (ctx.data as Record<string, unknown>)[path];
+  const direct = holderOf(path, ctx);
+  if (direct) {
+    return direct[path];
   }
 
   // Tokenize path segments: e.g. "lines[0].amount" -> ["lines", 0, "amount"]
@@ -67,13 +77,7 @@ export function resolvePath(path: string, ctx: EvalContext): unknown {
   const firstSeg = segments[0] as string;
 
   if (!(firstSeg in ctx)) {
-    if (ctx.record && typeof ctx.record === "object" && firstSeg in (ctx.record as Record<string, unknown>)) {
-      current = ctx.record;
-    } else if (ctx.state && typeof ctx.state === "object" && firstSeg in (ctx.state as Record<string, unknown>)) {
-      current = ctx.state;
-    } else if (ctx.data && typeof ctx.data === "object" && firstSeg in (ctx.data as Record<string, unknown>)) {
-      current = ctx.data;
-    }
+    current = holderOf(firstSeg, ctx) ?? ctx;
   }
 
   for (const seg of segments) {
@@ -111,6 +115,12 @@ export function evaluate(node: ExprNode, ctx: EvalContext = {}): unknown {
 
   throw new K1EvaluationError("Invalid expression node", "INVALID_NODE");
 }
+
+/** Every name the evaluator implements itself, which a host function therefore cannot take. */
+const BUILT_IN = new Set([
+  ...K1_FUNCTIONS, ...K1_OPERATORS,
+  "add", "subtract", "multiply", "divide", "mod", "lt", "lte", "gt", "gte", "if", "in",
+]);
 
 function evaluateCall(node: CallNode, ctx: EvalContext): unknown {
   const op = node.$expr;
@@ -151,6 +161,58 @@ function evaluateCall(node: CallNode, ctx: EvalContext): unknown {
     } else {
       return args[2] !== undefined ? evaluate(args[2], ctx) : null;
     }
+  }
+
+  // Functions that read their own arguments: the second one of `sum` means something only on a row.
+  switch (op) {
+    case "concat": {
+      const evaluatedArgs = args.map((a) => evaluate(a, ctx));
+      if (evaluatedArgs.some((a) => a === null || a === undefined)) {
+        return null;
+      }
+      return evaluatedArgs.map(String).join("");
+    }
+    case "coalesce": {
+      for (const arg of args) {
+        const val = evaluate(arg, ctx);
+        if (val !== null && val !== undefined) return val;
+      }
+      return null;
+    }
+    case "sum": {
+      const rows = args[0] ? evaluate(args[0], ctx) : null;
+      if (!Array.isArray(rows)) return 0;
+      const mapperNode = args[1];
+      let total: Numeric = 0;
+      for (const item of rows) {
+        let val: unknown = item;
+        if (mapperNode) {
+          if ("literal" in mapperNode && typeof mapperNode.literal === "string") {
+            val = typeof item === "object" && item !== null ? (item as Record<string, unknown>)[mapperNode.literal] : item;
+          } else {
+            val = evaluate(mapperNode, rowScope(ctx, item));
+          }
+        }
+        if (isNumeric(val) && !Number.isNaN(val)) {
+          total = DecimalMath.add(total, val);
+        }
+      }
+      return total;
+    }
+    case "avg": {
+      const rows = args[0] ? evaluate(args[0], ctx) : null;
+      if (!Array.isArray(rows) || rows.length === 0) return 0;
+      const total = evaluateCall({ $expr: "sum", args }, ctx) as Numeric;
+      return DecimalMath.div(total, rows.length);
+    }
+  }
+
+  // Host-supplied functions (decision tables, extensions). A built-in operator or function can
+  // never be shadowed by a model-level name.
+  if (!BUILT_IN.has(op)) {
+    const custom = ctx.functions?.[op];
+    if (custom) return custom(args.map((arg) => evaluate(arg, ctx)));
+    throw new K1EvaluationError(`Unknown function or operator '${op}'`, "UNKNOWN_OPERATOR");
   }
 
   // Evaluate operands for arithmetic and comparisons
@@ -289,7 +351,7 @@ function evaluateCall(node: CallNode, ctx: EvalContext): unknown {
     }
     case "clamp": {
       if (left === null) return null;
-      const minVal = args[1] !== undefined ? evaluate(args[1], ctx) : null;
+      const minVal = right;
       const maxVal = args[2] !== undefined ? evaluate(args[2], ctx) : null;
       if (isNumeric(left) && isNumeric(minVal) && isNumeric(maxVal)) {
         return DecimalMath.min(DecimalMath.max(left, minVal), maxVal);
@@ -351,8 +413,9 @@ function evaluateCall(node: CallNode, ctx: EvalContext): unknown {
     }
     case "len": {
       if (left === null) return 0;
-      if (typeof left === "string" || Array.isArray(left)) return left.length;
-      return 0;
+      // Characters, not the UTF-16 units a string is stored in (spec/semantics/strings.md).
+      if (typeof left === "string") return [...left].length;
+      return Array.isArray(left) ? left.length : 0;
     }
     case "contains": {
       if (left === null || right === null) return false;
@@ -360,44 +423,12 @@ function evaluateCall(node: CallNode, ctx: EvalContext): unknown {
       if (Array.isArray(left)) return left.some((entry) => sameScalar(entry, right));
       return false;
     }
-    case "concat": {
-      const evaluatedArgs = args.map((a) => evaluate(a, ctx));
-      if (evaluatedArgs.some((a) => a === null || a === undefined)) {
-        return null;
-      }
-      return evaluatedArgs.map(String).join("");
-    }
 
     // Collection aggregates
     case "count": {
       if (left === null || left === undefined) return 0;
       if (Array.isArray(left)) return left.length;
       return 0;
-    }
-    case "sum": {
-      if (!Array.isArray(left)) return 0;
-      const mapperNode = args[1];
-      let total: Numeric = 0;
-      for (const item of left) {
-        let val: unknown = item;
-        if (mapperNode) {
-          if ("literal" in mapperNode && typeof mapperNode.literal === "string") {
-            val = typeof item === "object" && item !== null ? (item as Record<string, unknown>)[mapperNode.literal] : item;
-          } else {
-            const itemScope = typeof item === "object" && item !== null ? { ...(item as Record<string, unknown>), record: item } : { item };
-            val = evaluate(mapperNode, { ...ctx, ...itemScope });
-          }
-        }
-        if (isNumeric(val) && !Number.isNaN(val)) {
-          total = DecimalMath.add(total, val);
-        }
-      }
-      return total;
-    }
-    case "avg": {
-      if (!Array.isArray(left) || left.length === 0) return 0;
-      const total = evaluateCall({ $expr: "sum", args }, ctx) as Numeric;
-      return DecimalMath.div(total, left.length);
     }
 
     // Contextual & State
@@ -412,13 +443,6 @@ function evaluateCall(node: CallNode, ctx: EvalContext): unknown {
         return sameScalar(initialVal, currentVal);
       }
       return true;
-    }
-    case "coalesce": {
-      for (const arg of args) {
-        const val = evaluate(arg, ctx);
-        if (val !== null && val !== undefined) return val;
-      }
-      return null;
     }
     case "startsWith": {
       if (left === null || right === null) return false;
@@ -452,14 +476,7 @@ function evaluateCall(node: CallNode, ctx: EvalContext): unknown {
       return addDuration(String(left), String(right));
     }
 
-    default: {
-      // Host-supplied functions (decision tables, extensions) are resolved last, so a
-      // built-in operator or function can never be shadowed by a model-level name.
-      const custom = ctx.functions?.[op];
-      if (custom) {
-        return custom(args.map((arg) => evaluate(arg, ctx)));
-      }
+    default:
       throw new K1EvaluationError(`Unknown function or operator '${op}'`, "UNKNOWN_OPERATOR");
-    }
   }
 }

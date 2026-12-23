@@ -664,6 +664,136 @@
       "description": "Two decimals that a binary float would make equal are not equal",
       "input": { "expr": "9007199254740992 + 1.01 > 9007199254740992 + 1" },
       "expect": { "value": true }
+    },
+    {
+      "id": "expr-row-reaches-the-record",
+      "description": "Inside a row, record.<field> is a field of the outer record",
+      "input": {
+        "expr": "sum(lines, qty * record.rate)",
+        "context": {
+          "record": {
+            "rate": 3,
+            "lines": [
+              {
+                "qty": 2
+              },
+              {
+                "qty": 4
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "value": 18
+      }
+    },
+    {
+      "id": "expr-row-name-is-the-row-own",
+      "description": "A name that a row lacks is null, not the field of that name on the outer record",
+      "input": {
+        "expr": "sum(lines, qty * coalesce(discount, 1))",
+        "context": {
+          "record": {
+            "discount": 100,
+            "lines": [
+              {
+                "qty": 2,
+                "discount": 3
+              },
+              {
+                "qty": 4
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "value": 10
+      }
+    },
+    {
+      "id": "expr-row-name-shared-with-the-record",
+      "description": "A field of the outer record with the name of a row field does not disturb the sum",
+      "input": {
+        "expr": "sum(lines, qty * price)",
+        "context": {
+          "record": {
+            "qty": "two",
+            "lines": [
+              {
+                "qty": 2,
+                "price": 5
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "value": 10
+      }
+    },
+    {
+      "id": "expr-row-average-reaches-the-record",
+      "description": "avg() has the same row scope as sum()",
+      "input": {
+        "expr": "avg(lines, qty * record.rate)",
+        "context": {
+          "record": {
+            "rate": 3,
+            "lines": [
+              {
+                "qty": 2
+              },
+              {
+                "qty": 4
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "value": 9
+      }
+    },
+    {
+      "id": "expr-len-counts-code-points",
+      "description": "len() counts characters, not the units a text is stored in",
+      "input": {
+        "expr": "len(name)",
+        "context": {
+          "name": "𠀀山a"
+        }
+      },
+      "expect": {
+        "value": 3
+      }
+    },
+    {
+      "id": "expr-starts-with",
+      "description": "startsWith() compares the beginning of a text",
+      "input": {
+        "expr": "startsWith(number, 'INV-') && !startsWith(number, 'inv-')",
+        "context": {
+          "number": "INV-7"
+        }
+      },
+      "expect": {
+        "value": true
+      }
+    },
+    {
+      "id": "expr-coalesce-stops-at-a-value",
+      "description": "coalesce() does not evaluate what comes after the value it returns",
+      "input": {
+        "expr": "coalesce(total, total / 0)",
+        "context": {
+          "total": 5
+        }
+      },
+      "expect": {
+        "value": 5
+      }
     }
   ]
 }

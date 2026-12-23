@@ -18,7 +18,7 @@ import {
   UIDLDocument,
   declaredStoreRules,
 } from "@kerangka/compiler";
-import { ActorContext, Engine } from "@kerangka/engine-ts";
+import { ActorContext, DecisionError, Engine } from "@kerangka/engine-ts";
 import {
   BusPort,
   ConnectorsPort,
@@ -138,6 +138,9 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     }
     if (err instanceof DecimalPrecisionError) {
       return sendProblem(c, 422, err.code, err.message, [{ field: err.field, code: err.code, message: err.message }]);
+    }
+    if (err instanceof DecisionError) {
+      return sendProblem(c, 422, err.code, err.message);
     }
     // A store that enforces references refuses a write that points at nothing, and a delete of a
     // record others point to. Both are the caller's request, not an internal fault, and the
