@@ -2,6 +2,7 @@ package engine
 
 import (
 	"errors"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -428,7 +429,7 @@ func evalCall(op string, args []any, record map[string]any, actor *ActorContext)
 		if !arg.Supported {
 			return arg
 		}
-		return EvalOutcome{Supported: true, Value: arg.Value != nil}
+		return EvalOutcome{Supported: true, Value: arg.Value != nil && !lacks(args[0], arg.Value)}
 
 	case "is_null":
 		if len(args) != 1 {
@@ -438,7 +439,7 @@ func evalCall(op string, args []any, record map[string]any, actor *ActorContext)
 		if !arg.Supported {
 			return arg
 		}
-		return EvalOutcome{Supported: true, Value: arg.Value == nil}
+		return EvalOutcome{Supported: true, Value: arg.Value == nil || lacks(args[0], arg.Value)}
 
 	default:
 		return EvalOutcome{}
@@ -486,7 +487,7 @@ func evalTuple(tuple []any, record map[string]any, actor *ActorContext) EvalOutc
 		if !inner.Supported {
 			return inner
 		}
-		return EvalOutcome{Supported: true, Value: inner.Value == nil}
+		return EvalOutcome{Supported: true, Value: inner.Value == nil || lacks(tuple[1], inner.Value)}
 
 	case "!", "not":
 		if len(tuple) != 2 {
@@ -547,6 +548,66 @@ func evalTuple(tuple []any, record map[string]any, actor *ActorContext) EvalOutc
 	default:
 		return evalCall(op, tuple[1:], record, actor)
 	}
+}
+
+// evalListCondition evaluates a condition on a list. It differs from an expression in two comparisons
+// with a value that is missing: what the actor does not have equals nothing, and a flag that was
+// never set equals false.
+func evalListCondition(node any, record map[string]any, actor *ActorContext) EvalOutcome {
+	tuple, ok := node.([]any)
+	if !ok || len(tuple) == 0 {
+		return evalNode(node, record, actor)
+	}
+	switch tuple[0] {
+	case "and", "or":
+		isOr := tuple[0] == "or"
+		for _, arg := range tuple[1:] {
+			outcome := evalListCondition(arg, record, actor)
+			if !outcome.Supported || truthy(outcome.Value) == isOr {
+				return outcome
+			}
+		}
+		return EvalOutcome{Supported: len(tuple) > 1, Value: !isOr}
+	case "not":
+		if len(tuple) != 2 {
+			return EvalOutcome{}
+		}
+		inner := evalListCondition(tuple[1], record, actor)
+		return EvalOutcome{Supported: inner.Supported, Value: !truthy(inner.Value)}
+	case "==":
+		if len(tuple) != 3 {
+			return EvalOutcome{}
+		}
+		left, right := evalNode(tuple[1], record, actor), evalNode(tuple[2], record, actor)
+		if !left.Supported || !right.Supported {
+			return EvalOutcome{}
+		}
+		if lacks(tuple[1], left.Value) || lacks(tuple[2], right.Value) {
+			return EvalOutcome{Supported: true, Value: false}
+		}
+		if left.Value == nil && right.Value == false || left.Value == false && right.Value == nil {
+			return EvalOutcome{Supported: true, Value: true}
+		}
+		return compared("==", left.Value, right.Value)
+	}
+	return evalNode(node, record, actor)
+}
+
+// lacks reports whether an operand is an attribute that the actor does not have. The id and the
+// tenant of an ActorContext are empty then.
+func lacks(operand, value any) bool {
+	return (value == nil || value == "") && isOfActor(operand)
+}
+
+func isOfActor(operand any) bool {
+	switch node := operand.(type) {
+	case map[string]any:
+		path, _ := node["$bind"].(string)
+		return strings.HasPrefix(path, "actor.")
+	case []any:
+		return len(node) > 0 && node[0] == "actor"
+	}
+	return false
 }
 
 func joinTuplePath(args []any) string {
@@ -721,14 +782,15 @@ func isSource(when any) bool {
 	return false
 }
 
-func guardAllows(when any, record map[string]any) (bool, string) {
+// guardAllows evaluates a guard on a record with its computed fields.
+func (e *ReferenceEngine) guardAllows(when any, entityName string, record map[string]any, actor *ActorContext) (bool, string) {
 	if when == nil {
 		return true, ""
 	}
 	if isSource(when) {
 		return false, "GUARD_UNSUPPORTED"
 	}
-	outcome := evalNode(when, record, nil)
+	outcome := evalNode(e.known(when, entityName, record, actor), record, actor)
 	if !outcome.Supported {
 		return false, "GUARD_UNSUPPORTED"
 	}
@@ -738,21 +800,88 @@ func guardAllows(when any, record map[string]any) (bool, string) {
 	return true, ""
 }
 
-// evalCondition evaluates a condition against a record and actor.
-// The condition may be an AST node (map[string]any), a tuple ([]any),
-// or a simple expression string (e.g. "status == 'draft'").
-func evalCondition(cond any, record map[string]any, actor *ActorContext) EvalOutcome {
-	if cond == nil {
-		return EvalOutcome{Supported: true, Value: true}
-	}
-	if s, ok := cond.(string); ok {
-		ast, err := parseCondition(s)
-		if err != nil {
-			return EvalOutcome{Supported: false}
+// known returns a condition in which every name that this engine has no value for is a node that it
+// cannot evaluate. Without that such a name reads as null, and a condition like `!locked` holds.
+func (e *ReferenceEngine) known(node any, entityName string, record map[string]any, actor *ActorContext) any {
+	knows := true
+	switch n := node.(type) {
+	case map[string]any:
+		if _, ok := n["literal"]; ok {
+			return node
 		}
-		return evalNode(ast, record, actor)
+		if path, ok := n["$bind"].(string); ok {
+			if name, isActor := strings.CutPrefix(path, "actor."); isActor {
+				knows = knowsOf(actor, name)
+			} else {
+				knows = e.knowsField(strings.TrimPrefix(path, "record."), entityName, record)
+			}
+			break
+		}
+		operands, _ := n["args"].([]any)
+		args := make([]any, len(operands))
+		for i, operand := range operands {
+			args[i] = e.known(operand, entityName, record, actor)
+		}
+		return map[string]any{"$expr": n["$expr"], "args": args}
+	case []any:
+		if len(n) < 2 || n[0] == "literal" {
+			return node
+		}
+		switch n[0] {
+		case "actor":
+			knows = knowsOf(actor, joinTuplePath(n[1:]))
+		case "get":
+			knows = e.knowsField(joinTuplePath(n[1:]), entityName, record)
+		default:
+			tuple := []any{n[0]}
+			for _, operand := range n[1:] {
+				tuple = append(tuple, e.known(operand, entityName, record, actor))
+			}
+			return tuple
+		}
 	}
-	return evalNode(cond, record, actor)
+	if !knows {
+		return map[string]any{"$expr": nil}
+	}
+	return node
+}
+
+func knowsOf(actor *ActorContext, name string) bool {
+	return actor == nil || !actor.rolesOnly || name == "roles"
+}
+
+// knowsField reports whether a path begins with a field of the entity, or with a property that the
+// store keeps beside them, and not with a computed field that this engine leaves empty.
+func (e *ReferenceEngine) knowsField(path, entityName string, record map[string]any) bool {
+	name, _, _ := strings.Cut(path, ".")
+	def, declared := e.doc.Entities[entityName].Fields[name]
+	if !declared {
+		return e.keepsBesideFields(entityName, name)
+	}
+	compute := computeOf(def)
+	return compute == nil || (record[name] != nil && isCallForm(compute))
+}
+
+// conditionNode returns a condition in the form that evalNode takes. The condition of a permission
+// may be a text (e.g. "status == 'draft'").
+func conditionNode(cond any) (any, error) {
+	if text, ok := cond.(string); ok {
+		return parseCondition(text)
+	}
+	return cond, nil
+}
+
+// listed is a value whose list, if it is one, has the type that the operators take.
+func listed(value any) any {
+	list := reflect.ValueOf(value)
+	if list.Kind() != reflect.Slice {
+		return value
+	}
+	items := make([]any, list.Len())
+	for i := range items {
+		items[i] = list.Index(i).Interface()
+	}
+	return items
 }
 
 // Token types for simple condition parser.

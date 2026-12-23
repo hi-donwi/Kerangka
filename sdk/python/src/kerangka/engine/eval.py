@@ -8,13 +8,12 @@ An operator or syntax outside that subset is unsupported: the caller must refuse
 """
 
 import math
-from typing import Any, Dict, List, Optional, Tuple
+from typing import AbstractSet, Any, Dict, List, Optional, Tuple
 
 from .decimals import exact, held, round_half_even, written
 
-
-def eval_expr(node: Any, record: Optional[Dict[str, Any]] = None) -> Tuple[bool, Any]:
-    return eval_node(node, record, None)
+# A node that no evaluation supports.
+_UNKNOWN: Dict[str, Any] = {"$expr": None}
 
 
 def eval_node(
@@ -32,7 +31,7 @@ def eval_node(
             path = node["$bind"]
             if not isinstance(path, str):
                 return False, None
-            return True, _resolve_path(path, record, actor)
+            return True, resolve_path(path, record, actor)
         op = node.get("$expr")
         if not isinstance(op, str):
             return False, None
@@ -340,10 +339,10 @@ def _eval_tuple(
     return _call(op, tuple_node[1:], record, actor)
 
 
-def _resolve_path(
+def resolve_path(
     path: str,
     record: Optional[Dict[str, Any]],
-    actor: Optional[Dict[str, Any]],
+    actor: Optional[Dict[str, Any]] = None,
 ) -> Any:
     if path.startswith("actor."):
         return _resolve(path[6:], actor or {})
@@ -402,13 +401,18 @@ def _resolve(path: str, obj: Dict[str, Any]) -> Any:
     if not isinstance(obj, dict):
         return None
     if path in obj:
-        return obj[path]
+        return _listed(obj[path])
     current: Any = obj
     for seg in path.split("."):
         if not isinstance(current, dict) or seg not in current:
             return None
         current = current[seg]
-    return current
+    return _listed(current)
+
+
+def _listed(value: Any) -> Any:
+    """A tuple or a set, such as the roles of an actor, as the list that the operators take."""
+    return list(value) if isinstance(value, (tuple, set, frozenset)) else value
 
 
 def _truthy(value: Any) -> bool:
@@ -419,10 +423,14 @@ def _truthy(value: Any) -> bool:
     return True
 
 
-def guard_allows(when: Any, record: Dict[str, Any]) -> Tuple[bool, str]:
+def guard_allows(
+    when: Any,
+    record: Dict[str, Any],
+    actor: Optional[Dict[str, Any]] = None,
+) -> Tuple[bool, str]:
     if when is None:
         return True, ""
-    supported, value = eval_expr(when, record)
+    supported, value = eval_node(when, record, actor)
     if not supported:
         return False, "GUARD_UNSUPPORTED"
     if not _truthy(value):
@@ -430,19 +438,61 @@ def guard_allows(when: Any, record: Dict[str, Any]) -> Tuple[bool, str]:
     return True, ""
 
 
-def eval_condition(
-    cond: Any,
+def with_known_names(node: Any, names: AbstractSet[str]) -> Any:
+    """The condition, with a node that nothing evaluates in place of each field that has no value
+    here. Without that such a field reads as null, and a condition like `!locked` holds."""
+    if isinstance(node, dict):
+        if "literal" in node:
+            return node
+        path = node.get("$bind")
+        if isinstance(path, str):
+            known = path.startswith("actor.") or path.removeprefix("record.").partition(".")[0] in names
+            return node if known else _UNKNOWN
+        args = node.get("args")
+        if not isinstance(args, list):
+            return node
+        return {**node, "args": [with_known_names(arg, names) for arg in args]}
+    if isinstance(node, (list, tuple)) and len(node) > 1 and node[0] not in ("literal", "actor"):
+        if node[0] == "get":
+            return node if str(node[1]).partition(".")[0] in names else _UNKNOWN
+        return [node[0]] + [with_known_names(arg, names) for arg in node[1:]]
+    return node
+
+
+def eval_list_condition(
+    node: Any,
     record: Optional[Dict[str, Any]] = None,
     actor: Optional[Dict[str, Any]] = None,
 ) -> Tuple[bool, Any]:
-    if cond is None:
-        return True, True
-    if isinstance(cond, str):
-        ok, ast = parse_condition(cond)
-        if not ok:
+    """A condition on a list. It differs from an expression in two comparisons with a value that is
+    missing: what the actor does not have equals nothing, and a flag that was never set equals false
+    (spec/semantics/expressions.md, section 4)."""
+    if not isinstance(node, (list, tuple)) or not node:
+        return eval_node(node, record, actor)
+    op, args = node[0], node[1:]
+    if op in ("and", "or") and args:
+        for arg in args:
+            ok, value = eval_list_condition(arg, record, actor)
+            if not ok or _truthy(value) == (op == "or"):
+                return ok, value
+        return True, op == "and"
+    if op == "not" and len(args) == 1:
+        ok, value = eval_list_condition(args[0], record, actor)
+        return ok, not _truthy(value)
+    if op == "==" and len(args) == 2:
+        sides = [eval_node(arg, record, actor) for arg in args]
+        if not all(ok for ok, _ in sides):
             return False, None
-        return eval_node(ast, record, actor)
-    return eval_node(cond, record, actor)
+        values = [value for _, value in sides]
+        if any(value is None and _is_of_actor(arg) for arg, value in zip(args, values)):
+            return True, False
+        if None in values and any(value is False for value in values):
+            return True, True
+    return eval_node(node, record, actor)
+
+
+def _is_of_actor(node: Any) -> bool:
+    return isinstance(node, (list, tuple)) and len(node) > 0 and node[0] == "actor"
 
 
 class _Parser:

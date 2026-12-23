@@ -16,6 +16,9 @@ pub(crate) trait Functions {
 
     /// The moment the expressions of an operation share. `None` is the time of the clock.
     fn now(&self) -> Option<&str>;
+
+    /// The zone whose day `today()` is.
+    fn timezone(&self) -> &str;
 }
 
 /// What the names of an expression mean.
@@ -257,6 +260,7 @@ fn built_in<'v>(
         Op::Today => {
             let zone = left
                 .as_str()
+                .or_else(|| scope.functions.map(Functions::timezone))
                 .or_else(|| scope.name("timezone").and_then(Value::as_str));
             Value::String(temporal::today(zone.unwrap_or("UTC"), &now()?)?)
         }

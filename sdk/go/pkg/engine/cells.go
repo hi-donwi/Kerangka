@@ -220,7 +220,11 @@ func (c cells) evaluate(node any) (any, error) {
 	case op == "now" && len(values) == 0:
 		return c.now.Format(time.RFC3339), nil
 	case op == "today" && len(values) == 0:
-		return c.now.Format(time.DateOnly), nil
+		day, known := c.engine.today(c.now)
+		if !known {
+			return nil, errBeyondSubset
+		}
+		return day, nil
 	case (op == "-" || op == "neg") && len(values) == 1:
 		if values[0] == nil {
 			return nil, nil
@@ -275,6 +279,11 @@ func (c cells) read(path string) (any, error) {
 			if !c.isEvent {
 				return nil, errBeyondSubset
 			}
+			for name := range c.entity.Fields {
+				if c.leftEmpty(name) {
+					return nil, errBeyondSubset // The record would arrive without that field.
+				}
+			}
 			return c.record, nil
 		}
 		path = rest
@@ -286,15 +295,20 @@ func (c cells) read(path string) (any, error) {
 	if _, assigned := c.pending[root]; assigned && root != c.own {
 		return nil, errBeyondSubset
 	}
-	def := c.entity.Fields[root]
-	if compute := computeOf(def); compute != nil && (c.record[root] == nil || !isCallForm(compute)) {
+	if c.leftEmpty(root) {
 		return nil, errBeyondSubset
 	}
 	value := resolveBind(path, c.record)
 	if path == root {
-		value = plainValue(c.engine.typeOf(def), value)
+		value = plainValue(c.engine.typeOf(c.entity.Fields[root]), value)
 	}
 	return value, nil
+}
+
+// leftEmpty reports whether a field is a computed one that this engine has no value for.
+func (c cells) leftEmpty(name string) bool {
+	compute := computeOf(c.entity.Fields[name])
+	return compute != nil && (c.record[name] == nil || !isCallForm(compute))
 }
 
 // statementsThisEngineLacks are the statements of the vocabulary that only the reference runs.
@@ -347,6 +361,37 @@ func (e *ReferenceEngine) apply(statements any, entity kir.Entity, record map[st
 			}
 			events = append(events, map[string]any{"name": event, "data": data})
 		}
+	}
+	return events, "", ""
+}
+
+// emitted returns the events that a transition names in its `emit` list, by name or with data.
+func (e *ReferenceEngine) emitted(declared any, entity kir.Entity, record map[string]any, now time.Time) (events []map[string]any, code, message string) {
+	if declared == nil {
+		return nil, "", ""
+	}
+	list, ok := declared.([]any)
+	if !ok {
+		return nil, "STATEMENT_UNKNOWN", "has an 'emit' that is not a list of events"
+	}
+	scope := cells{engine: e, entity: entity, record: record, now: now, isEvent: true}
+	for _, raw := range list {
+		var data any = map[string]any{}
+		event, named := eventName(raw)
+		if entry, ok := raw.(map[string]any); ok {
+			if !named {
+				event, named = eventName(entry["name"])
+			}
+			data = entry["data"]
+		}
+		if !named {
+			return nil, "STATEMENT_UNKNOWN", fmt.Sprintf("has an event without a name in its 'emit': %s", describe(raw))
+		}
+		value, err := scope.resolve(data)
+		if err != nil {
+			return nil, "STATEMENT_UNSUPPORTED", unresolved("emits '"+event+"' with", data)
+		}
+		events = append(events, map[string]any{"name": event, "data": value})
 	}
 	return events, "", ""
 }
@@ -406,9 +451,22 @@ func (e *ReferenceEngine) defaultOf(def map[string]any, now time.Time) (any, boo
 	case op == "now" && len(args) == 0:
 		return now.UTC().Format(time.RFC3339), true
 	case op == "today" && len(args) == 0:
-		return now.UTC().Format(time.DateOnly), true
+		if day, known := e.today(now); known {
+			return day, true
+		}
 	}
 	return nil, false
+}
+
+// today is the day of a moment in the time zone of the application, its `meta.timezone`, which is
+// UTC for one that names none. It reports false for a zone that this program has no data of.
+func (e *ReferenceEngine) today(now time.Time) (string, bool) {
+	name, _ := e.doc.Meta["timezone"].(string)
+	zone, err := time.LoadLocation(name)
+	if err != nil {
+		return "", false
+	}
+	return now.In(zone).Format(time.DateOnly), true
 }
 
 // hasKnownDefault reports whether this engine can evaluate the default of a field, or has none to

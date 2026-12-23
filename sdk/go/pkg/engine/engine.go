@@ -426,6 +426,9 @@ type ActorContext struct {
 	TenantID string         `json:"tenantId,omitempty"`
 	Roles    []string       `json:"roles,omitempty"`
 	Extra    map[string]any `json:"extra,omitempty"`
+
+	// rolesOnly is a caller that gave the roles of an actor and nothing else about them.
+	rolesOnly bool
 }
 
 // Resolve resolves an actor attribute such as id, tenantId, roles, or a dotted extra field.
@@ -439,10 +442,10 @@ func (a *ActorContext) Resolve(path string) any {
 	case "tenantId":
 		return a.TenantID
 	case "roles":
-		return a.Roles
+		return listed(a.Roles)
 	}
 	if a.Extra != nil {
-		return resolveBind(path, a.Extra)
+		return listed(resolveBind(path, a.Extra))
 	}
 	return nil
 }
@@ -525,7 +528,11 @@ func (e *ReferenceEngine) CanOperate(
 				}
 			}
 			for _, cond := range conditions {
-				outcome := evalCondition(cond, record, actor)
+				node, err := conditionNode(cond)
+				if err != nil {
+					continue
+				}
+				outcome := evalNode(e.known(node, entityName, record, actor), record, actor)
 				if outcome.Supported && truthy(outcome.Value) {
 					return Decision{Allowed: true}
 				}
@@ -607,16 +614,14 @@ func (e *ReferenceEngine) AuthorizeRead(entityName string, actor *ActorContext) 
 	}
 
 	// 3. The entity's declared readFilter
-	declared := entity.ReadFilter
-	if declaredStr, ok := declared.(string); ok && declaredStr != "" {
+	if declared, ok := entity.ReadFilter.([]any); ok {
+		conditions = append(conditions, declared)
+	} else if entity.ReadFilter != nil {
 		return ReadScope{
 			Allowed: false,
 			Code:    "READ_FILTER_NOT_COMPILED",
-			Reason:  fmt.Sprintf("The readFilter on '%s' is still a string, so it was never lowered and would be ignored. This is a compiler bypass, not a model error.", entityName),
+			Reason:  fmt.Sprintf("The readFilter on '%s' is not a compiled condition, so it would be ignored. This is a compiler bypass, not a model error.", entityName),
 		}
-	}
-	if declaredArr, ok := declared.([]any); ok && len(declaredArr) > 0 {
-		conditions = append(conditions, declaredArr)
 	}
 
 	if len(conditions) == 0 {
@@ -640,12 +645,13 @@ func (e *ReferenceEngine) ReadFilter(entityName string, actor *ActorContext) any
 	return scope.Where
 }
 
-// EvalFilter evaluates a predicate tuple against a record and actor context in memory.
+// EvalFilter reports whether a list keeps a record: the condition holds as conditions on a list do
+// (spec/semantics/expressions.md, section 4). A condition this engine cannot evaluate keeps none.
 func (e *ReferenceEngine) EvalFilter(predicate any, record map[string]any, actor *ActorContext) bool {
 	if predicate == nil {
 		return true
 	}
-	outcome := evalNode(predicate, record, actor)
+	outcome := evalListCondition(predicate, record, actor)
 	return outcome.Supported && truthy(outcome.Value)
 }
 
@@ -656,13 +662,29 @@ func (e *ReferenceEngine) HasReadFilter(entityName string) bool {
 	return ok && entity.ReadFilter != nil
 }
 
-// Transition executes a state transition deterministically.
+// Transition executes a state transition deterministically, for an actor of whom only the roles are
+// known. A guard that reads anything else about the actor is GUARD_UNSUPPORTED: TransitionAs takes
+// the whole actor.
 func (e *ReferenceEngine) Transition(
 	entityName string,
 	record map[string]any,
 	transitionName string,
 	actorRoles []string,
 ) (ExecutionResult, error) {
+	return e.TransitionAs(entityName, record, transitionName, &ActorContext{Roles: actorRoles, rolesOnly: true})
+}
+
+// TransitionAs executes a state transition deterministically for an actor. No actor is an anonymous
+// one, which has no roles and no id.
+func (e *ReferenceEngine) TransitionAs(
+	entityName string,
+	record map[string]any,
+	transitionName string,
+	actor *ActorContext,
+) (ExecutionResult, error) {
+	if actor == nil {
+		actor = &ActorContext{}
+	}
 	entity, ok := e.doc.Entities[entityName]
 	if !ok {
 		return ExecutionResult{OK: false, Error: "UNKNOWN_ENTITY"}, errors.New("unknown entity")
@@ -688,7 +710,7 @@ func (e *ReferenceEngine) Transition(
 		hasRole := false
 		for _, r := range roles {
 			rStr, _ := r.(string)
-			for _, ar := range actorRoles {
+			for _, ar := range actor.Roles {
 				if ar == rStr {
 					hasRole = true
 					break
@@ -740,7 +762,7 @@ func (e *ReferenceEngine) Transition(
 	// A guard this subset cannot evaluate refuses the transition rather than skipping it.
 	// A guard it can evaluate must be true; false is GUARD_FAILED, not a skipped check (ADR-0008).
 	if when, ok := tr["when"]; ok && when != nil {
-		allowed, code := guardAllows(when, record)
+		allowed, code := e.guardAllows(when, entityName, e.Compute(entityName, record), actor)
 		if !allowed {
 			message := fmt.Sprintf("transition '%s' guard evaluated to false", transitionName)
 			if code == "GUARD_UNSUPPORTED" {
@@ -754,7 +776,14 @@ func (e *ReferenceEngine) Transition(
 	toStatus, _ := tr["to"].(string)
 	nextRecord[statusField] = toStatus
 
-	events, code, message := e.apply(tr["then"], entity, nextRecord, time.Now().UTC())
+	now := time.Now().UTC()
+	events, code, message := e.apply(tr["then"], entity, nextRecord, now)
+	if code == "" {
+		// The events that the transition names come after those of its statements.
+		var named []map[string]any
+		named, code, message = e.emitted(tr["emit"], entity, nextRecord, now)
+		events = append(events, named...)
+	}
 	if code != "" {
 		return ExecutionResult{OK: false, Error: code, Message: fmt.Sprintf("transition '%s' %s", transitionName, message)}, nil
 	}

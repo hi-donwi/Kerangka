@@ -29,15 +29,15 @@ than skipped, because skipping would grant what the model forbids (ADR-0008, ADR
 | The type, `min`, `max` and format of a field, also inside an embedded entity | Checked on every create and update, with the codes of the reference engine: `TYPE_MISMATCH`, `INVALID_FORMAT`, `INVALID_DECIMAL`, `INVALID_ENUM_VALUE`, `MIN_CONSTRAINT`, `MAX_CONSTRAINT` (422, ADR-0054). A field of a value type must hold an object, whose own fields are not checked |
 | A `unique` field | A second record with its value answers `409 NOT_UNIQUE`, from the store (see below) |
 | A default that is an expression | `now()` and `today()` are evaluated, and `actor.*` for a `system` field. Any other is `DEFAULT_UNSUPPORTED`; the server answers 501 to a write that leaves the field out |
-| A transition guard in the comparison subset | Evaluated. False is `GUARD_FAILED` (422), not a skipped check |
-| A transition guard outside that subset (`today()`, `sum`, arithmetic), or one that is source text because the model was not compiled | `GUARD_UNSUPPORTED`; the server answers 501 |
-| `set` and `emit` in the `then` of a transition | Run. A value is resolved by the cell rule (`spec/semantics/cells.md`): `title` is the field, `'title'` and `sent` are text |
+| A transition guard in the comparison subset | Evaluated with the record and the actor. False is `GUARD_FAILED` (422), not a skipped check. `Transition` takes the roles of the actor alone; a guard that reads `actor.id` or another attribute needs `TransitionAs` |
+| A transition guard outside that subset (`today()`, `sum`, arithmetic, `input.reason`, a computed field this SDK leaves empty), or one that is source text because the model was not compiled | `GUARD_UNSUPPORTED`; the server answers 501 |
+| `set` and `emit` in the `then` of a transition, and its `emit` list | Run. `today()` is the day in the `meta.timezone` of the application. A value is resolved by the cell rule (`spec/semantics/cells.md`): `title` is the field, `'title'` and `sent` are text |
 | Any other statement in `then` (`if`, `append`, `remove`, `create`, `transition`, `call`, `fail`, `timer`, `after`), or a value outside that subset (arithmetic, `addDays`, `actor.id`, `input.reason`, a decision table) | `STATEMENT_UNSUPPORTED`; the server answers 501, and stores nothing. A statement that is not of the vocabulary is `STATEMENT_UNKNOWN` (422) |
 | A rule or an invariant in that subset | Evaluated on every create and update, invariants on every transition too. A record that breaks one answers 422 with `RULE_FAILED` or `INVARIANT_FAILED`; a value the check cannot be evaluated on, such as text for a number, is `RULE_EVALUATION_ERROR` or `INVARIANT_EVALUATION_ERROR` |
 | A rule with `versions` | The version of the record's `effectiveDate`, or of today without one. A date that no version covers is refused (`EFFECTIVE_VERSION_GAP` and the codes beside it) |
 | A rule or an invariant outside that subset, or one that reads a computed field this SDK leaves empty | `RULE_UNSUPPORTED` or `INVARIANT_UNSUPPORTED`; the server answers 501 to every write it applies to, and stores nothing |
-| A role-map permission with a condition (`"billing": "status == 'draft'"`) | 501 for that caller; roles mapped to `true` and role lists are enforced |
-| A `readFilter` | Reads of that entity answer 501 |
+| A role-map permission with a condition (`"billing": "status == 'draft'"`) | 501 for that caller from the server. `CanOperate` decides it when it is given the record; roles mapped to `true` and role lists are enforced |
+| A `readFilter` | Reads of that entity answer 501. `AuthorizeRead` and `EvalFilter` apply it to records you hold |
 | A computed field with an expression it does not compute | Left empty; a value the caller sends for it is ignored |
 
 Run models that need the rest through the reference engine (`kerangka serve`) until it lands.

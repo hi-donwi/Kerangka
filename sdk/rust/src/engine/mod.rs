@@ -136,6 +136,10 @@ impl Functions for Tables<'_> {
     fn now(&self) -> Option<&str> {
         self.now
     }
+
+    fn timezone(&self) -> &str {
+        &self.engine.model.timezone
+    }
 }
 
 /// Who asks for an operation.

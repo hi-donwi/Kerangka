@@ -590,7 +590,7 @@ export class Engine {
     return {
       ...base,
       functions: this.decisionFunctions(base.now as string | Date | undefined),
-      $timezone: this.ir.meta?.timezone,
+      $timezone: this.ir.meta?.timezone ?? "UTC",
     };
   }
 

@@ -5,7 +5,7 @@ Status: Draft
 License: Apache-2.0
 """
 
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List, Optional, Set
 from dataclasses import dataclass, field
 from decimal import Decimal
 import datetime
@@ -13,11 +13,24 @@ import operator
 import re
 
 from .decimals import add, exact, held, is_numeric, multiply, plain, read_decimal, written
-from .eval import guard_allows, eval_condition, eval_node, _truthy
+from .cells import Cells, Clock, Refused, Unknown, apply, default_of, emitted
+from .eval import eval_list_condition, eval_node, guard_allows, parse_condition, with_known_names, _truthy
 
 DECIMAL_WIRE = re.compile(r"^-?\d+(\.\d+)?$")
 _BOUNDS = ((">=", operator.ge), (">", operator.gt), ("<=", operator.le), ("<", operator.lt))
 RANGE_PATTERN = re.compile(r"^([\[(])\s*(-?[0-9.]+)\s*\.\.\s*(-?[0-9.]+)\s*([\])])$")
+
+
+def _snake_case(name: str) -> str:
+    return re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name).lower()
+
+
+# What a store may keep for a record on its own account, whatever the model declares.
+_STORE_OWNED = frozenset(
+    spelling
+    for name in ("version", "deleted", "deletedAt", "createdAt", "updatedAt", "createdBy", "updatedBy")
+    for spelling in (name, _snake_case(name))
+)
 
 
 def _amount(row: Dict[str, Any], name: str) -> Decimal:
@@ -143,7 +156,9 @@ class ReferenceEngine:
                         reason=f"'{operation}' on '{entity_name}' is granted to this actor only under a condition on the record",
                     )
                 for cond in conditions:
-                    ok, val = eval_condition(cond, record, actor)
+                    ok, node = parse_condition(cond) if isinstance(cond, str) else (True, cond)
+                    if ok:
+                        ok, val = eval_node(self._known(node, entity_name, record), record, actor)
                     if ok and _truthy(val):
                         return Decision(allowed=True)
                 return Decision(
@@ -191,7 +206,8 @@ class ReferenceEngine:
         conditions: List[Any] = []
         fields = entity.get("fields", {})
         multitenancy = self.doc.get("multitenancy")
-        is_tenant_scoped = ("tenantId" in fields) or (multitenancy is not None)
+        traits = entity.get("traits") or []
+        is_tenant_scoped = "tenantId" in fields or multitenancy is not None or "std:tenantScoped" in traits
 
         if is_tenant_scoped:
             tenant_id = (actor or {}).get("tenantId")
@@ -201,9 +217,8 @@ class ReferenceEngine:
                     code="PERMISSION_DENIED",
                     reason=f"'{entity_name}' is tenant-scoped and the request established no tenant.",
                 )
-            conditions.append(["==", ["get", "tenantId"], tenant_id])
+            conditions.append(["==", ["get", self._tenant_field(entity_name)], tenant_id])
 
-        traits = entity.get("traits", [])
         is_soft_delete = (
             "std:softDelete" in traits
             or "deleted" in fields
@@ -216,14 +231,14 @@ class ReferenceEngine:
                 conditions.append(["is_null", ["get", "deletedAt"]])
 
         declared = entity.get("readFilter")
-        if isinstance(declared, str) and declared:
+        if isinstance(declared, list):
+            conditions.append(declared)
+        elif declared is not None:
             return ReadScope(
                 allowed=False,
                 code="READ_FILTER_NOT_COMPILED",
-                reason=f"The readFilter on '{entity_name}' is still a string, so it was never lowered and would be ignored.",
+                reason=f"The readFilter on '{entity_name}' is not a compiled condition, so it would be ignored.",
             )
-        if isinstance(declared, list) and declared:
-            conditions.append(declared)
 
         if not conditions:
             return ReadScope(allowed=True, where=None)
@@ -245,9 +260,10 @@ class ReferenceEngine:
         record: Optional[Dict[str, Any]],
         actor: Optional[Dict[str, Any]] = None,
     ) -> bool:
+        """Whether a list keeps a record. A condition this engine cannot evaluate keeps none."""
         if predicate is None:
             return True
-        ok, val = eval_node(predicate, record, actor)
+        ok, val = eval_list_condition(predicate, record, actor)
         return ok and _truthy(val)
 
     def has_read_filter(self, entity_name: str) -> bool:
@@ -497,13 +513,17 @@ class ReferenceEngine:
         entity = self.entities.get(entity_name, {})
         fields = entity.get("fields", {})
         result = dict(record)
+        clock = self._clock()
 
         for field_name, raw_def in fields.items():
             field_def = raw_def if isinstance(raw_def, dict) else {}
 
             # Set default if missing
-            if field_name not in result and "default" in field_def and field_def["default"] is not None:
-                result[field_name] = field_def["default"]
+            if field_name not in result and field_def.get("default") is not None:
+                try:
+                    result[field_name] = default_of(field_def["default"], clock, self._has_decision)
+                except Unknown:
+                    pass  # `validate` reports it.
 
             # Compute
             compute_expr = field_def.get("compute") if isinstance(field_def, dict) else None
@@ -562,10 +582,25 @@ class ReferenceEngine:
         record = self._exact_record(entity_name, record) or {}
         errors: List[ValidationErrorItem] = []
         fields = entity.get("fields", {})
+        clock = self._clock()
 
         for field_name, raw_def in fields.items():
             field_def = raw_def if isinstance(raw_def, dict) else {}
             val = record.get(field_name)
+
+            if field_name not in record and field_def.get("default") is not None:
+                try:
+                    default_of(field_def["default"], clock, self._has_decision)
+                except Unknown:
+                    errors.append(ValidationErrorItem(
+                        field=field_name,
+                        message=(
+                            f"Field '{field_name}' has a default this engine cannot evaluate yet; give the "
+                            "field a value, or run it through the reference engine"
+                        ),
+                        code="DEFAULT_UNSUPPORTED",
+                    ))
+                    continue
 
             # Required check
             if field_def.get("required") and (val is None or val == ""):
@@ -597,6 +632,8 @@ class ReferenceEngine:
                             code="INVALID_ENUM"
                         ))
 
+        errors += self._broken_checks(entity_name, record, "rules", "check", "RULE")
+        errors += self._broken_checks(entity_name, record, "invariants", "assert", "INVARIANT")
         return ValidationResult(valid=len(errors) == 0, errors=errors)
 
     def transition(
@@ -648,10 +685,12 @@ class ReferenceEngine:
             )
 
         # A guard this subset cannot evaluate refuses the transition. One it can evaluate
-        # must be true; false is GUARD_FAILED, not a skipped check (ADR-0008).
+        # must be true; false is GUARD_FAILED, not a skipped check (ADR-0008). It reads the record
+        # with its computed fields.
         when = transition_def.get("when")
         if when is not None:
-            allowed, code = guard_allows(when, record)
+            computed = self._exact_record(entity_name, self.compute(entity_name, record)) or {}
+            allowed, code = guard_allows(self._known(when, entity_name, computed), computed, actor)
             if not allowed:
                 message = f"Transition '{transition_name}' guard evaluated to false"
                 if code == "GUARD_UNSUPPORTED":
@@ -666,20 +705,90 @@ class ReferenceEngine:
         target_state = transition_def.get("to")
         next_record[status_field] = target_state
 
-        events: List[Dict[str, Any]] = []
-        side_effects = transition_def.get("then", [])
-        if isinstance(side_effects, list):
-            for effect in side_effects:
-                if isinstance(effect, dict):
-                    if "emit" in effect:
-                        events.append({"name": effect["emit"], "data": effect.get("data")})
-                    if "set" in effect and isinstance(effect["set"], dict):
-                        for k, v in effect["set"].items():
-                            if v == "now()":
-                                next_record[k] = datetime.datetime.now(datetime.timezone.utc).isoformat()
-                            else:
-                                next_record[k] = v
+        clock = self._clock()
+
+        def cells(is_event: bool) -> Cells:
+            return Cells(next_record, clock, lambda values: self._left_empty(entity_name, values), is_event)
+
+        try:
+            events = apply(transition_def.get("then"), next_record, cells)
+            # The events that the transition names come after those of its statements.
+            events += emitted(transition_def.get("emit"), cells(True))
+        except Refused as refusal:
+            return ExecutionResult(
+                ok=False, error=refusal.code, message=f"Transition '{transition_name}' {refusal}"
+            )
 
         final_record = self.compute(entity_name, next_record)
+        broken = self._broken_checks(entity_name, final_record, "invariants", "assert", "INVARIANT")
+        if broken:
+            return ExecutionResult(ok=False, error=broken[0].code, message=broken[0].message)
         return ExecutionResult(ok=True, record=final_record, events=events)
 
+    def _has_decision(self, name: str) -> bool:
+        return name in (self.doc.get("decisions") or {})
+
+    def _clock(self) -> Clock:
+        meta = self.doc.get("meta")
+        timezone = meta.get("timezone") if isinstance(meta, dict) else None
+        return Clock(datetime.datetime.now(datetime.timezone.utc), timezone)
+
+    def _known(self, condition: Any, entity_name: str, record: Dict[str, Any]) -> Any:
+        """The condition, which nothing evaluates where it reads what this engine has no value for."""
+        entity = self.entities.get(entity_name, {})
+        tenant = self._tenant_field(entity_name)
+        beside = {"id", entity.get("key") or "id", "tenantId", "tenant_id", tenant, _snake_case(tenant)}
+        names = (set(entity.get("fields", {})) | beside | _STORE_OWNED) - self._left_empty(entity_name, record)
+        return with_known_names(condition, names)
+
+    def _left_empty(self, entity_name: str, record: Dict[str, Any]) -> Set[str]:
+        """The computed fields that this engine has no value for. It computes a call of a decision
+        table or of `sum`, and a compiled expression not."""
+        empty = set()
+        for name, field_def in self.entities.get(entity_name, {}).get("fields", {}).items():
+            compute = field_def.get("compute") if isinstance(field_def, dict) else None
+            is_call = (isinstance(compute, str) and "(" in compute and compute.endswith(")")) or (
+                isinstance(compute, dict) and compute.get("type") == "call"
+            )
+            if compute and (not is_call or record.get(name) is None):
+                empty.add(name)
+        return empty
+
+    def _broken_checks(
+        self, entity_name: str, record: Dict[str, Any], kind: str, check: str, code: str
+    ) -> List[ValidationErrorItem]:
+        """The rules or the invariants that the record does not hold to, and those that this engine
+        cannot evaluate, which are refused rather than skipped."""
+        declared = self.entities.get(entity_name, {}).get(kind) or []
+        exact_record = self._exact_record(entity_name, record) or {}
+        broken = []
+        for entry in declared:
+            entry = entry if isinstance(entry, dict) else {}
+            name, node = entry.get("id"), entry.get(check)
+            supported, holds = False, None
+            # A record is checked the same for every actor, and one of several versions is not chosen.
+            if isinstance(node, (dict, list)) and not entry.get("versions") and entry.get("when") is None:
+                supported, holds = eval_node(self._known(node, entity_name, exact_record), exact_record)
+            if not supported:
+                broken.append(ValidationErrorItem(
+                    field=entry.get("field"),
+                    message=(
+                        f"{code.lower()} '{name}' needs something this engine cannot evaluate yet; "
+                        "run it through the reference engine"
+                    ),
+                    code=f"{code}_UNSUPPORTED",
+                ))
+            elif not _truthy(holds):
+                broken.append(ValidationErrorItem(
+                    field=entry.get("field"),
+                    message=entry.get("message") or f"{code.lower()} '{name}' does not hold",
+                    code=f"{code}_FAILED",
+                ))
+        return broken
+
+    def _tenant_field(self, entity_name: str) -> str:
+        """The field that holds the tenant of a record (ADR-0031)."""
+        multitenancy = self.doc.get("multitenancy")
+        if "tenantId" not in self.entities.get(entity_name, {}).get("fields", {}) and isinstance(multitenancy, dict):
+            return multitenancy.get("field") or "tenantId"
+        return "tenantId"
