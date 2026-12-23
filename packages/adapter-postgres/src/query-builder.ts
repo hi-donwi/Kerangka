@@ -73,12 +73,18 @@ export class PostgresQueryBuilder {
   buildFind(
     entityName: string,
     filter?: QueryFilter,
-    options?: QueryOptions
+    options?: QueryOptions,
+    /** The columns of a `float` that are still text, as 0.1.11 made them. */
+    numbersInText: ReadonlySet<string> = new Set()
   ): { dataQuery: ParameterizedQuery; countQuery: ParameterizedQuery; exact: boolean } {
     const tableName = sqlIdentifier(toSnakeCase(entityName));
     const pkCol = sqlIdentifier(this.getPkColumn(entityName));
     const tenantCol = this.getTenantColumn(entityName);
     const entity = this.kir?.entities[entityName];
+    // As text `10` is less than `9`. A blank was stored as it came, and is no number. The first cast
+    // keeps the expression right for a column that has been changed since the store looked.
+    const compared = (column: string) =>
+      numbersInText.has(column) ? `NULLIF(${sqlIdentifier(column)}::text, '')::double precision` : sqlIdentifier(column);
 
     const whereClauses: string[] = [];
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -96,7 +102,7 @@ export class PostgresQueryBuilder {
 
     if (filter) {
       for (const [k, v] of Object.entries(filter)) {
-        whereClauses.push(`${this.column(entityName, k)} = $${paramIndex++}`);
+        whereClauses.push(`${compared(this.columnName(entityName, k))} = $${paramIndex++}`);
         values.push(v);
       }
     }
@@ -113,7 +119,7 @@ export class PostgresQueryBuilder {
       // naming a collation there would keep PostgreSQL from using the column's index.
       column: (field, operator) => {
         const strict = (operator === "<>" || operator === "not in") && TEXT_TYPES.has(entity!.fields[field]!.type);
-        return `${sqlIdentifier(toSnakeCase(field))}${strict ? ' COLLATE "C"' : ""}`;
+        return `${compared(toSnakeCase(field))}${strict ? ' COLLATE "C"' : ""}`;
       },
       parameter: (value, field) => {
         values.push(value);
@@ -148,7 +154,7 @@ export class PostgresQueryBuilder {
     const order = Object.entries(options?.sort ?? {}).map(([col, dir]) => {
       const direction = SORT_DIRECTIONS[String(dir).toLowerCase()];
       if (!direction) throw new RangeError("A sort direction must be asc or desc.");
-      return { column: this.column(entityName, col), direction };
+      return { column: compared(this.columnName(entityName, col)), direction };
     });
     // The key is unique within a tenant, so a list of every tenant needs the tenant too.
     for (const column of tenantCol && !options?.tenantId ? [pkCol, tenantCol] : [pkCol]) {
@@ -416,9 +422,13 @@ export class PostgresQueryBuilder {
    * reports the same way.
    */
   private column(entityName: string, property: string): string {
+    return sqlIdentifier(this.columnName(entityName, property));
+  }
+
+  private columnName(entityName: string, property: string): string {
     const column = columnOf(this.kir, entityName, property);
     if (column === undefined) throw new UnknownFieldError(entityName, property);
-    return sqlIdentifier(column);
+    return column;
   }
 
   private dropTenant(values: Record<string, unknown>): void {

@@ -73,7 +73,7 @@ interface TableColumn {
 /** How a column is read back: the property it is, and what its text may stand for. */
 interface ColumnReading {
   readonly property: string;
-  readonly as: "json" | "boolean" | "text" | "undeclared";
+  readonly as: "json" | "boolean" | "text" | "float" | "undeclared";
 }
 
 /** What a store knows of its database, for as long as the database's schema stays the same. */
@@ -826,6 +826,7 @@ export class SqliteStore implements StorePort {
         const as = field.type === "list" ? "json"
           : field.type === "boolean" || field.type === "bool" ? "boolean"
           : TEXT_TYPES.has(field.type) ? "text"
+          : field.type === "float" ? "float"
           : "undeclared";
         const column = toSnakeCase(property);
         if (!known.has(column)) known.set(column, { property, as });
@@ -847,7 +848,12 @@ export class SqliteStore implements StorePort {
    */
   private readColumn(entityName: string, property: string, columns: ReadonlySet<string>): string | undefined {
     const column = columnOf(this.kir, entityName, property);
-    if (column !== undefined && columns.has(column)) return quoteIdentifier(column);
+    if (column !== undefined && columns.has(column)) {
+      // As text `10` is less than `9`.
+      const numberInText = this.readings(entityName).get(column)?.as === "float"
+        && this.tableColumns(toSnakeCase(entityName))?.get(column)?.numeric === false;
+      return numberInText ? `CAST(NULLIF(${quoteIdentifier(column)}, '') AS REAL)` : quoteIdentifier(column);
+    }
     if (column !== undefined && isDeclaredProperty(this.kir, entityName, property)) return undefined;
     throw new UnknownFieldError(entityName, property);
   }
@@ -977,6 +983,12 @@ export class SqliteStore implements StorePort {
 function readColumnValue(as: ColumnReading["as"], value: unknown): unknown {
   if (value === null || value === undefined) return null;
   if (as === "boolean") return Boolean(value);
+  // The column of a `float` was TEXT until 0.2.0, and SQLite cannot change the type of a column.
+  // A blank was kept there as it came.
+  if (as === "float" && typeof value === "string") {
+    if (value.trim() === "") return null;
+    return Number.isFinite(Number(value)) ? Number(value) : value;
+  }
   // Nothing says what an undeclared column holds, so there the text itself has to.
   if (as === "json" || (as === "undeclared" && typeof value === "string" && /^[[{]/.test(value))) {
     try {

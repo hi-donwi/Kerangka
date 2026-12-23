@@ -7,7 +7,7 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
-import { generateDDL, KIRDocument, sqlColumnType, tenantColumn, toSnakeCase } from "@kerangka/compiler";
+import { generateDDL, KIRDocument, sqlColumnType, sqlIdentifier, tenantColumn, toSnakeCase } from "@kerangka/compiler";
 import {
   OutboxMessage,
   QueryFilter,
@@ -27,6 +27,16 @@ import { calendarDate } from "./calendar-date.js";
 import { PostgresQueryBuilder } from "./query-builder.js";
 
 /**
+ * The answer to a statement. `pg` gives `fields`, which tell a `TEXT` column from a `JSONB` one, so an
+ * executor of the caller's own should pass them on. Without them a `json` field in a `TEXT` column,
+ * as 0.1.11 made it, is taken for a text.
+ */
+export interface PostgresResult<R = Record<string, unknown>> {
+  rows: R[];
+  fields?: ReadonlyArray<{ name: string; dataTypeID: number }>;
+}
+
+/**
  * What the store sends its statements through: a `pg` `Pool`, a `pg` `Client`, or an object of the
  * caller's own.
  *
@@ -36,7 +46,7 @@ import { PostgresQueryBuilder } from "./query-builder.js";
  */
 export interface PostgresExecutor {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  query<R = any>(sql: string, params?: any[]): Promise<{ rows: R[] }>;
+  query<R = any>(sql: string, params?: any[]): Promise<PostgresResult<R>>;
 
   /**
    * Runs `fn` on one connection inside a transaction, committed when it resolves and rolled back
@@ -81,6 +91,8 @@ function gateOf(executor: PostgresExecutor): TransactionGate {
 const PG_FOREIGN_KEY_VIOLATION = "23503";
 /** The SQLSTATE PostgreSQL reports for a primary key or `UNIQUE` violation (`unique_violation`). */
 const PG_UNIQUE_VIOLATION = "23505";
+/** The type `text` in `pg_type`. */
+const PG_TEXT = 25;
 /** The SQLSTATE PostgreSQL reports for a column the table does not have (`undefined_column`). */
 const PG_UNDEFINED_COLUMN = "42703";
 /** What PostgreSQL reports for a value the type of its column cannot hold: `abc` for a UUID or a number, 30 February. */
@@ -112,6 +124,7 @@ export class PostgresStore implements StorePort {
   /** Set on the store a transaction hands out. */
   private readonly pinned?: Connection;
   private readonly properties = new Map<string, Map<string, string>>();
+  private readonly textNumbers = new Map<string, ReadonlySet<string>>();
 
   constructor(options: PostgresStoreOptions) {
     this.executor = options.executor;
@@ -169,7 +182,7 @@ export class PostgresStore implements StorePort {
     });
     const row = res?.rows[0];
     if (!row) return null;
-    return this.deserializeRow(entityName, row) as T;
+    return this.deserializeRow(entityName, row, res.fields) as T;
   }
 
   async find<T = Record<string, unknown>>(
@@ -177,7 +190,9 @@ export class PostgresStore implements StorePort {
     filter?: QueryFilter,
     options?: QueryOptions
   ): Promise<QueryResult<T>> {
-    const { dataQuery, countQuery, exact } = this.builder.buildFind(entityName, filter, options);
+    const compares = filter !== undefined || options?.where !== undefined || options?.sort !== undefined;
+    const numbersInText = compares ? await this.numbersInText(entityName) : undefined;
+    const { dataQuery, countQuery, exact } = this.builder.buildFind(entityName, filter, options, numbersInText);
     const page = exact ? options?.exactPage : options;
     const { limit, offset } = page ?? {};
 
@@ -194,7 +209,7 @@ export class PostgresStore implements StorePort {
 
     const properties = this.propertiesByColumn(entityName);
     return {
-      items: dataRes.rows.map((row) => this.deserializeRow(entityName, row, properties) as T),
+      items: dataRes.rows.map((row) => this.deserializeRow(entityName, row, dataRes.fields, properties) as T),
       total: countRes ? parseInt(String(countRes.rows[0]?.count ?? "0"), 10) : dataRes.rows.length,
       limit,
       offset,
@@ -264,7 +279,7 @@ export class PostgresStore implements StorePort {
       this.send<Record<string, unknown>>(q.sql, q.values)
     );
     const row = res.rows[0];
-    return this.deserializeRow(entityName, row!) as T;
+    return this.deserializeRow(entityName, row!, res.fields) as T;
   }
 
   async update<T = Record<string, unknown>>(
@@ -293,7 +308,7 @@ export class PostgresStore implements StorePort {
       throw new Error(`Record ${entityName} with id ${id} not found`);
     }
 
-    return this.deserializeRow(entityName, row!) as T;
+    return this.deserializeRow(entityName, row!, res.fields) as T;
   }
 
   async delete(
@@ -384,7 +399,7 @@ export class PostgresStore implements StorePort {
 
   /** Sends one statement, on the transaction's connection when the caller is in one. */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  private send<R = Record<string, unknown>>(sql: string, values?: any[]): Promise<{ rows: R[] }> {
+  private send<R = Record<string, unknown>>(sql: string, values?: any[]): Promise<PostgresResult<R>> {
     const { executor } = this;
     const at = this.connection();
     if (at) return at.gate.enter(() => at.executor.query<R>(sql, values), at.scope);
@@ -456,6 +471,24 @@ export class PostgresStore implements StorePort {
     return this.kir?.entities[type]?.embedded === true || this.kir?.types?.[type] !== undefined;
   }
 
+  /**
+   * The columns of a `float` that are text, in a table that 0.1.11 made. Compared as text they gave
+   * a range that left out records, so the store looks once before it compares one.
+   */
+  private async numbersInText(entityName: string): Promise<ReadonlySet<string>> {
+    const known = this.textNumbers.get(entityName);
+    if (known) return known;
+    const floats = Object.entries(this.kir?.entities[entityName]?.fields ?? {})
+      .filter(([, field]) => field.type === "float")
+      .map(([property]) => toSnakeCase(property));
+    const { fields } = floats.length > 0
+      ? await this.send(`SELECT * FROM ${sqlIdentifier(toSnakeCase(entityName))} LIMIT 0`)
+      : { fields: undefined };
+    const found = new Set(floats.filter((column) => isTextColumn(fields, column)));
+    this.textNumbers.set(entityName, found);
+    return found;
+  }
+
   /** The property each column is read back as. The tenant's is what the engine's read filter looks for. */
   private propertiesByColumn(entityName: string): ReadonlyMap<string, string> {
     let known = this.properties.get(entityName);
@@ -474,6 +507,7 @@ export class PostgresStore implements StorePort {
   private deserializeRow(
     entityName: string,
     row: Record<string, unknown>,
+    columns: PostgresResult["fields"],
     properties = this.propertiesByColumn(entityName)
   ): Record<string, unknown> {
     const fields = this.kir?.entities[entityName]?.fields;
@@ -481,10 +515,29 @@ export class PostgresStore implements StorePort {
     for (const [column, value] of Object.entries(row)) {
       const property = properties.get(column) ?? column;
       const field = fields?.[property];
-      result[property] =
-        typeof value === "string" && this.isEmbedded(field) ? JSON.parse(value) : decodeColumn(field?.type, value);
+      if (typeof value !== "string") result[property] = decodeColumn(field?.type, value);
+      else if (this.isEmbedded(field)) result[property] = JSON.parse(value);
+      else if (field?.type === "json" && isTextColumn(columns, column)) result[property] = documentIn(value);
+      else result[property] = decodeColumn(field?.type, value);
     }
     return result;
+  }
+}
+
+function isTextColumn(columns: PostgresResult["fields"], name: string): boolean {
+  return columns?.some((column) => column.name === name && column.dataTypeID === PG_TEXT) === true;
+}
+
+/**
+ * The document in a `TEXT` column, which is what a `json` field had until 0.2.0. Handed out as its
+ * text, it would be written as a text, with one more layer of quotes at every save. A text was kept
+ * without quotes then, so one that is no JSON is the value itself.
+ */
+function documentIn(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
   }
 }
 
@@ -492,12 +545,14 @@ export class PostgresStore implements StorePort {
  * A column value as the other stores hand it out. The `pg` driver turns a `date` into a `Date` at
  * local midnight, which reads as the day before once it is written as UTC, and every update that
  * sent the record back moved the field a day. Timestamps become the text they serialize to. A
- * `float` in a table made before the column was `double precision` comes back as text.
+ * `float` in a table made before the column was `double precision` comes back as text, where a blank
+ * was kept as it came.
  */
 function decodeColumn(type: string | undefined, value: unknown): unknown {
   if (value instanceof Date) return type === "date" ? calendarDate(value) : value.toISOString();
-  if (type === "float" && typeof value === "string" && value.trim() !== "" && Number.isFinite(Number(value))) {
-    return Number(value);
+  if (type === "float" && typeof value === "string") {
+    if (value.trim() === "") return null;
+    if (Number.isFinite(Number(value))) return Number(value);
   }
   return value;
 }

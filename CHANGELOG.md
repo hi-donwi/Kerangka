@@ -353,11 +353,16 @@ All notable changes to this project are documented here. The format follows
   columns, so a `float` came back as text and sorted as text (`10` before `9`), and a `json` field
   came back as the JSON text of what was sent. The DDL now makes them `DOUBLE PRECISION` and
   `JSONB` (`REAL` and `TEXT` on SQLite). `initSchema` does not change a table that already exists,
-  and `kerangka db diff` compares two models, so it does not show this either. Change such a
-  column by hand, for example
-  `ALTER TABLE task ALTER COLUMN ratio TYPE DOUBLE PRECISION USING ratio::double precision;` and
-  `ALTER TABLE task ALTER COLUMN meta TYPE JSONB USING meta::jsonb;`. Until then a `float` held as
-  text is still read as a number, and a `json` field reads back as its JSON text.
+  and `kerangka db diff` compares two models, so it does not show this either. The stores read,
+  filter and sort such a column as a number and as a document all the same, but without its index.
+  To change it on PostgreSQL:
+  `ALTER TABLE task ALTER COLUMN ratio TYPE DOUBLE PRECISION USING NULLIF(ratio, '')::double precision;`
+  and `ALTER TABLE task ALTER COLUMN meta TYPE JSONB USING meta::jsonb;`. The second is refused while
+  a record holds a plain text, which 0.1.11 stored without quotes; saving that record adds them.
+  SQLite cannot change the type of a column. An executor of your own in front of PostgreSQL has to
+  pass on the `fields` of the answer of `pg`. If it returns `rows` alone, change both columns before
+  you upgrade: a `float` would be compared as text, and a document would be stored as a text, with one
+  more layer of quotes at every save.
 - **Generated schemas include the runtime columns every store uses.** Each table now has
   `version` for optimistic concurrency and `deleted`/`deleted_at` for soft deletion.
   PostgreSQL DDL adds them idempotently to existing tables; SQLite `initSchema` adds any
