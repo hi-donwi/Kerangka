@@ -18,6 +18,22 @@ createSchedulerTestKit("StoreScheduler over SQLite", () => new StoreScheduler(ne
 describe("SQLite Store Adapter (KIR-based)", () => {
   const examplesDir = resolve(__dirname, "../../../examples");
 
+  it("reads a float as a number from a table that 0.1.11 made", async () => {
+    const kir = compile({
+      kerangka: "0.1",
+      app: "sqlite-float-text",
+      entities: { Task: { fields: { id: "string!", ratio: "float" } } },
+    } as never);
+    const store = new SqliteStore({ kir });
+    store.db.exec("CREATE TABLE task (id TEXT PRIMARY KEY, ratio TEXT, created_at TEXT, updated_at TEXT, created_by TEXT, updated_by TEXT)");
+    store.initSchema();
+    store.db.exec("INSERT INTO task (id, ratio) VALUES ('t1', '1.5'), ('t2', NULL)");
+
+    expect(await store.get("Task", "t1")).toMatchObject({ ratio: 1.5 });
+    expect(await store.get("Task", "t2")).toMatchObject({ ratio: null });
+    expect(await store.update("Task", "t1", { ratio: 10 })).toMatchObject({ ratio: 10 });
+  });
+
   it("upgrades an existing table with runtime system columns", async () => {
     const kir = compile({
       kerangka: "0.1",

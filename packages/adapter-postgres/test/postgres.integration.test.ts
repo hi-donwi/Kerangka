@@ -28,6 +28,7 @@ describePostgres("PostgreSQL Store integration", () => {
         },
         // An SQL word, as a table and as a column.
         Order: { key: "id", fields: { id: "string!", user: "string!", qty: "int = 1" } },
+        Note: { key: "id", fields: { id: "string!", title: "string!", ratio: "float", meta: "json" } },
       },
     }),
   );
@@ -37,7 +38,7 @@ describePostgres("PostgreSQL Store integration", () => {
   beforeAll(async () => {
     client = new Client({ connectionString });
     await client.connect();
-    await client.query("DROP TABLE IF EXISTS item, price_item, \"order\" CASCADE");
+    await client.query("DROP TABLE IF EXISTS item, price_item, note, \"order\" CASCADE");
     store = new PostgresStore({
       kir,
       executor: {
@@ -49,7 +50,7 @@ describePostgres("PostgreSQL Store integration", () => {
   });
 
   afterAll(async () => {
-    await client.query("DROP TABLE IF EXISTS item, price_item, \"order\" CASCADE");
+    await client.query("DROP TABLE IF EXISTS item, price_item, note, \"order\" CASCADE");
     await client.end();
   });
 
@@ -131,5 +132,31 @@ describePostgres("PostgreSQL Store integration", () => {
   it("sorts and filters by what the store keeps itself", async () => {
     const found = await store.find("Order", { version: 1 }, { tenantId: "tenant-a", sort: { createdAt: "desc" }, limit: 5 });
     expect(found.items.length).toBeGreaterThan(0);
+  });
+
+  it("keeps a json document whole in a table that 0.1.11 made, however often the record is saved", async () => {
+    // Until 0.2.0 both columns were TEXT, and `initSchema` leaves the type of a column alone.
+    await client.query("ALTER TABLE note ALTER COLUMN ratio TYPE TEXT, ALTER COLUMN meta TYPE TEXT");
+    const tenant = { tenantId: "tenant-a" };
+    await client.query(
+      `INSERT INTO note (id, tenant_id, title, ratio, meta) VALUES
+         ('n-1', 'tenant-a', 'one', '1.5', '{"k":[1]}'), ('n-2', 'tenant-a', 'two', '10', 'plain text')`,
+    );
+    const stored = async (id: string) => (await client.query("SELECT meta FROM note WHERE id = $1", [id])).rows[0].meta;
+
+    for (const title of ["first", "second", "third"]) {
+      const read = (await store.get<Record<string, unknown>>("Note", "n-1", tenant))!;
+      expect(read).toMatchObject({ ratio: 1.5, meta: { k: [1] } });
+      expect(await store.update("Note", "n-1", { ...read, title }, tenant)).toMatchObject({ title, meta: { k: [1] } });
+    }
+    expect(JSON.parse(await stored("n-1"))).toEqual({ k: [1] });
+
+    // A text was kept without its quotes then. It stays that text.
+    for (const title of ["first", "second"]) {
+      const read = (await store.find<Record<string, unknown>>("Note", { id: "n-2" }, tenant)).items[0]!;
+      expect(read.meta).toBe("plain text");
+      await store.update("Note", "n-2", { ...read, title }, tenant);
+    }
+    expect(await stored("n-2")).toBe('"plain text"');
   });
 });

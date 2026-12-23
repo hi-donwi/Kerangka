@@ -139,3 +139,25 @@ describe("column types", () => {
     expect(columns("sqlite")).toContain('"meta" TEXT');
   });
 });
+
+describe("a json field in a table that an earlier version made", () => {
+  const TEXT = 25;
+  const JSONB = 3802;
+  const readFrom = (dataTypeID: number | undefined, meta: unknown) => {
+    const fields = dataTypeID === undefined ? undefined : [{ name: "meta", dataTypeID }];
+    const executor = { query: async () => ({ rows: [{ id: "t1", meta }], fields }) as never };
+    return new PostgresStore({ kir, executor }).get<{ meta: unknown }>("Task", "t1").then((record) => record!.meta);
+  };
+
+  it("reads the document out of a TEXT column", async () => {
+    expect(await readFrom(TEXT, '{"k":[1]}')).toEqual({ k: [1] });
+    expect(await readFrom(TEXT, "not a document")).toBe("not a document");
+    expect(await readFrom(TEXT, null)).toBeNull();
+  });
+
+  it("leaves what the driver has read from a JSONB column", async () => {
+    // A document can be a text that looks like another document.
+    expect(await readFrom(JSONB, '{"k":[1]}')).toBe('{"k":[1]}');
+    expect(await readFrom(undefined, '{"k":[1]}')).toBe('{"k":[1]}');
+  });
+});

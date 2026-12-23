@@ -356,8 +356,13 @@ All notable changes to this project are documented here. The format follows
   and `kerangka db diff` compares two models, so it does not show this either. Change such a
   column by hand, for example
   `ALTER TABLE task ALTER COLUMN ratio TYPE DOUBLE PRECISION USING ratio::double precision;` and
-  `ALTER TABLE task ALTER COLUMN meta TYPE JSONB USING meta::jsonb;`. Until then a `float` held as
-  text is still read as a number, and a `json` field reads back as its JSON text.
+  `ALTER TABLE task ALTER COLUMN meta TYPE JSONB USING meta::jsonb;`. Until then
+  both are read as a number and as a document, but a filter or a sort by a `float` compares its text, as
+  before. SQLite cannot change the type of a column; there the same holds until you copy the records to a
+  new table. An executor of
+  your own in front of PostgreSQL has to pass on the `fields` of the answer of `pg`. If it returns `rows`
+  alone, change a `json` column before you upgrade: the document would be stored as a text, with one
+  more layer of quotes at every save.
 - **Generated schemas include the runtime columns every store uses.** Each table now has
   `version` for optimistic concurrency and `deleted`/`deleted_at` for soft deletion.
   PostgreSQL DDL adds them idempotently to existing tables; SQLite `initSchema` adds any
