@@ -6,6 +6,36 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-23
+
+A server of 0.1 let a caller read and write more than the model allows. Upgrade any server that a caller
+you do not trust can reach. The format of a model is unchanged: it still starts with `"kerangka": "0.1"`.
+
+### Upgrading from 0.1
+
+`^0.1.11` does not take this release, so ask for `^0.2.0`. Each point has its entry below.
+
+- **Requests that were accepted and are refused now.** A field the entity does not have, a write of the
+  workflow state or of the key, a value outside the bounds of its field in a transition or an action
+  (`422`), a tenant-scoped write without a tenant (`403`), a second record with the same key or `unique`
+  value (`409`) and a body over 1 MiB (`413`).
+- **Models.** Run `kerangka check`, `kerangka verify` and `kerangka test` on yours. Look at a rule that
+  compares a blank field with `""` (it is `null` now), a decision table with a range over a field that can
+  be missing, a date written as anything but ISO 8601, and an entity whose only key was an optional
+  `unique` field: its key is `id` now, which changes the generated schema.
+- **Numbers.** A value exactly halfway rounds to the even digit, and a decimal too long for a JavaScript
+  number comes back as text.
+- **Databases.** Records of 0.1.11 are read, filtered and sorted as they are, and `initSchema` adds the
+  columns that are new. It does not change the type of a column: the `float` and `json` columns of 0.1.11
+  were text, and stay so until you change them. The entry on `float` and `json` fields has the statements
+  for PostgreSQL, and the one case in which you have to run them first.
+- **Keys.** An `id` that a request sends for an entity with another key, such as `number`, is no longer
+  stored. SQLite kept it in a column of its own.
+- **Code.** Compile a model before you load it into an engine, since a guard in source text is refused. A
+  store of your own throws `UniqueConstraintError` for a value that is taken. A `switch` over
+  `DataErrorCode` has two more values. Types made by `kerangka codegen` have to be made again, and some
+  have other names. The Rust `SidecarClient` is gone.
+
 ### Security
 - **A computed field no longer keeps the caller's value when it cannot be computed.** Where two rows of a
   `unique` decision table matched, or no version covered the date, the engine left the field as it came,
@@ -82,6 +112,15 @@ All notable changes to this project are documented here. The format follows
   `GUARD_UNSUPPORTED` and the others `STATEMENT_UNSUPPORTED`, both `501` with nothing stored. What
   the engine does cover is evaluated in `set` and in the `data` of an event: `now()`, `today()`, a
   field of the record, and the functions listed in `sdk/go/README.md` (ADR-0008).
+- **Vite is upgraded for GHSA-p4f5-76q4-ffq7 (CVE-2026-140097).** A request to a Vite development
+  server that is exposed to the network could run code on the machine behind it. The workspace,
+  the docs site and the canvas spike now resolve Vite 8.3.7, and the kitchen sink 6.4.6. No
+  published package depends on Vite: it builds Studio, the `/app` host, the docs site and the
+  kitchen sink, and runs the tests. The `dev` scripts of the docs site and the kitchen sink do
+  start its development server, which listens on the local machine unless it is given a host. Run
+  `npm ci` in the root of an existing checkout and in each of those folders to get the fix.
+- **The docs site resolves `parse5` 8.1.1**, which fixes GHSA-wp8c-jm64-5g84, a denial of service
+  that `npm audit` reports at high severity in the toolchain that builds the site.
 
 ### Added
 - **The Rust SDK is an engine.** It runs a compiled model inside a Rust program, without a server or
@@ -174,7 +213,6 @@ All notable changes to this project are documented here. The format follows
 - **Studio says how far a model is over its inspection limit.** A model with more than 50 entities
   or 500 fields was refused with "The model exceeds the P1 inspection budget." The diagnostic now
   gives the model's counts and both limits. The limits are unchanged.
-
 - **Problems of the Go server carry a `code` and `errors`**, as those of the TypeScript servers do,
   and `type` ends in that code. A validation problem is now `application/problem+json`, and keeps
   `invalid-params`. A delete that removes nothing answers `404`.
@@ -384,17 +422,6 @@ All notable changes to this project are documented here. The format follows
   (`"string! unique"`) stands in for `id` now; otherwise the key is `id`. For a model this
   affects, the generated schema changes: add the `id` column to an existing table and move the
   primary key to it, or declare `"key": "<field>"` and make the field required to keep it.
-
-### Security
-- **Vite is upgraded for GHSA-p4f5-76q4-ffq7 (CVE-2026-140097).** A request to a Vite development
-  server that is exposed to the network could run code on the machine behind it. The workspace,
-  the docs site and the canvas spike now resolve Vite 8.3.7, and the kitchen sink 6.4.6. No
-  published package depends on Vite: it builds Studio, the `/app` host, the docs site and the
-  kitchen sink, and runs the tests. The `dev` scripts of the docs site and the kitchen sink do
-  start its development server, which listens on the local machine unless it is given a host. Run
-  `npm ci` in the root of an existing checkout and in each of those folders to get the fix.
-- **The docs site resolves `parse5` 8.1.1**, which fixes GHSA-wp8c-jm64-5g84, a denial of service
-  that `npm audit` reports at high severity in the toolchain that builds the site.
 
 ## [0.1.11] - 2026-12-07
 

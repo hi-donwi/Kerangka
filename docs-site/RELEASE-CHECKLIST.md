@@ -86,21 +86,22 @@ requirements and the remaining moderate advisory.
 | C2 review | not separately recorded |
 | C3 review and publish approval | owner requested publication |
 
-## Candidate release evidence (v0.1.11)
+## Candidate release evidence (v0.2.0)
 
 | Item | Value |
 |---|---|
-| Release version | 0.1.11 |
-| Release commit | 9339484 (merged to main; C3 review pending) |
-| CI run id | 48764245447 (both required workflows passed) |
-| Security audit | pass; four moderate findings remain after the parser update |
-| Candidate build | clean install and verify passed; 12 pages and all internal/sample links resolved |
-| Artifact path | docs-site/dist/Kerangka/docs/v0.1.11/ |
+| Release version | 0.2.0 |
+| Release commit | the commit of tag `v0.2.0`; C3 review pending |
+| CI run id | to be recorded with the publication |
+| Security audit | 2026-12-23: no finding in the root, the docs site or the kitchen sink |
+| Artifact path | `docs-site/dist/Kerangka/docs/v0.2.0/` |
 | Published site | pending C3 review and owner approval |
-| Pages branch | current published site remains on gh-pages at 788e353 |
+| Pages branch | current published site remains on `gh-pages` at `788e353` |
 | C1 review | awaiting owner review |
 | C2 review | awaiting owner review |
 | C3 review and publish approval | pending candidate artifact review |
+
+The candidate of v0.1.11 (`9339484`, CI run `48764245447`) was never published. This one replaces it.
 
 ## Known follow-ups
 
@@ -109,10 +110,6 @@ requirements and the remaining moderate advisory.
 - Mid-tier mobile TTI is measured at 412x823, 2x scale, 4x CPU, and Slow 4G. A local
   run on 2026-10-20 was under 1.1 s. CI asserts an 8 s regression ceiling. Sample deep
   links are in place.
-- The docs security audit on 2026-12-11 passes the high/critical gate and reports four
-  moderate findings across Astro/SVGO and css-what/css-select. The PostCSS selector
-  parser advisory is cleared by version 6.1.6; the remaining findings need a separate
-  compatibility review before broader dependency updates.
 - `/Kerangka/docs/latest/` is a redirect to v0.1.1 on the published `gh-pages` branch.
 - Portal coverage: `docs/reference-applications.md` and `docs/usability-protocol.md`
   are published under Reference.
