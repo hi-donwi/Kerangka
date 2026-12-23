@@ -286,7 +286,7 @@ describe("bounded Studio inspection subprocess", () => {
     ]);
   });
 
-  it("reads automations from a YAML model and names a run target the model lacks", async () => {
+  it("reads automations from a YAML model and names what a policy runs and the model lacks", async () => {
     const yaml = [
       'kerangka: "0.1"',
       "app: automation-yaml",
@@ -298,16 +298,25 @@ describe("bounded Studio inspection subprocess", () => {
       "schedules:",
       "  nightly:",
       '    cron: "0 2 * * *"',
+      "    run: Task.update",
+      "policies:",
+      "  tidy:",
+      "    on: task.done",
       "    run: Task.archive",
       "",
     ].join("\n");
     const result = await inspectProject(snapshot(yaml, "yaml"));
     expect(result.inspection?.automations.schedules).toEqual([
-      { name: "nightly", pointer: "/schedules/nightly", cron: "0 2 * * *", run: "Task.archive" },
+      { name: "nightly", pointer: "/schedules/nightly", cron: "0 2 * * *", run: "Task.update" },
     ]);
-    expect(result.inspection?.automations.operations).toEqual([
+    expect(result.inspection?.automations.operations.filter((operation) => operation.kind === "missing")).toEqual([
       { id: "Task.archive", entity: "Task", operation: "archive", kind: "missing", pointer: "/entities/Task", emits: [], calls: [] },
     ]);
+    // A schedule is refused with the place to correct: it would come due and do nothing.
+    const refused = await inspectProject(snapshot(yaml.replace("Task.update", "Task.archive"), "yaml"));
+    expect(refused.diagnostics).toContainEqual(
+      expect.objectContaining({ code: "UNKNOWN_OPERATION", path: "/schedules/nightly/run", severity: "error" })
+    );
     // A model with nothing automated still answers with empty lists.
     const plain = await inspectProject(snapshot(JSON.stringify(model)));
     expect(plain.inspection?.automations).toEqual({ events: [], operations: [], policies: [], schedules: [], connectors: [] });
