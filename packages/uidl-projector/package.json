@@ -17,7 +17,7 @@
   },
   "dependencies": {
     "@kerangka/compiler": "0.1.11",
-    "uidl-runtime": "^0.2.1"
+    "uidl-runtime": "^0.3.0"
   },
   "license": "Apache-2.0",
   "files": [

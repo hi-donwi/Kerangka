@@ -2,7 +2,8 @@
  * The single failure shape this bridge raises, mirroring UIDL-Runtime's `DataError`
  * (`UIDL-Runtime/packages/core/src/data/errors.ts`) so a document that branches on
  * `.code` behaves the same whether it is rendered against the mock adapter or against a
- * Kerangka backend.
+ * Kerangka backend. The runtime reads the code of any error that has one of these, from its
+ * version 0.3.0; before it, a document saw `server` for each of them.
  *
  * License: Apache-2.0
  */
@@ -11,7 +12,9 @@ export type DataErrorCode =
   | "not_found"
   | "validation"
   | "conflict"
+  | "unauthorized"
   | "forbidden"
+  | "rate_limited"
   | "network"
   | "timeout"
   | "server";
