@@ -50,6 +50,17 @@ All notable changes to this project are documented here. The format follows
 - `kerangka decisions import` refuses a hit policy that does not exist, and a table whose versions would hide
   the imported rules.
 - The Rust engine does the same for cells, timer statements, and tables with periods.
+- **A list treats a missing value as the specification says**, in a `readFilter`, a query and a `where`.
+  Three answers change:
+  - `team == actor.team` keeps no record for an actor without a team. It kept the records without one.
+  - `stock < 5` and `stock <= 5` leave out the records without `stock`. Write `stock < 5 || !isSet(stock)` to
+    keep them.
+  - `owner == null` keeps a record without `owner` also when it was never written, and `owner != null` leaves
+    it out.
+- **A condition that a list cannot evaluate is refused by `kerangka check`**, with `READ_FILTER_INVALID` or
+  `QUERY_WHERE_INVALID` and its place in the model. `len(tags) > 0` or `status == lower('OPEN')` compiled, and
+  then every list that found a record failed. `!archived`, `isSet(owner)`, `qty > -5` and `actor.isAuditor` failed
+  in the same way and work now.
 
 ## [0.2.0] - 2026-12-23
 

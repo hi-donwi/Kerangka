@@ -158,8 +158,9 @@ function comparisonOf(
   if (type === undefined || !comparable(type, value)) return undefined;
   // Text is ordered by a collation in the database and by code unit in the engine.
   if (TEXT_TYPES.has(type) && operator !== "=" && operator !== "<>") return undefined;
-  // The engine orders a missing value before every other, and takes it for false.
-  const keepsNull = operator === "=" ? value === false : operator === "<" || operator === "<=" || operator === "<>";
+  // The engine takes a missing value for false. It is different from every other value, and neither
+  // before nor after one.
+  const keepsNull = operator === "=" ? value === false : operator === "<>";
   return compare(field, operator, value, keepsNull, negated);
 }
 

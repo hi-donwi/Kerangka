@@ -12,6 +12,7 @@ export * from "./compiler.js";
 export * from "./ddl/generator.js";
 export * from "./ddl/columns.js";
 export * from "./ddl/diff.js";
+export { conditionProblem } from "./read-filter.js";
 export * from "./references.js";
 export * from "./store-rules.js";
 export * from "./projections/openapi.js";

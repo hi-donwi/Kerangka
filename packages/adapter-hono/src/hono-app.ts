@@ -1293,7 +1293,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
         // Execute transition
         const transResult = engine.transition(entityName, existing, transitionName, actor);
         if (!transResult.ok) {
-          const status = transResult.error === "INVALID_TRANSITION" ? 409 : 422;
+          const status = transResult.error === "INVALID_STATE_TRANSITION" ? 409 : 422;
           await failIdempotentRequest(c);
           return sendProblem(c, status, transResult.error ?? "TRANSITION_FAILED", transResult.error);
         }

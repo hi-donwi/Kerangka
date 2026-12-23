@@ -432,9 +432,13 @@ fn matches(filter: &Value, record: &Value, actor: &Value) -> bool {
         "<=" => order().is_some_and(Ordering::is_le),
         ">" => order() == Some(Ordering::Greater),
         ">=" => order().is_some_and(Ordering::is_ge),
-        "in" => value(2)
-            .as_list()
-            .is_some_and(|items| items.contains(&value(1))),
+        "in" => {
+            let member = value(1);
+            !member.is_null()
+                && value(2)
+                    .as_list()
+                    .is_some_and(|items| items.contains(&member))
+        }
         "is_null" => value(1).is_null(),
         _ => false,
     }

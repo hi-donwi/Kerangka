@@ -116,11 +116,11 @@ describe("pushing a comparison into SQL", () => {
 
 describe("a comparison it cannot prove is not pushed", () => {
   it("says what becomes of a missing value, because SQL answers neither yes nor no", () => {
-    // The engine puts a missing value before every other, so `< 100` keeps it and `> 100` does not.
-    expect(clauses(["<", get("weight"), 100])).toEqual(["(weight < $1 OR weight IS NULL)"]);
+    // A missing value is neither before nor after 100, so what is not `< 100` keeps it too.
+    expect(clauses(["<", get("weight"), 100])).toEqual(["weight < $1"]);
     expect(clauses([">", get("weight"), 100])).toEqual(["weight > $1"]);
     expect(clauses(["not", [">", get("weight"), 100]])).toEqual(["(weight <= $1 OR weight IS NULL)"]);
-    expect(clauses(["not", ["<", get("weight"), 100]])).toEqual(["weight >= $1"]);
+    expect(clauses(["not", ["<", get("weight"), 100]])).toEqual(["(weight >= $1 OR weight IS NULL)"]);
   });
 
   it("does not push a decimal comparison with a string value", () => {
@@ -136,11 +136,8 @@ describe("a comparison it cannot prove is not pushed", () => {
   });
 
   it("leaves a comparison against null alone, for every operator", () => {
-    // The engine answers through `compare`'s string fall-through and keeps the row: String(5)
-    // against String(null ?? "") is "5" > "". SQL answers `col > NULL` with NULL and drops
-    // every row. Pushed, the store would be the stricter of the two for the least defensible
-    // reason there is: the value is not a value. ADR-0041 closes this for `!=` and, while
-    // there, for the orderings that were already pushed.
+    // SQL answers `col != NULL` with NULL and drops every row. The engine keeps the rows that
+    // have a value (ADR-0041).
     expect(clauses([">", get("qty"), null])).toEqual([]);
     expect(clauses(["!=", get("qty"), null])).toEqual([]);
   });

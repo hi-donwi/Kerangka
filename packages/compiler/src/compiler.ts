@@ -13,7 +13,7 @@ import { validateModelStructure } from "./meta-schema.js";
 import { LOCKFILE_NAME, PackageResolver, readLockfile, verifyLockfile } from "./packages/index.js";
 import { normalizeField } from "./shorthand.js";
 import { expandDocumentTemplates } from "./templates.js";
-import { lowerReadFilter } from "./read-filter.js";
+import { conditionProblem, lowerReadFilter } from "./read-filter.js";
 import {
   CompilerDiagnostic,
   CompilerError,
@@ -31,6 +31,8 @@ import {
 import { EntityOrigins, ModelValidator } from "./validate.js";
 import { WorkspaceLoader } from "./workspace.js";
 
+const CONDITION_HINT =
+  "Compare fields of the record with literals, attributes of the actor or now(), such as \"status == 'active'\".";
 const EXPRESSION_HINT = "Expression syntax is in spec/k1.ebnf; string literals use single quotes.";
 
 export const COMPILER_VERSION = "0.1.0";
@@ -297,19 +299,25 @@ export class Compiler {
     // A `where` written as text is lowered to the tuple form every store evaluates, the same
     // lowering a readFilter gets. Left as a string, the REST evaluator saw no array, skipped
     // the predicate, and answered the query with every row: a filter that failed open.
-    let where = query.where as unknown;
+    const where = query.where as unknown;
+    let lowered: unknown = where;
+    let problem: string | undefined;
     if (typeof where === "string") {
       try {
-        where = lowerReadFilter(where);
+        lowered = lowerReadFilter(where);
       } catch (err) {
-        this.addError(
-          "QUERY_WHERE_INVALID",
-          `Query 'where' cannot be evaluated by a store: ${(err as Error).message}`,
-          `${at}/where`,
-          "Write a predicate over the record's fields and actor, such as \"status == 'active'\"."
-        );
-        where = undefined;
+        problem = (err as Error).message;
       }
+    } else if (where !== undefined && where !== null) {
+      problem = Array.isArray(where) ? conditionProblem(where) : "it is not a condition";
+    }
+    if (problem) {
+      this.addError(
+        "QUERY_WHERE_INVALID",
+        `Query 'where' cannot be evaluated by a store: ${problem}`,
+        `${at}/where`,
+        CONDITION_HINT
+      );
     }
     let orderBy: QueryOrderBy[] | undefined;
     if (query.orderBy) {
@@ -317,9 +325,19 @@ export class Compiler {
     }
     return {
       ...query,
-      ...(where !== query.where ? { where: where as QueryDefinition["where"] } : {}),
+      ...(lowered !== where ? { where: lowered as QueryDefinition["where"] } : {}),
       ...(orderBy ? { orderBy } : {}),
     };
+  }
+
+  /** The predicate of a `readFilter`. One that is refused keeps nothing, and fails the compilation. */
+  private lowerFilter(source: string, at: string): unknown {
+    try {
+      return lowerReadFilter(source);
+    } catch (err) {
+      this.addError("READ_FILTER_INVALID", (err as Error).message, at, CONDITION_HINT);
+      return false;
+    }
   }
 
   private inlineTraits(
@@ -347,7 +365,7 @@ export class Compiler {
         // this merge actually produces in several places (`rules[].check`, `invariants[].assert`),
         // and narrowing that gap is a separate piece of work. So the lowered predicate leaves here
         // as the one cast on this path, rather than widening an IR type nobody has audited.
-        entity: { ...entity, readFilter: lowerReadFilter(entity.readFilter) } as EntityDefinition,
+        entity: { ...entity, readFilter: this.lowerFilter(entity.readFilter, pointer("entities", entityName, "readFilter")) } as EntityDefinition,
         origins,
       };
     }
@@ -356,7 +374,9 @@ export class Compiler {
     const mergedRules = [...(entity.rules ?? [])];
     const mergedInvariants = [...(entity.invariants ?? [])];
     let mergedReadFilter: unknown =
-      typeof entity.readFilter === "string" ? lowerReadFilter(entity.readFilter) : undefined;
+      typeof entity.readFilter === "string"
+        ? this.lowerFilter(entity.readFilter, pointer("entities", entityName, "readFilter"))
+        : undefined;
 
     const globalExclude = new Set(entity.exclude ?? []);
 
@@ -473,8 +493,8 @@ export class Compiler {
       // discard both. ANDing the tuples also means a trait filter can no longer be defeated by a
       // parenthesis mismatch in the author's source.
       if (trait.readFilter && typeof trait.readFilter === "string") {
-        const lowered = lowerReadFilter(trait.readFilter);
-        mergedReadFilter = mergedReadFilter ? (["and", mergedReadFilter, lowered] as unknown) : lowered;
+        const lowered = this.lowerFilter(trait.readFilter, pointer("traits", traitName, "readFilter"));
+        mergedReadFilter = mergedReadFilter === undefined ? lowered : ["and", mergedReadFilter, lowered];
       }
     });
 
@@ -485,7 +505,7 @@ export class Compiler {
         rules: mergedRules,
         invariants: mergedInvariants,
         // Same single cast as the no-traits path above, and for the same reason.
-        ...(mergedReadFilter ? { readFilter: mergedReadFilter } : {}),
+        ...(mergedReadFilter === undefined ? {} : { readFilter: mergedReadFilter }),
       } as EntityDefinition,
       origins,
     };

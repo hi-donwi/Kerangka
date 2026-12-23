@@ -45,9 +45,10 @@ and effects follow from the attempt that was stored, and from no other.
 result the evaluator gives, applies the page, counts the total and answers `exact: true`. A store
 that did not ignores `exactPage`, and answers with every candidate as before.
 
-**4. A missing value is written out.** The evaluator puts a missing value before every other, so
-`stock < 5` keeps a record without `stock` and `stock > 5` does not. The translation says so:
-`(stock < 5 OR stock IS NULL)`. With no third answer left, `not` and `or` are translated too. An `or`
+**4. A missing value is written out.** The evaluator answers yes or no for a missing value: it is neither
+before nor after another, so `stock < 5` leaves out a record without `stock`, and `not (stock < 5)` keeps
+it. The translation says so: `(stock >= 5 OR stock IS NULL)`. (Before 2026-12-23 the evaluator put a
+missing value first, against `spec/semantics/expressions.md`.) With no third answer left, `not` and `or` are translated too. An `or`
 is given to the store only when every branch is, because one branch alone would drop the records of
 the others.
 

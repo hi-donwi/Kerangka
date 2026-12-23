@@ -72,6 +72,18 @@ describe("lowering a readFilter into the engine's tuples", () => {
     ]);
   });
 
+  it("turns a negation, a check for a value and a flag of the caller into what a list evaluates", () => {
+    expect(lowerReadFilter("!archived")).toEqual(["not", ["get", "archived"]]);
+    expect(lowerReadFilter("!(qty < 5)")).toEqual(["not", ["<", ["get", "qty"], ["literal", 5]]]);
+    expect(lowerReadFilter("isSet(owner)")).toEqual(["not", ["is_null", ["get", "owner"]]]);
+    expect(lowerReadFilter("actor.isAuditor || in(team, actor.teams)")).toEqual([
+      "or",
+      ["==", ["actor", "isAuditor"], ["literal", true]],
+      ["in", ["get", "team"], ["actor", "teams"]]
+    ]);
+    expect(lowerReadFilter("qty > -5")).toEqual([">", ["get", "qty"], ["literal", -5]]);
+  });
+
   it("preserves the operators the engine already knows", () => {
     for (const op of ["==", "!=", "<", "<=", ">", ">="]) {
       const lowered = lowerReadFilter(`qty ${op} 5`) as unknown[];
