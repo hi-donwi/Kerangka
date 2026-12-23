@@ -57,6 +57,9 @@ describe("Kerangka Conformance Test Suite", () => {
                   expect(res.record?.[k]).toEqual(v);
                 }
               }
+              if (tc.expect.events) {
+                expect((res.events ?? []).map(({ type, data }) => ({ name: type, data }))).toEqual(tc.expect.events);
+              }
               break;
             }
 

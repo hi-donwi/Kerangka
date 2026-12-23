@@ -23,22 +23,24 @@ import {
   BusPort,
   ConnectorsPort,
   MemoryStore,
+  RecordWrites,
   ReferenceConstraintError,
   StorePort,
   UniqueConstraintError,
   DecimalPrecisionError,
   UnknownFieldError,
   VersionConflictError,
+  versionRead,
   SchedulerPort,
   StoreScheduler,
 } from "@kerangka/ports";
 import { createProblemDetails, ProblemDetails } from "./problem.js";
 import {
-  applyOrderBy,
   applySelect,
+  bothOf,
   evaluateWhereInMemory,
   fieldTypeLookup,
-  resolveActorReferences,
+  listMatching,
   QueryEvaluationError,
 } from "./query-eval.js";
 import {
@@ -130,6 +132,9 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     }
     if (err instanceof UnknownFieldError) {
       return sendProblem(c, 400, err.code, err.message);
+    }
+    if (err instanceof VersionConflictError) {
+      return sendProblem(c, 409, err.code, err.message);
     }
     if (err instanceof DecimalPrecisionError) {
       return sendProblem(c, 422, err.code, err.message, [{ field: err.field, code: err.code, message: err.message }]);
@@ -610,9 +615,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     const sort = parseSortParam(c.req.query("sort"));
     const search = c.req.query("search")?.trim() || undefined;
     const requestedWhere = parseWhereParam(c.req.query("where"));
-    const combinedWhere = readScope.where && requestedWhere
-      ? ["and", readScope.where, requestedWhere]
-      : requestedWhere ?? readScope.where;
+    const combinedWhere = bothOf(readScope.where, requestedWhere);
     const cursor = decodeCursor(c.req.query("cursor"));
 
     // A cursor carries the offset and echoes the sort contract it was minted under.
@@ -628,42 +631,16 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     // A cursor is opaque to an honest client and plain JSON to any other, so its sort is checked too.
     assertQueryFields(engine, entityName, filter, effectiveSort);
 
-    // The tenant goes in the options: each store knows which column holds it.
-    const pushdown: Record<string, unknown> = { ...filter };
-
-    let records: Record<string, unknown>[];
-    let total: number;
-
-    if (combinedWhere) {
-      const res = await store.find(entityName, Object.keys(pushdown).length > 0 ? pushdown : undefined, {
-        sort: effectiveSort,
-        tenantId,
-        // The store may safely narrow on any supported conjunct, including literal parts of the
-        // read filter. Actor-dependent parts are ignored by stores that cannot resolve them;
-        // the full predicate below remains the authorization check.
-        where: resolveActorReferences(combinedWhere, actor),
-        search,
-      });
-
-      records = evaluateWhereInMemory(
-        res.items as Record<string, unknown>[],
-        combinedWhere,
-        actor,
-        fieldTypeLookup(kir, entityName)
-      );
-      total = records.length;
-      records = records.slice(offset, offset + limit);
-    } else {
-      const res = await store.find(entityName, Object.keys(pushdown).length > 0 ? pushdown : undefined, {
-        limit,
-        offset,
-        sort: effectiveSort,
-        tenantId,
-        search,
-      });
-      records = res.items as Record<string, unknown>[];
-      total = res.total;
-    }
+    const { items: records, total } = await listMatching(store, kir, entityName, {
+      where: combinedWhere,
+      actor,
+      filter,
+      sort: effectiveSort,
+      search,
+      tenantId,
+      limit,
+      offset,
+    });
 
     c.header("X-Total-Count", String(total));
 
@@ -812,33 +789,19 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
       const offset = pageNumber(cursor ? cursor.offset : c.req.query("offset"), "offset", plan.offset ?? 0);
       const effectiveSort = cursor?.sort ?? parseSortParam(c.req.query("sort")) ?? toQueryOptionsSort(plan.orderBy);
 
-      // 1. Pull the candidate set with only explicit filters and tenant scope. The predicate
-      //    stays an AST so a typed store can narrow only the clauses it can prove safe.
-      //    Plan orderBy is authoritative when present.
+      // The order of the query's definition goes before the one a caller asks for.
       assertQueryFields(engine, entityName, undefined, effectiveSort);
-      const found = await store.find(entityName, undefined, {
-        sort: plan.orderBy?.length ? undefined : effectiveSort,
-        tenantId,
-        // The whole predicate, offered so a store can narrow the scan. Advisory only: step 2
-        // evaluates it again over whatever comes back, so a store that pushes nothing is
-        // correct, and a store that pushes too much is caught by nothing — which is why
-        // ADR-0039 makes narrowing an obligation rather than an optimisation.
-        ...(plan.where ? { where: resolveActorReferences(plan.where, actor) } : {}),
-      });
-
-      // 2. Evaluate the remaining predicate in-process (comparisons, or-branches).
-      let records = evaluateWhereInMemory(
-        found.items as Record<string, unknown>[],
-        plan.where,
+      const page = await listMatching(store, kir, entityName, {
+        where: plan.where,
         actor,
-        fieldTypeLookup(kir, entityName)
-      );
-
-      // 3. Plan order is authoritative; then projection and paging.
-      records = applyOrderBy(records, plan.orderBy, fieldTypeLookup(kir, entityName));
-      const total = records.length;
-      records = records.slice(offset, offset + limit);
-      records = applySelect(records, plan.select);
+        sort: effectiveSort,
+        orderBy: plan.orderBy,
+        tenantId,
+        limit,
+        offset,
+      });
+      const { total } = page;
+      const records = applySelect(page.items, plan.select);
 
       const links = buildNextCursor({
         items: records,
@@ -949,68 +912,73 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
 
     try {
       const tenantId = getTenantId(c);
-      const existing = await store.get<Record<string, unknown>>(entityName, id, { tenantId });
-      if (!existing) {
-        await failIdempotentRequest(c);
-        return sendProblem(c, 404, "NOT_FOUND", `${entityName} with id '${id}' not found`);
-      }
-
-      // A conditional update grant is decided against the record as it stands, before the
-      // change: "billing may update drafts" must not let billing update a sent invoice.
-      if (canUpdate.code === NEEDS_RECORD) {
-        const decided = engine.canOperate(entityName, "update", actor, existing);
-        if (!decided.allowed) {
-          await failIdempotentRequest(c);
-          return sendProblem(c, 403, decided.code ?? "PERMISSION_DENIED", decided.reason);
-        }
-      }
-
-      const body = acceptWrite(c, entityName, await readJsonBody(c), existing);
-      if (body instanceof Response) {
-        await failIdempotentRequest(c);
-        return body;
-      }
-
+      const sent = await readJsonBody(c);
       // Optimistic Concurrency version parsing
       const rawExpectedVersion = c.req.header("If-Match") || c.req.header("X-Expected-Version");
-      const expectedVersion = rawExpectedVersion ? parseInt(rawExpectedVersion.replace(/"/g, ""), 10) : undefined;
+      const parsedVersion = rawExpectedVersion ? parseInt(rawExpectedVersion.replace(/"/g, ""), 10) : NaN;
+      const expectedVersion = Number.isNaN(parsedVersion) ? undefined : parsedVersion;
 
-      const merged = { ...existing, ...body };
-      const validation = engine.validate(entityName, merged);
-      if (!validation.valid) {
-        await failIdempotentRequest(c);
-        return sendProblem(
-          c,
-          422,
-          "INPUT_INVALID",
-          "Updated record fails validation",
-          validation.errors
-        );
-      }
-
-      const computed = scopeRecord(c, entityName, engine.compute(entityName, merged));
-      if (computed instanceof Response) {
-        await failIdempotentRequest(c);
-        return computed;
-      }
-
-      try {
-        const updated = await store.update(entityName, id, computed, {
-          tenantId,
-          actor: actor?.id ? { id: actor.id } : undefined,
-          expectedVersion: isNaN(expectedVersion as number) ? undefined : expectedVersion,
-        });
-
-        await completeIdempotentRequest(c, 200, updated);
-
-        return c.json(updated);
-      } catch (err: unknown) {
-        if (err instanceof VersionConflictError) {
+      return await writes.run(entityName, id, tenantId, async () => {
+        const existing = await store.get<Record<string, unknown>>(entityName, id, { tenantId });
+        if (!existing) {
           await failIdempotentRequest(c);
-          return sendProblem(c, 409, "VERSION_CONFLICT", err.message);
+          return sendProblem(c, 404, "NOT_FOUND", `${entityName} with id '${id}' not found`);
         }
-        throw err;
-      }
+
+        // A conditional update grant is decided against the record as it stands, before the
+        // change: "billing may update drafts" must not let billing update a sent invoice.
+        if (canUpdate.code === NEEDS_RECORD) {
+          const decided = engine.canOperate(entityName, "update", actor, existing);
+          if (!decided.allowed) {
+            await failIdempotentRequest(c);
+            return sendProblem(c, 403, decided.code ?? "PERMISSION_DENIED", decided.reason);
+          }
+        }
+
+        const body = acceptWrite(c, entityName, sent, existing);
+        if (body instanceof Response) {
+          await failIdempotentRequest(c);
+          return body;
+        }
+
+        const merged = { ...existing, ...body };
+        const validation = engine.validate(entityName, merged);
+        if (!validation.valid) {
+          await failIdempotentRequest(c);
+          return sendProblem(
+            c,
+            422,
+            "INPUT_INVALID",
+            "Updated record fails validation",
+            validation.errors
+          );
+        }
+
+        const computed = scopeRecord(c, entityName, engine.compute(entityName, merged));
+        if (computed instanceof Response) {
+          await failIdempotentRequest(c);
+          return computed;
+        }
+
+        try {
+          const updated = await store.update(entityName, id, computed, {
+            tenantId,
+            actor: actor?.id ? { id: actor.id } : undefined,
+            expectedVersion: expectedVersion ?? versionRead(existing),
+          });
+
+          await completeIdempotentRequest(c, 200, updated);
+
+          return c.json(updated);
+        } catch (err: unknown) {
+          // The version the caller named is not the record's, and reading it again changes nothing.
+          if (err instanceof VersionConflictError && expectedVersion !== undefined) {
+            await failIdempotentRequest(c);
+            return sendProblem(c, 409, "VERSION_CONFLICT", err.message);
+          }
+          throw err;
+        }
+      });
     } catch (err: unknown) {
       await failIdempotentRequest(c);
       throw err;
@@ -1063,6 +1031,9 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
   // ---------------------------------------------------------------------------
   // Shared action/transition response pipeline
   // ---------------------------------------------------------------------------
+
+  /** One change at a time for each record, decided on the record as it is then. */
+  const writes = new RecordWrites();
 
   interface EngineEffect {
     type: string;
@@ -1141,7 +1112,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
       } else if (effect.type === "cancel-timer") {
         try {
           if (scheduler.cancelByTarget) {
-            await scheduler.cancelByTarget(effect.target || id, effect.action ?? "");
+            await scheduler.cancelByTarget(effect.target || id, effect.action ?? "", tenantId);
           }
         } catch {
           // Ignore
@@ -1193,47 +1164,53 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     try {
       const tenantId = getTenantId(c);
       const actor = getActorContext(c);
-      const existing = await store.get<Record<string, unknown>>(entityName, id, { tenantId });
-      if (!existing) {
-        await failIdempotentRequest(c);
-        return sendProblem(c, 404, "NOT_FOUND", `${entityName} with id '${id}' not found`);
-      }
-
       const body = await readJsonBody(c);
 
-      // Permission and guard check
-      const can = engine.can(entityName, actionName, existing, body, actor);
-      if (!can.allowed) {
-        const status =
-          can.code === "PERMISSION_DENIED" || can.code === "FORBIDDEN"
-            ? 403
-            : can.code === "GUARD_UNSUPPORTED"
-            ? 501
-            : 422;
-        await failIdempotentRequest(c);
-        return sendProblem(c, status, can.code ?? "GUARD_FAILED", can.reason);
-      }
-
-      // Execute action
-      const runResult = engine.run(entityName, actionName, existing, body, actor);
-      if (!runResult.ok) {
-        await failIdempotentRequest(c);
-        return sendProblem(c, 422, runResult.error ?? "ACTION_FAILED", runResult.error);
-      }
-
-      // Persist mutation
-      let updatedRecord = existing;
-      if (runResult.record) {
-        const scoped = scopeRecord(c, entityName, runResult.record);
-        if (scoped instanceof Response) {
+      const change = await writes.run(entityName, id, tenantId, async () => {
+        const existing = await store.get<Record<string, unknown>>(entityName, id, { tenantId });
+        if (!existing) {
           await failIdempotentRequest(c);
-          return scoped;
+          return sendProblem(c, 404, "NOT_FOUND", `${entityName} with id '${id}' not found`);
         }
-        updatedRecord = await store.update(entityName, id, scoped, {
-          tenantId,
-          actor: actor?.id ? { id: actor.id } : undefined,
-        });
-      }
+
+        // Permission and guard check
+        const can = engine.can(entityName, actionName, existing, body, actor);
+        if (!can.allowed) {
+          const status =
+            can.code === "PERMISSION_DENIED" || can.code === "FORBIDDEN"
+              ? 403
+              : can.code === "GUARD_UNSUPPORTED"
+              ? 501
+              : 422;
+          await failIdempotentRequest(c);
+          return sendProblem(c, status, can.code ?? "GUARD_FAILED", can.reason);
+        }
+
+        // Execute action
+        const runResult = engine.run(entityName, actionName, existing, body, actor);
+        if (!runResult.ok) {
+          await failIdempotentRequest(c);
+          return sendProblem(c, 422, runResult.error ?? "ACTION_FAILED", runResult.error);
+        }
+
+        // Persist mutation
+        let updatedRecord = existing;
+        if (runResult.record) {
+          const scoped = scopeRecord(c, entityName, runResult.record);
+          if (scoped instanceof Response) {
+            await failIdempotentRequest(c);
+            return scoped;
+          }
+          updatedRecord = await store.update(entityName, id, scoped, {
+            tenantId,
+            actor: actor?.id ? { id: actor.id } : undefined,
+            expectedVersion: versionRead(existing),
+          });
+        }
+        return { runResult, updatedRecord };
+      });
+      if (change instanceof Response) return change;
+      const { runResult, updatedRecord } = change;
 
       await dispatchEvents(runResult.events as EngineEvent[] | undefined, tenantId);
       await dispatchEffects(runResult.effects as EngineEffect[] | undefined, id, tenantId);
@@ -1287,48 +1264,55 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     try {
       const tenantId = getTenantId(c);
       const actor = getActorContext(c);
-      const existing = await store.get<Record<string, unknown>>(entityName, id, { tenantId });
-      if (!existing) {
-        await failIdempotentRequest(c);
-        return sendProblem(c, 404, "NOT_FOUND", `${entityName} with id '${id}' not found`);
-      }
 
-      // Permission and guard check
-      const can = engine.can(entityName, transitionName, existing, {}, actor);
-      if (!can.allowed) {
-        const status =
-          can.code === "PERMISSION_DENIED" || can.code === "FORBIDDEN"
-            ? 403
-            : can.code === "INVALID_STATE_TRANSITION"
-            ? 409
-            : can.code === "GUARD_UNSUPPORTED"
-            ? 501
-            : 422;
-        await failIdempotentRequest(c);
-        return sendProblem(c, status, can.code ?? "GUARD_FAILED", can.reason);
-      }
-
-      // Execute transition
-      const transResult = engine.transition(entityName, existing, transitionName, actor);
-      if (!transResult.ok) {
-        const status = transResult.error === "INVALID_TRANSITION" ? 409 : 422;
-        await failIdempotentRequest(c);
-        return sendProblem(c, status, transResult.error ?? "TRANSITION_FAILED", transResult.error);
-      }
-
-      // Persist status change
-      let updatedRecord = existing;
-      if (transResult.record) {
-        const scoped = scopeRecord(c, entityName, transResult.record);
-        if (scoped instanceof Response) {
+      const change = await writes.run(entityName, id, tenantId, async () => {
+        const existing = await store.get<Record<string, unknown>>(entityName, id, { tenantId });
+        if (!existing) {
           await failIdempotentRequest(c);
-          return scoped;
+          return sendProblem(c, 404, "NOT_FOUND", `${entityName} with id '${id}' not found`);
         }
-        updatedRecord = await store.update(entityName, id, scoped, {
-          tenantId,
-          actor: actor?.id ? { id: actor.id } : undefined,
-        });
-      }
+
+        // Permission and guard check
+        const can = engine.can(entityName, transitionName, existing, {}, actor);
+        if (!can.allowed) {
+          const status =
+            can.code === "PERMISSION_DENIED" || can.code === "FORBIDDEN"
+              ? 403
+              : can.code === "INVALID_STATE_TRANSITION"
+              ? 409
+              : can.code === "GUARD_UNSUPPORTED"
+              ? 501
+              : 422;
+          await failIdempotentRequest(c);
+          return sendProblem(c, status, can.code ?? "GUARD_FAILED", can.reason);
+        }
+
+        // Execute transition
+        const transResult = engine.transition(entityName, existing, transitionName, actor);
+        if (!transResult.ok) {
+          const status = transResult.error === "INVALID_TRANSITION" ? 409 : 422;
+          await failIdempotentRequest(c);
+          return sendProblem(c, status, transResult.error ?? "TRANSITION_FAILED", transResult.error);
+        }
+
+        // Persist status change
+        let updatedRecord = existing;
+        if (transResult.record) {
+          const scoped = scopeRecord(c, entityName, transResult.record);
+          if (scoped instanceof Response) {
+            await failIdempotentRequest(c);
+            return scoped;
+          }
+          updatedRecord = await store.update(entityName, id, scoped, {
+            tenantId,
+            actor: actor?.id ? { id: actor.id } : undefined,
+            expectedVersion: versionRead(existing),
+          });
+        }
+        return { transResult, updatedRecord };
+      });
+      if (change instanceof Response) return change;
+      const { transResult, updatedRecord } = change;
 
       await dispatchEvents(transResult.events as EngineEvent[] | undefined, tenantId);
       await dispatchEffects(transResult.effects as EngineEffect[] | undefined, id, tenantId);

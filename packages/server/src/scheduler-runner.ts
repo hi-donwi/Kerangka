@@ -12,6 +12,8 @@ export interface SchedulerRunnerOptions {
   executeJob: (job: ScheduledJob) => Promise<void>;
   pollIntervalMs?: number;
   onError?: (err: unknown, job: ScheduledJob) => void;
+  /** The due jobs could not be read. Called once for each time the scheduler stops answering. */
+  onPollError?: (err: unknown) => void;
 }
 
 export class SchedulerRunner {
@@ -52,11 +54,20 @@ export class SchedulerRunner {
   start(): void {
     if (this.running) return;
     this.running = true;
+    let polling = false;
+    let failing = false;
     this.timer = setInterval(async () => {
+      // A job is due until it is marked, so a second tick would run what the first still runs.
+      if (polling) return;
+      polling = true;
       try {
         await this.tick();
+        failing = false;
       } catch (err) {
-        // Suppress unhandled interval errors
+        if (!failing) this.options.onPollError?.(err);
+        failing = true;
+      } finally {
+        polling = false;
       }
     }, this.pollIntervalMs);
 

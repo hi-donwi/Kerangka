@@ -87,5 +87,21 @@ export function createSchedulerTestKit(
       const dueJobs = await scheduler.getDueJobs();
       expect(dueJobs.some((j) => j.target === targetId && j.action === "Order.cancel")).toBe(false);
     });
+
+    it("keeps the tenant of a job, and cancels within it", async () => {
+      const scheduler = await factory();
+      const pastTime = new Date(Date.now() - 1000).toISOString();
+      const target = `shared-${Date.now()}`;
+      for (const tenantId of ["tenant-a", "tenant-b"]) {
+        await scheduler.scheduleAt("job", pastTime, {}, { target, action: "Order.cancel", tenantId });
+      }
+      const tenants = async () =>
+        (await scheduler.getDueJobs()).filter((job) => job.target === target).map((job) => job.tenantId).sort();
+      expect(await tenants()).toEqual(["tenant-a", "tenant-b"]);
+
+      if (!scheduler.cancelByTarget) return;
+      expect(await scheduler.cancelByTarget(target, "Order.cancel", "tenant-a")).toBe(1);
+      expect(await tenants()).toEqual(["tenant-b"]);
+    });
   });
 }

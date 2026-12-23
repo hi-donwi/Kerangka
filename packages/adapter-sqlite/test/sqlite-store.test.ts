@@ -2,12 +2,18 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { compile } from "@kerangka/compiler";
-import { ReferenceConstraintError, UniqueConstraintError } from "@kerangka/ports";
-import { createStoreTestKit } from "@kerangka/ports/test-kits";
+import { ReferenceConstraintError, StoreScheduler, UniqueConstraintError } from "@kerangka/ports";
+import { createSchedulerTestKit, createStoreTestKit, storeTestKitModel } from "@kerangka/ports/test-kits";
 import { SqliteStore } from "../src/index.js";
 
 // Reusable standard certification test kit
-createStoreTestKit("SqliteStore", () => new SqliteStore());
+createStoreTestKit("SqliteStore", () => new SqliteStore(), { withoutModel: true });
+createStoreTestKit("SqliteStore with a model", () => {
+  const store = new SqliteStore({ kir: compile(storeTestKitModel as never) });
+  store.initSchema();
+  return store;
+});
+createSchedulerTestKit("StoreScheduler over SQLite", () => new StoreScheduler(new SqliteStore()));
 
 describe("SQLite Store Adapter (KIR-based)", () => {
   const examplesDir = resolve(__dirname, "../../../examples");

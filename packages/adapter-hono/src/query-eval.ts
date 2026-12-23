@@ -9,7 +9,7 @@
 
 import type { KIRDocument } from "@kerangka/compiler";
 import { QueryPlan, ActorContext, compareNumeric, exactDecimal, isNumeric, sameScalar } from "@kerangka/engine-ts";
-import { QueryFilter } from "@kerangka/ports";
+import type { QueryFilter, QueryOptions, StorePort } from "@kerangka/ports";
 
 type ExprNode = unknown;
 export type FieldTypeLookup = (field: string) => string | undefined;
@@ -126,6 +126,17 @@ export function validatePredicate(where: ExprNode | undefined, seen = new Set<st
   }
 }
 
+/** No predicate at all. `false` is one: it keeps nothing, and must not be taken for its absence. */
+function isAbsent(where: ExprNode | undefined): boolean {
+  return where === undefined || where === null;
+}
+
+/** The predicate that holds when both do. */
+export function bothOf(first: ExprNode | undefined, second: ExprNode | undefined): ExprNode | undefined {
+  if (isAbsent(first)) return second;
+  return isAbsent(second) ? first : ["and", first, second];
+}
+
 /**
  * Evaluates a query plan in-process: equality constraints push down to the store,
  * comparison predicates (`>`, `>=`, `<`, `<=`, `!=`, `in`) filter in memory, then
@@ -138,7 +149,7 @@ export function evaluateWhereInMemory(
   actor?: ActorContext,
   fieldType?: FieldTypeLookup
 ): Record<string, unknown>[] {
-  if (!where) return records;
+  if (isAbsent(where)) return records;
   // Checked here, not left to the per-row switch: an empty `records` would skip the callback
   // entirely and an unsupported operator would go unreported. See `validatePredicate`.
   validatePredicate(where);
@@ -271,6 +282,85 @@ export function applyOrderBy(
     }
     return 0;
   });
+}
+
+export interface ListQuery {
+  /** The whole predicate, the read filter of the entity included. */
+  where: ExprNode | undefined;
+  actor?: ActorContext;
+  filter?: QueryFilter;
+  /** The order the caller asked for, which the store applies. */
+  sort?: QueryOptions["sort"];
+  /** The order of a named query, which the engine decides. It goes before `sort`. */
+  orderBy?: QueryPlan["orderBy"];
+  search?: string;
+  tenantId?: string;
+  limit: number;
+  offset: number;
+}
+
+/** The types a database orders as the engine does. Text is ordered by a collation there. */
+const SAME_ORDER_TYPES = new Set([
+  "int", "integer", "decimal", "float", "number", "double", "bool", "boolean", "date", "datetime", "instant",
+]);
+
+/** A named query's order as a store sort, when every store puts the records in the engine's order. */
+function storeSort(kir: KIRDocument, entityName: string, orderBy: QueryPlan["orderBy"]): QueryOptions["sort"] | undefined {
+  const fields = kir.entities[entityName]?.fields;
+  const sort: Record<string, "asc" | "desc"> = {};
+  for (const { field, direction } of orderBy ?? []) {
+    const definition = fields?.[field];
+    // Stores do not agree on where a missing value goes.
+    if (!definition?.required || !SAME_ORDER_TYPES.has(definition.type)) return undefined;
+    sort[field] = direction === "desc" ? "desc" : "asc";
+  }
+  return sort;
+}
+
+/**
+ * One page of the records a predicate keeps, and how many it keeps.
+ *
+ * A store that can answer the whole predicate itself reads only the page, so a list takes as long
+ * for a million records as for a hundred. Every record is still checked here before it is
+ * returned. If the store returned one the engine refuses, its count is wrong too, and the list is
+ * worked out here from every candidate, as it is for a store that can answer only part of the
+ * predicate (ADR-0055, ADR-0058).
+ */
+export async function listMatching(
+  store: StorePort,
+  kir: KIRDocument,
+  entityName: string,
+  query: ListQuery
+): Promise<{ items: Record<string, unknown>[]; total: number }> {
+  const { where, actor, orderBy, search, tenantId, limit, offset } = query;
+  const filter = query.filter && Object.keys(query.filter).length > 0 ? query.filter : undefined;
+  const ordered = orderBy !== undefined && orderBy.length > 0;
+  const sort = ordered ? storeSort(kir, entityName, orderBy) : query.sort;
+
+  if (isAbsent(where) && (!ordered || sort)) {
+    const page = await store.find<Record<string, unknown>>(entityName, filter, { limit, offset, sort, tenantId, search });
+    return { items: page.items, total: page.total };
+  }
+
+  const fieldType = fieldTypeLookup(kir, entityName);
+  const options: QueryOptions = {
+    sort,
+    tenantId,
+    search,
+    ...(isAbsent(where) ? {} : { where: resolveActorReferences(where, actor) }),
+  };
+  if (!ordered || sort) {
+    const page = await store.find<Record<string, unknown>>(entityName, filter, { ...options, exactPage: { limit, offset } });
+    const kept = evaluateWhereInMemory(page.items, where, actor, fieldType);
+    if (page.exact && kept.length === page.items.length) return { items: kept, total: page.total };
+    if (!page.exact) return pageOf(applyOrderBy(kept, orderBy, fieldType), limit, offset);
+  }
+  const all = await store.find<Record<string, unknown>>(entityName, filter, options);
+  return pageOf(applyOrderBy(evaluateWhereInMemory(all.items, where, actor, fieldType), orderBy, fieldType), limit, offset);
+}
+
+function pageOf(records: Record<string, unknown>[], limit: number, offset: number) {
+  return { items: records.slice(offset, offset + limit), total: records.length };
 }
 
 /** Applies plan.select projection. */

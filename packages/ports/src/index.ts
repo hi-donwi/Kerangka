@@ -7,6 +7,9 @@
  */
 
 export * from "./store.js";
+export * from "./transaction-gate.js";
+export * from "./record-writes.js";
+export * from "./predicate-plan.js";
 export * from "./cache.js";
 export * from "./bus.js";
 export * from "./scheduler.js";

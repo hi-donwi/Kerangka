@@ -14,6 +14,8 @@ export interface DDLOptions {
   schema?: string;
   includeAuditColumns?: boolean;
   includeDrop?: boolean;
+  /** The entities to create tables for, in a database that holds the tables of the others. All when left out. */
+  entities?: readonly string[];
 }
 
 export function toSnakeCase(str: string): string {
@@ -68,6 +70,77 @@ export function formatSqlDefault(field: FieldDefinition, dialect: SQLDialect): s
   return String(field.default);
 }
 
+/**
+ * The SQL type of the column a field is stored in, without its constraints. A reference holds the
+ * key of a record of its target, so its column has the type of that key: a database refuses a
+ * foreign key between two types.
+ */
+export function sqlColumnType(kir: KIRDocument, field: FieldDefinition, dialect: SQLDialect): string {
+  const isPg = dialect === "postgres";
+  const key = keyOfReference(kir, field);
+  switch (key?.type ?? field.type) {
+    case "int":
+    case "integer":
+      return "INTEGER";
+    case "decimal": {
+      const { precision = 14, scale = 2 } = key ?? field;
+      return isPg ? `NUMERIC(${precision}, ${scale})` : "NUMERIC";
+    }
+    case "boolean":
+    case "bool":
+      return isPg ? "BOOLEAN" : "INTEGER";
+    case "date":
+      return isPg ? "DATE" : "TEXT";
+    case "datetime":
+    case "timestamp":
+    case "instant":
+      return isPg ? "TIMESTAMPTZ" : "TEXT";
+    case "time":
+      return isPg ? "TIME" : "TEXT";
+    case "uuid":
+      return isPg ? "UUID" : "TEXT";
+    case "enum":
+      return isPg ? "VARCHAR(64)" : "TEXT";
+    case "list":
+    case "json":
+      return isPg ? "JSONB" : "TEXT";
+    // A number stored as text sorts and compares as text, so `10` came before `9`.
+    case "float":
+      return isPg ? "DOUBLE PRECISION" : "REAL";
+    default:
+      return "TEXT";
+  }
+}
+
+/** The key field a reference points at. A key can be a reference itself, as in a one-to-one relation. */
+function keyOfReference(kir: KIRDocument, field: FieldDefinition): FieldDefinition | undefined {
+  const seen = new Set<FieldDefinition>();
+  let key: FieldDefinition | undefined = field;
+  while (key?.type === "ref" && key.target && !seen.has(key)) {
+    seen.add(key);
+    const target: KIRDocument["entities"][string] | undefined = kir.entities[key.target];
+    key = target?.fields[target.key || "id"];
+  }
+  return key === field || key?.type === "ref" ? undefined : key;
+}
+
+/** Whether the column of a field can have a foreign key: an embedded record is stored in the row itself. */
+function isForeignKey(kir: KIRDocument, field: FieldDefinition): field is FieldDefinition & { target: string } {
+  return field.type === "ref" && field.target !== undefined && !kir.entities[field.target]?.embedded;
+}
+
+/** Creates a PostgreSQL schema, and has the statements after it use it. */
+export function schemaStatements(schema: string): string {
+  const name = quoteIdentifier(schema);
+  return `CREATE SCHEMA IF NOT EXISTS ${name};\nSET search_path TO ${name}, public;`;
+}
+
+/** The columns of a reference's index, and of its foreign key: a tenant's record points within the tenant. */
+export function referenceColumns(kir: KIRDocument, column: string): string {
+  const tenant = kir.multitenancy?.strategy === "discriminator" ? toSnakeCase(kir.multitenancy.field ?? "tenantId") : undefined;
+  return (tenant === undefined || tenant === column ? [column] : [tenant, column]).map(quoteIdentifier).join(", ");
+}
+
 export class DDLGenerator {
   private readonly kir: KIRDocument;
   private readonly options: Required<DDLOptions>;
@@ -79,12 +152,18 @@ export class DDLGenerator {
       schema: options.schema ?? "",
       includeAuditColumns: options.includeAuditColumns ?? true,
       includeDrop: options.includeDrop ?? false,
+      entities: options.entities ?? Object.keys(kir.entities),
     };
   }
 
   static generate(kir: KIRDocument, options?: DDLOptions): string {
     const gen = new DDLGenerator(kir, options);
     return gen.generate();
+  }
+
+  /** The statements that create each table, in the order they have to run. */
+  static generateTables(kir: KIRDocument, options?: DDLOptions): Map<string, string> {
+    return new DDLGenerator(kir, options).tables();
   }
 
   generate(): string {
@@ -99,17 +178,28 @@ export class DDLGenerator {
     lines.push(`-- ============================================================================\n`);
 
     if (isPg && this.options.schema) {
-      const schemaName = quoteIdentifier(this.options.schema);
-      lines.push(`CREATE SCHEMA IF NOT EXISTS ${schemaName};`);
-      lines.push(`SET search_path TO ${schemaName}, public;\n`);
+      lines.push(schemaStatements(this.options.schema), "");
     }
 
+    return [...lines, ...this.tables().values()].join("\n");
+  }
+
+  private tables(): Map<string, string> {
+    const isPg = this.options.dialect === "postgres";
+    const tables = new Map<string, string>();
     const tenantConfig = this.kir.multitenancy;
     const hasDiscriminatorTenant = tenantConfig?.strategy === "discriminator";
     const tenantColName = hasDiscriminatorTenant ? toSnakeCase(tenantConfig.field ?? "tenantId") : null;
 
+    // PostgreSQL refuses a foreign key to a table that is not there yet. One to a later table is
+    // added as soon as that table is: entities refer to each other in any order, and in circles.
+    const missing = new Set(this.options.entities);
+    const waiting: Array<{ target: string; sql: string }> = [];
+
     // Process tables
     for (const [entityName, entity] of Object.entries(this.kir.entities)) {
+      if (!missing.delete(entityName)) continue;
+      const lines: string[] = [];
       const tableName = toSnakeCase(entityName);
       const pkField = entity.key || "id";
 
@@ -126,8 +216,8 @@ export class DDLGenerator {
       const systemColumnUpgrades: string[] = [];
       const declaredColumns = new Set(Object.keys(entity.fields).map(toSnakeCase));
 
-      // 1. Tenant column if multitenant discriminator
-      if (tenantColName) {
+      // 1. Tenant column if multitenant discriminator, unless the model declares it as a field
+      if (tenantColName && !declaredColumns.has(tenantColName)) {
         colDefs.push(`  ${quoteIdentifier(tenantColName)} VARCHAR(64) NOT NULL`);
       }
 
@@ -140,19 +230,29 @@ export class DDLGenerator {
       // 3. Entity fields
       for (const [fieldName, field] of Object.entries(entity.fields)) {
         const colName = toSnakeCase(fieldName);
-        const isPk = fieldName === pkField;
+        const isPk = fieldName === pkField || colName === tenantColName;
         const colSql = this.mapColumnType(colName, field, isPk);
         colDefs.push(`  ${colSql}`);
 
         // Track foreign key indexes
-        if (field.type === "ref" && field.target) {
+        if (isForeignKey(this.kir, field)) {
           const targetTable = toSnakeCase(field.target);
           const targetPk = toSnakeCase(this.kir.entities[field.target]?.key ?? "id");
-          constraints.push(
-            `  CONSTRAINT ${quoteIdentifier(`fk_${tableName}_${colName}`)} FOREIGN KEY (${quoteIdentifier(colName)}) REFERENCES ${quoteIdentifier(targetTable)} (${quoteIdentifier(targetPk)})`
-          );
+          const columns = referenceColumns(this.kir, colName);
+          const constraint =
+            `CONSTRAINT ${quoteIdentifier(`fk_${tableName}_${colName}`)} FOREIGN KEY (${columns}) ` +
+            `REFERENCES ${quoteIdentifier(targetTable)} (${referenceColumns(this.kir, targetPk)})`;
+          if (isPg && missing.has(field.target)) {
+            const add = `ALTER TABLE ${quoteIdentifier(tableName)} ADD ${constraint};`;
+            waiting.push({
+              target: field.target,
+              sql: `DO $kerangka$ BEGIN ${add} EXCEPTION WHEN duplicate_object THEN NULL; END $kerangka$;`,
+            });
+          } else {
+            constraints.push(`  ${constraint}`);
+          }
           indexStatements.push(
-            `CREATE INDEX IF NOT EXISTS ${quoteIdentifier(`idx_${tableName}_${colName}`)} ON ${quoteIdentifier(tableName)} (${quoteIdentifier(colName)});`
+            `CREATE INDEX IF NOT EXISTS ${quoteIdentifier(`idx_${tableName}_${colName}`)} ON ${quoteIdentifier(tableName)} (${columns});`
           );
         }
       }
@@ -239,88 +339,21 @@ export class DDLGenerator {
         lines.push(indexStatements.join("\n"));
         lines.push("");
       }
+
+      const now = waiting.filter(({ target }) => target === entityName);
+      if (now.length > 0) lines.push(...now.map(({ sql }) => sql), "");
+      tables.set(entityName, lines.join("\n"));
     }
 
-    return lines.join("\n");
+    return tables;
   }
 
   private mapColumnType(colName: string, field: FieldDefinition, isPk: boolean): string {
-    const isPg = this.options.dialect === "postgres";
-    let typeSql = "";
+    const typeSql = sqlColumnType(this.kir, field, this.options.dialect);
     const constraints: string[] = [];
-
-    switch (field.type) {
-      case "string":
-      case "email":
-        typeSql = isPg ? "TEXT" : "TEXT";
-        break;
-
-      case "int":
-      case "integer":
-        typeSql = isPg ? "INTEGER" : "INTEGER";
-        break;
-
-      case "decimal":
-        if (isPg) {
-          const p = field.precision ?? 14;
-          const s = field.scale ?? 2;
-          typeSql = `NUMERIC(${p}, ${s})`;
-        } else {
-          typeSql = "NUMERIC";
-        }
-        break;
-
-      case "boolean":
-      case "bool":
-        typeSql = isPg ? "BOOLEAN" : "INTEGER";
-        break;
-
-      case "date":
-        typeSql = isPg ? "DATE" : "TEXT";
-        break;
-
-      case "datetime":
-      case "instant":
-        typeSql = isPg ? "TIMESTAMPTZ" : "TEXT";
-        break;
-
-      case "time":
-        typeSql = isPg ? "TIME" : "TEXT";
-        break;
-
-      case "uuid":
-        typeSql = isPg ? "UUID" : "TEXT";
-        break;
-
-      case "enum": {
-        typeSql = isPg ? "VARCHAR(64)" : "TEXT";
-        if (field.values && field.values.length > 0) {
-          const valList = field.values.map(quoteSqlString).join(", ");
-          constraints.push(`CHECK (${quoteIdentifier(colName)} IN (${valList}))`);
-        }
-        break;
-      }
-
-      case "ref":
-        typeSql = isPg ? "VARCHAR(64)" : "TEXT";
-        break;
-
-      case "list":
-        typeSql = isPg ? "JSONB" : "TEXT";
-        break;
-
-      case "json":
-        typeSql = isPg ? "JSONB" : "TEXT";
-        break;
-
-      // A number stored as text sorts and compares as text, so `10` came before `9`.
-      case "float":
-        typeSql = isPg ? "DOUBLE PRECISION" : "REAL";
-        break;
-
-      default:
-        typeSql = isPg ? "TEXT" : "TEXT";
-        break;
+    if (field.type === "enum" && field.values && field.values.length > 0) {
+      const valList = field.values.map(quoteSqlString).join(", ");
+      constraints.push(`CHECK (${quoteIdentifier(colName)} IN (${valList}))`);
     }
 
     if (field.required || isPk) {

@@ -7,6 +7,13 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Security
+- **A record of another tenant is not read through a model that only declares the field.** The
+  PostgreSQL store ignored the tenant of a request when the model has a `tenantId` field and no
+  `multitenancy`, where the memory and SQLite stores apply it. It does now, and also without a model.
+- **A timer runs on the record of the tenant that set it.** The scheduler dropped the tenant, so where
+  two tenants have a record with the same key, the timer of one could move the record of the other,
+  and a cancelled one could cancel both. `ScheduledJob` has a `tenantId`, and `cancelByTarget` takes
+  one.
 - **A field name from a request can no longer change a statement.** The SQLite and PostgreSQL
   adapters wrote the names of filters, sorts and body keys into SQL as they came, so a crafted
   query parameter could read the records of another tenant and a crafted body key could run DDL.
@@ -69,6 +76,14 @@ All notable changes to this project are documented here. The format follows
   are. A file that cannot be imported is refused with the reason.
 
 ### Changed
+- **A list costs what it returns.** SQLite and PostgreSQL answer a page and its total themselves when
+  they can evaluate the whole condition, read filters included. Over HTTP on 50,000 SQLite records, a
+  page with a condition a third of them meet went from 6 to 416 requests per second, a page behind a
+  read filter from 70 to 378, and a single read or a create runs 1.8 times as often. A store says
+  whether its answer is exact, and every record is still checked before it is returned (ADR-0058).
+- **Every update counts `version`**, also one that does not check it. The store certification kit
+  asks for that, and for transactions that keep concurrent work apart. `storeTestKitModel` is the
+  model of the kit's records, for a store that needs its tables created.
 - **A field an entity does not have is refused.** A create or an update that names one answers
   `422` with `UNKNOWN_FIELD`, and so does a filter or a sort with `400`. It used to be stored, or
   to fail in the database.
@@ -133,6 +148,37 @@ All notable changes to this project are documented here. The format follows
   `invalid-params`. A delete that removes nothing answers `404`.
 
 ### Fixed
+- **Concurrent requests no longer lose each other's writes.** Of a hundred actions on one record at
+  the same time a few were counted, and a transition that may happen once happened for everyone who
+  asked in time, each with its own event and effects. An action, a transition, an update and their MCP
+  tools now write over the version they read, and are evaluated again when it has changed. After
+  eight attempts the answer is `409` (ADR-0058).
+- **A transaction has its connection to itself.** On SQLite, or one PostgreSQL client, a write of one
+  request joined the open transaction of another and was undone with it. On a PostgreSQL pool the
+  statements of one transaction went to several connections, so it was neither whole nor undone. A
+  transaction inside another is a savepoint, on every store.
+- **Timers held in a database go off.** The runner asks for due jobs without a time, which SQLite
+  answered with an error that nobody saw and PostgreSQL with no jobs, so a scheduled transition never
+  ran on either, and on SQLite a `cancel` effect failed. The runner also no longer starts a job a
+  second time while it still runs, and says when it cannot read the due jobs.
+- **An event that a transition names in `emit` is raised.** The compiler accepted the list and the
+  TypeScript engine raised it for an action, and dropped it for a transition.
+- **An action on the Node server is run with its input alone.** The route first tried the action as a
+  transition, without the input. An action whose input is optional was carried out as if none had been
+  sent.
+- **An action called through MCP delivers its events and effects**, as the REST route does.
+- **Generated schemas are accepted by the database.** PostgreSQL refused a reference to a table that
+  comes later or refers back, a reference in a model with tenants, a reference to an `int` or `uuid`
+  key, and a tenant field the model declares itself. SQLite refused the writes to two of them. A
+  reference now has the type of the key it holds and stays inside its tenant. A migration creates the
+  tables it adds the same way, and adds a `float` as a number.
+- **Pages of records that sort the same have no gap and no repeat.** The key is the last part of every
+  order. On PostgreSQL a list of 20,000 records with one status showed 19,976 of them.
+- **Text that looks like JSON stays text on SQLite.** A `string` or `text` field that held `[1, 2]`
+  was read back as a list.
+- **An embedded record is read back as an object on PostgreSQL**, and not as its JSON text.
+- **A value the database cannot hold is no server error.** Asking PostgreSQL for a `uuid` key that is
+  none answers `404`, and a reference to one is a missing target.
 - **An invariant that cannot be evaluated stops a transition or an action.** One that divides by
   zero, for example, refused a create and an update, but a transition or an action that led to it was
   carried out and stored. It now answers `422` with `INVARIANT_EVALUATION_ERROR` and the message of

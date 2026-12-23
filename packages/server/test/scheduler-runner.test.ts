@@ -1,7 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { KerangkaServer } from "../src/server.js";
 import { SchedulerRunner } from "../src/scheduler-runner.js";
-import { MemoryScheduler, MemoryStore } from "@kerangka/ports";
+import { SqliteStore } from "@kerangka/adapter-sqlite";
+import { compile } from "@kerangka/compiler";
+import { MemoryScheduler, MemoryStore, StoreScheduler, type ScheduledJob } from "@kerangka/ports";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -108,5 +110,75 @@ describe("SchedulerRunner and Server Timer Execution", () => {
 
     const record = await store.get("LeaveRequest", "leave-99");
     expect(record?.status).toBe("submitted"); // still submitted, not escalated
+  });
+});
+
+describe("polling in the background", () => {
+  const due = async (scheduler: StoreScheduler) =>
+    scheduler.scheduleAt("Offer.expire", new Date(0), {}, { target: "offer-1", action: "Offer.expire" });
+
+  it("runs a due timer that a database holds", async () => {
+    const kir = compile({
+      kerangka: "0.1",
+      app: "offers",
+      entities: {
+        Offer: {
+          fields: { id: "string!", status: "string! = 'open'" },
+          workflow: { field: "status", initial: "open", transitions: { expire: { from: "open", to: "expired" } } },
+        },
+      },
+    } as never);
+    const store = new SqliteStore({ kir });
+    store.initSchema();
+    await store.create("Offer", { id: "offer-1", status: "open" });
+    const server = new KerangkaServer(kir, { store, quiet: true, runnerPollIntervalMs: 5 });
+    await due(server.scheduler as StoreScheduler);
+    server.runner.start();
+    try {
+      await vi.waitFor(async () => expect(await store.get("Offer", "offer-1")).toMatchObject({ status: "expired" }));
+    } finally {
+      server.runner.stop();
+    }
+  });
+
+  it("does not run a job again while it still runs", async () => {
+    const scheduler = new StoreScheduler(new MemoryStore());
+    await due(scheduler);
+    const started: string[] = [];
+    let finish = () => {};
+    const runner = new SchedulerRunner({
+      scheduler,
+      pollIntervalMs: 2,
+      executeJob: (job: ScheduledJob) => {
+        started.push(job.name);
+        return new Promise<void>((resolve) => { finish = resolve; });
+      },
+    });
+    runner.start();
+    try {
+      await vi.waitFor(() => expect(started).toHaveLength(1));
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      expect(started).toHaveLength(1);
+      finish();
+      await vi.waitFor(async () => expect(await scheduler.getDueJobs()).toEqual([]));
+    } finally {
+      runner.stop();
+    }
+    expect(started).toHaveLength(1);
+  });
+
+  it("says once that the due jobs cannot be read", async () => {
+    const scheduler = new MemoryScheduler();
+    let asked = 0;
+    scheduler.getDueJobs = async () => {
+      asked += 1;
+      throw new Error("no database");
+    };
+    const onPollError = vi.fn();
+    const runner = new SchedulerRunner({ scheduler, pollIntervalMs: 2, executeJob: async () => {}, onPollError });
+    runner.start();
+    await vi.waitFor(() => expect(asked).toBeGreaterThan(3));
+    runner.stop();
+    expect(onPollError).toHaveBeenCalledTimes(1);
   });
 });

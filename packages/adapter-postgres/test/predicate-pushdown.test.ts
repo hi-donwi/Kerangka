@@ -3,7 +3,9 @@ import { compile } from "@kerangka/compiler";
 import { PostgresQueryBuilder } from "../src/index.js";
 
 /**
- * A pushed predicate must be implied by the engine's, never stricter.
+ * A pushed predicate must be implied by the engine's, never stricter. Whether it is, for every
+ * operator, type and missing value, is what `packages/server/test/store-parity.test.ts` asks a real
+ * database; the tests here name the reasons, one by one.
  *
  * Every test below is about which clauses reach the SQL, and most of them are about clauses that
  * must *not*. A pushdown that is too aggressive is the one failure this suite cannot see at
@@ -12,7 +14,8 @@ import { PostgresQueryBuilder } from "../src/index.js";
  * precisely as the accepted ones, and each exclusion is checked for the reason it exists rather
  * than for its operator.
  *
- * See ADR-0039 and ADR-0041 for the per-type rules, and why unsupported values stay in memory.
+ * See ADR-0039 and ADR-0041 for the per-type rules, why unsupported values stay in memory, and
+ * ADR-0058 for missing values, `or` and `not`.
  */
 const kir = compile(
   JSON.stringify({
@@ -69,7 +72,7 @@ describe("pushing a comparison into SQL", () => {
 
   it("pushes equality only through the declared field type", () => {
     expect(clauses(["==", get("price"), 9007199254740992])).toEqual(["price = $1"]);
-    expect(clauses(["==", get("label"), "exact"])).toEqual(['label COLLATE "C" = $1']);
+    expect(clauses(["==", get("label"), "exact"])).toEqual(["label = $1"]);
     expect(clauses(["==", get("active"), false])).toEqual(["active = $1"]);
     expect(clauses(["==", get("price"), "20.00"])).toEqual([]);
     expect(clauses(["==", get("qty"), 1.5])).toEqual([]);
@@ -112,11 +115,12 @@ describe("pushing a comparison into SQL", () => {
 });
 
 describe("a comparison it cannot prove is not pushed", () => {
-  it("leaves a nullable column alone, because the engine keeps the row and SQL drops it", () => {
-    // The reason `required` is checked. `compare` treats an absent value as "", so `> 100`
-    // keeps a row whose `weight` is missing; `WHERE weight > 100` drops it. Pushed, the store
-    // would be stricter than the model.
-    expect(clauses([">", get("weight"), 100])).toEqual([]);
+  it("says what becomes of a missing value, because SQL answers neither yes nor no", () => {
+    // The engine puts a missing value before every other, so `< 100` keeps it and `> 100` does not.
+    expect(clauses(["<", get("weight"), 100])).toEqual(["(weight < $1 OR weight IS NULL)"]);
+    expect(clauses([">", get("weight"), 100])).toEqual(["weight > $1"]);
+    expect(clauses(["not", [">", get("weight"), 100]])).toEqual(["(weight <= $1 OR weight IS NULL)"]);
+    expect(clauses(["not", ["<", get("weight"), 100]])).toEqual(["weight >= $1"]);
   });
 
   it("does not push a decimal comparison with a string value", () => {
@@ -141,13 +145,22 @@ describe("a comparison it cannot prove is not pushed", () => {
     expect(clauses(["!=", get("qty"), null])).toEqual([]);
   });
 
-  it("leaves a disjunction alone, because neither operand is necessary", () => {
-    const query = builder().buildFind("Item", undefined, {
-      where: ["or", [">", get("qty"), 1], ["<", get("qty"), 100]] as never
-    });
+  it("pushes a disjunction only when it can push every branch, because one branch alone drops the others' rows", () => {
+    expect(clauses(["or", [">", get("qty"), 1], ["<", get("qty"), 100]])).toEqual(["(qty > $1 OR qty < $2)"]);
+    expect(clauses(["or", [">", get("qty"), 1], [">", get("label"), "m"]])).toEqual([]);
+    expect(clauses(["not", ["and", [">", get("qty"), 1], [">", get("label"), "m"]]])).toEqual([]);
+  });
 
-    expect(query.dataQuery.sql).not.toContain("qty");
-    expect(query.dataQuery.values).toEqual([]);
+  it("answers a page itself only when it answers the whole predicate", () => {
+    const page = { limit: 10, offset: 20 };
+    const exact = builder().buildFind("Item", undefined, { where: [">", get("qty"), 1] as never, exactPage: page });
+    expect(exact.exact).toBe(true);
+    expect(exact.dataQuery.sql).toMatch(/ORDER BY id ASC LIMIT \$2 OFFSET \$3$/);
+    const where = ["and", [">", get("qty"), 1], [">", get("label"), "m"]] as never;
+    const partial = builder().buildFind("Item", undefined, { where, exactPage: page });
+    expect(partial.exact).toBe(false);
+    expect(partial.dataQuery.sql).not.toContain("LIMIT");
+    expect(partial.dataQuery.sql).toContain("qty > $1");
   });
 
   it("leaves `in` alone when the right side is not a literal array", () => {
@@ -186,8 +199,8 @@ describe("a denied equality and a literal list push down (ADR-0041)", () => {
     expect(clauses(["<>", get("qty"), 1])).toEqual(["qty <> $1"]);
   });
 
-  it("leaves `!=` on a nullable column alone, where the disagreement still exists", () => {
-    expect(clauses(["!=", get("weight"), 1])).toEqual([]);
+  it("keeps the rows without a value for `!=` on a nullable column, as the engine does", () => {
+    expect(clauses(["!=", get("weight"), 1])).toEqual(["(weight <> $1 OR weight IS NULL)"]);
   });
 
   it("leaves `!=` alone unless the value is a number, because the engine compares strictly", () => {
@@ -226,8 +239,9 @@ describe("a denied equality and a literal list push down (ADR-0041)", () => {
     expect(clauses(["in", get("qty"), [1, null]])).toEqual([]);
   });
 
-  it("leaves an `in` list on a nullable column alone", () => {
-    expect(clauses(["in", get("weight"), [1, 2]])).toEqual([]);
+  it("pushes an `in` list on a nullable column, which no missing value is in", () => {
+    expect(clauses(["in", get("weight"), [1, 2]])).toEqual(["weight IN ($1, $2)"]);
+    expect(clauses(["not", ["in", get("weight"), [1, 2]]])).toEqual(["(weight NOT IN ($1, $2) OR weight IS NULL)"]);
   });
 
   it("pushes decimal and float membership with numeric literals", () => {
@@ -241,9 +255,7 @@ describe("a denied equality and a literal list push down (ADR-0041)", () => {
     });
     expect(query.dataQuery.sql).toContain("qty IN ($1, $2)");
     expect(query.dataQuery.values).toEqual([2, 4]);
-    expect(clauses(["in", get("label"), ["open", "closed"]])).toEqual([
-      'label COLLATE "C" IN ($1, $2)',
-    ]);
+    expect(clauses(["in", get("label"), ["open", "closed"]])).toEqual(["label IN ($1, $2)"]);
     expect(clauses(["!=", get("label"), "closed"])).toEqual(['label COLLATE "C" <> $1']);
     expect(clauses([">", get("label"), "m"])).toEqual([]);
   });

@@ -21,31 +21,34 @@ import {
 import {
   StorePort,
   MemoryStore,
+  RecordWrites,
   ReferenceConstraintError,
   UniqueConstraintError,
   DecimalPrecisionError,
   UnknownFieldError,
   VersionConflictError,
+  versionRead,
   ConnectorsPort,
   DefaultConnectors,
   SchedulerPort,
   StoreScheduler,
   ScheduledJob,
 } from "@kerangka/ports";
-import { CloudEvent, Effect, Engine, type ActorContext, type WriteDecision } from "@kerangka/engine-ts";
+import { CloudEvent, Effect, Engine, type ActorContext, type ExecutionResult, type WriteDecision } from "@kerangka/engine-ts";
 import {
   assertQueryFields,
   BadRequestError,
   beginIdempotent,
+  bothOf,
   completeIdempotent,
   computeRequestFingerprint,
   DEFAULT_MAX_BODY_BYTES,
   evaluateWhereInMemory,
   fieldTypeLookup,
+  listMatching,
   MemoryIdempotencyStore,
   pageNumber,
   payloadTooLarge,
-  resolveActorReferences,
   scopedIdempotencyKey,
   type IdempotencyStore,
 } from "@kerangka/adapter-hono";
@@ -212,12 +215,13 @@ function viewerOf(actor: ActorContext | undefined): Viewer {
   return { roles: Array.isArray(actor?.roles) ? actor.roles : [] };
 }
 
-function versionOf(record: unknown): number | undefined {
-  if (record && typeof record === "object" && "version" in record) {
-    const value = (record as Record<string, unknown>).version;
-    return typeof value === "number" ? value : undefined;
-  }
-  return undefined;
+/**
+ * What a tool result says of the effects of a run that did not go out. The record is written and
+ * that is not in doubt; a result that says only "successfully" would hide the rest.
+ */
+function notDelivered(failed: readonly UndeliveredEffect[]): string {
+  if (failed.length === 0) return "";
+  return `\nNot delivered: ${failed.map((f) => `${f.type}${f.target ? ` to ${f.target}` : ""} (${f.code})`).join(", ")}`;
 }
 
 function wantsEventStream(req: http.IncomingMessage): boolean {
@@ -275,6 +279,8 @@ export class KerangkaServer {
   private quiet: boolean;
   private enableSchedulerRunner: boolean;
   private readonly idempotencyStore: IdempotencyStore;
+  /** One change at a time for each record, decided on the record as it is then. */
+  private readonly writes = new RecordWrites();
   private readonly maxBodyBytes: number;
   /** The body of a request being served, which is read once and asked for twice. */
   private readonly bodies = new WeakMap<http.IncomingMessage, Promise<unknown>>();
@@ -329,6 +335,9 @@ export class KerangkaServer {
           console.warn(`[kerangka] Failed executing scheduled job '${job.id}' (${job.name}):`, err);
         }
       },
+      onPollError: (err) => {
+        if (!this.quiet) console.warn("[kerangka] Failed reading the due jobs:", err);
+      },
     });
 
     this.openApiSpec = withOperationalRoutes(
@@ -369,6 +378,10 @@ export class KerangkaServer {
           }
           if (err instanceof UnknownFieldError) {
             this.sendProblem(res, 400, "Bad Request", err.message, err.code);
+            return;
+          }
+          if (err instanceof VersionConflictError) {
+            this.sendProblem(res, 409, "Version Conflict", err.message, err.code);
             return;
           }
           if (err instanceof DecimalPrecisionError) {
@@ -592,60 +605,18 @@ export class KerangkaServer {
         }
         assertQueryFields(this.engine, entityName, filter, sort);
 
-        if (readScope.where) {
-          // Resolve actor equalities into the ordinary filter, and offer the combined predicate
-          // as advisory pushdown. Stores that cannot resolve actor references ignore those
-          // branches; the full scope is evaluated here before count and paging (ADR-0040).
-          const pushdown = { ...filter };
-          const combinedWhere = where ? ["and", readScope.where, where] : readScope.where;
-          const found = await this.store.find(entityName, Object.keys(pushdown).length > 0 ? pushdown : undefined, {
-            tenantId,
-            sort,
-            where: resolveActorReferences(combinedWhere, actor),
-            search,
-          });
-          const visible = evaluateWhereInMemory(
-            found.items as Record<string, unknown>[],
-            combinedWhere,
-            actor,
-            fieldTypeLookup(this.kir, entityName)
-          );
-          res.setHeader("X-Total-Count", String(visible.length));
-          this.sendJson(res, 200, visible.slice(offset, offset + limit).map((row) => this.engine.encodeRecord(entityName, row)));
-          return;
-        }
-
-        if (where) {
-          const found = await this.store.find(entityName, Object.keys(filter).length > 0 ? filter : undefined, {
-            tenantId,
-            sort,
-            where: resolveActorReferences(where, actor),
-            search,
-          });
-          const visible = evaluateWhereInMemory(
-            found.items as Record<string, unknown>[],
-            where,
-            actor,
-            fieldTypeLookup(this.kir, entityName)
-          );
-          res.setHeader("X-Total-Count", String(visible.length));
-          this.sendJson(
-            res,
-            200,
-            visible.slice(offset, offset + limit).map((row) => this.engine.encodeRecord(entityName, row))
-          );
-          return;
-        }
-
-        const queryResult = await this.store.find(entityName, Object.keys(filter).length > 0 ? filter : undefined, {
-          limit,
-          offset,
-          tenantId,
+        const queryResult = await listMatching(this.store, this.kir, entityName, {
+          where: bothOf(readScope.where, where),
+          actor,
+          filter,
           sort,
           search,
+          tenantId,
+          limit,
+          offset,
         });
         res.setHeader("X-Total-Count", String(queryResult.total));
-        this.sendJson(res, 200, queryResult.items.map((row) => this.engine.encodeRecord(entityName, row as Record<string, unknown>)));
+        this.sendJson(res, 200, queryResult.items.map((row) => this.engine.encodeRecord(entityName, row)));
         return;
       }
 
@@ -685,7 +656,7 @@ export class KerangkaServer {
         });
         const createdWire = this.engine.encodeRecord(entityName, created);
 
-        this.broadcastChange(entityName, { operation: "create", id, version: versionOf(created), tenantId }, [created]);
+        this.broadcastChange(entityName, { operation: "create", id, version: versionRead(created), tenantId }, [created]);
         return { status: 201, body: createdWire };
       }
     }
@@ -734,56 +705,60 @@ export class KerangkaServer {
 
       if (method === "PUT") {
         const body = await this.readJsonObject(req);
-        const existing = await this.store.get<Record<string, unknown>>(entityName, id, { tenantId });
-        if (!existing) {
-          this.sendProblem(res, 404, "Not Found", `${entityName} with id '${id}' not found.`, "NOT_FOUND");
-          return;
-        }
-        // Decided against the record as stored, before the change, so a body cannot grant itself.
-        if (!this.authorize(res, entityName, "update", actor, existing)) return;
-
         const rawExpectedVersion = (req.headers["if-match"] as string) || (req.headers["x-expected-version"] as string);
-        const expectedVersion = rawExpectedVersion ? parseInt(rawExpectedVersion.replace(/"/g, ""), 10) : undefined;
+        const parsedVersion = rawExpectedVersion ? parseInt(rawExpectedVersion.replace(/"/g, ""), 10) : NaN;
+        const expectedVersion = Number.isNaN(parsedVersion) ? undefined : parsedVersion;
 
-        const accepted = this.engine.acceptWrite(entityName, body, { existing, tenantId });
-        if (!accepted.ok) {
-          this.sendWriteRefusal(res, accepted);
-          return;
-        }
-
-        const merged = { ...existing, ...accepted.values };
-        const validation = this.engine.validate(entityName, merged);
-        if (!validation.valid) {
-          this.sendProblem(
-            res,
-            422,
-            "Validation Failed",
-            "Updated record fails validation",
-            "INPUT_INVALID",
-            validation.errors
-          );
-          return;
-        }
-
-        const updatedWithCompute = this.engine.compute(entityName, merged);
-
-        try {
-          const updated = await this.store.update(entityName, id, updatedWithCompute, {
-            tenantId,
-            actor: actor?.id ? { id: actor.id } : undefined,
-            expectedVersion: isNaN(expectedVersion as number) ? undefined : expectedVersion,
-          });
-          const updatedWire = this.engine.encodeRecord(entityName, updated);
-
-          this.broadcastChange(entityName, { operation: "update", id, version: versionOf(updated), tenantId }, [existing, updated]);
-          return { status: 200, body: updatedWire };
-        } catch (err: unknown) {
-          if (err instanceof VersionConflictError) {
-            this.sendProblem(res, 409, "Version Conflict", err.message, "VERSION_CONFLICT");
+        return this.writes.run(entityName, id, tenantId, async () => {
+          const existing = await this.store.get<Record<string, unknown>>(entityName, id, { tenantId });
+          if (!existing) {
+            this.sendProblem(res, 404, "Not Found", `${entityName} with id '${id}' not found.`, "NOT_FOUND");
             return;
           }
-          throw err;
-        }
+          // Decided against the record as stored, before the change, so a body cannot grant itself.
+          if (!this.authorize(res, entityName, "update", actor, existing)) return;
+
+          const accepted = this.engine.acceptWrite(entityName, body, { existing, tenantId });
+          if (!accepted.ok) {
+            this.sendWriteRefusal(res, accepted);
+            return;
+          }
+
+          const merged = { ...existing, ...accepted.values };
+          const validation = this.engine.validate(entityName, merged);
+          if (!validation.valid) {
+            this.sendProblem(
+              res,
+              422,
+              "Validation Failed",
+              "Updated record fails validation",
+              "INPUT_INVALID",
+              validation.errors
+            );
+            return;
+          }
+
+          const updatedWithCompute = this.engine.compute(entityName, merged);
+
+          try {
+            const updated = await this.store.update(entityName, id, updatedWithCompute, {
+              tenantId,
+              actor: actor?.id ? { id: actor.id } : undefined,
+              expectedVersion: expectedVersion ?? versionRead(existing),
+            });
+            const updatedWire = this.engine.encodeRecord(entityName, updated);
+
+            this.broadcastChange(entityName, { operation: "update", id, version: versionRead(updated), tenantId }, [existing, updated]);
+            return { status: 200, body: updatedWire };
+          } catch (err: unknown) {
+            // The version the caller named is not the record's, and reading it again changes nothing.
+            if (err instanceof VersionConflictError && expectedVersion !== undefined) {
+              this.sendProblem(res, 409, "Version Conflict", err.message, "VERSION_CONFLICT");
+              return;
+            }
+            throw err;
+          }
+        });
       }
 
       if (method === "DELETE") {
@@ -811,45 +786,49 @@ export class KerangkaServer {
 
       if (method === "POST") {
         const body = await this.readJsonObject(req);
-        const existing = await this.store.get<Record<string, unknown>>(entityName, id, { tenantId });
-        if (!existing) {
-          this.sendProblem(res, 404, "Not Found", `${entityName} with id '${id}' not found.`, "NOT_FOUND");
-          return;
-        }
+        const change = await this.writes.run(entityName, id, tenantId, async () => {
+          const existing = await this.store.get<Record<string, unknown>>(entityName, id, { tenantId });
+          if (!existing) {
+            this.sendProblem(res, 404, "Not Found", `${entityName} with id '${id}' not found.`, "NOT_FOUND");
+            return;
+          }
 
-        // The actor is the request's, or the dev actor a playground opted into; never the body's.
-        const actionActor = actor;
+          // The actor is the request's, or the dev actor a playground opted into; never the body's.
+          const actionActor = actor;
 
-        // Check if transition or custom action
-        const entityDef = this.kir.entities[entityName];
-        let result = this.engine.transition(entityName, existing, actionName, actionActor);
+          // An action is run with the body as its input. As a transition it would be run without one.
+          const { workflow, actions } = this.kir.entities[entityName] ?? {};
+          const isAction = actions?.[actionName] !== undefined && workflow?.transitions?.[actionName] === undefined;
+          const result = isAction
+            ? this.engine.executeAction(entityName, existing, actionName, body, actionActor)
+            : this.engine.transition(entityName, existing, actionName, actionActor);
 
-        if (!result.ok && entityDef?.actions?.[actionName]) {
-          result = this.engine.executeAction(entityName, existing, actionName, body, actionActor);
-        }
+          if (!result.ok) {
+            const status =
+              result.error === "PERMISSION_DENIED" || result.error === "FORBIDDEN"
+                ? 403
+                : result.error === "GUARD_UNSUPPORTED"
+                ? 501
+                : 422;
+            this.sendProblem(
+              res,
+              status,
+              "Action Execution Failed",
+              result.message || result.error || "Guard or validation failed.",
+              result.code ?? result.error ?? "ACTION_FAILED"
+            );
+            return;
+          }
 
-        if (!result.ok) {
-          const status =
-            result.error === "PERMISSION_DENIED" || result.error === "FORBIDDEN"
-              ? 403
-              : result.error === "GUARD_UNSUPPORTED"
-              ? 501
-              : 422;
-          this.sendProblem(
-            res,
-            status,
-            "Action Execution Failed",
-            result.message || result.error || "Guard or validation failed.",
-            result.code ?? result.error ?? "ACTION_FAILED"
-          );
-          return;
-        }
-
-        const updatedState = result.record || existing;
-        await this.store.update(entityName, id, updatedState, {
-          tenantId,
-          actor: actionActor?.id ? { id: actionActor.id } : undefined,
+          const stored = await this.store.update<Record<string, unknown>>(entityName, id, result.record || existing, {
+            tenantId,
+            actor: actionActor?.id ? { id: actionActor.id } : undefined,
+            expectedVersion: versionRead(existing),
+          });
+          return { existing, result, stored };
         });
+        if (!change) return;
+        const { existing, result, stored } = change;
 
         // Queue what this run promised, then attempt it, then settle it. See
         // `openDelivery` for why the order is forced.
@@ -874,15 +853,15 @@ export class KerangkaServer {
         } = {
           ok: true,
           action: actionName,
-          record: this.engine.encodeRecord(entityName, updatedState),
+          record: this.engine.encodeRecord(entityName, stored),
           events: result.events,
         };
         if (effectsFailed.length > 0) resPayload.effectsFailed = effectsFailed;
 
         this.broadcastChange(
           entityName,
-          { operation: "action", id, action: actionName, version: versionOf(updatedState), tenantId },
-          [existing, updatedState]
+          { operation: "action", id, action: actionName, version: versionRead(stored), tenantId },
+          [existing, stored]
         );
         return { status: 200, body: resPayload };
       }
@@ -1028,6 +1007,26 @@ export class KerangkaServer {
     return { tenantId: actor?.tenantId, actor: actor?.id ? { id: actor.id } : undefined };
   }
 
+  /** Runs an action or a transition for a tool on the record as it is, and stores what it makes of it. */
+  private async changeByTool(
+    entityName: string,
+    id: string,
+    actor: ActorContext | undefined,
+    decide: (item: Record<string, unknown>) => ExecutionResult
+  ): Promise<{ result: ExecutionResult; record?: Record<string, unknown> }> {
+    return this.writes.run(entityName, id, actor?.tenantId, async () => {
+      const item = await this.store.get<Record<string, unknown>>(entityName, id, { tenantId: actor?.tenantId });
+      if (!item) throw new Error(`${entityName} with id '${id}' not found.`);
+      const result = decide(item);
+      if (!result.ok) return { result };
+      const record = await this.store.update<Record<string, unknown>>(entityName, id, result.record || item, {
+        ...this.writtenBy(actor),
+        expectedVersion: versionRead(item),
+      });
+      return { result, record };
+    });
+  }
+
   private mcpRequireTenant(entityName: string, actor: ActorContext | undefined): void {
     if (actor?.tenantId || !this.engine.isTenantScoped(entityName)) return;
     throw new Error(`TENANT_REQUIRED: '${entityName}' is tenant-scoped and the call named no tenant.`);
@@ -1050,22 +1049,14 @@ export class KerangkaServer {
         const limit = pageNumber(args.limit, "limit", 50);
         const offset = pageNumber(args.offset, "offset", 0);
         assertQueryFields(this.engine, entityName, args.filter);
-        let items: unknown[];
-        if (scope.where) {
-          const pushdown = { ...(args.filter ?? {}) };
-          const found = await this.store.find(entityName, Object.keys(pushdown).length > 0 ? pushdown : undefined, {
-            tenantId: actor?.tenantId,
-            where: resolveActorReferences(scope.where, actor),
-          });
-          items = evaluateWhereInMemory(
-            found.items as Record<string, unknown>[],
-            scope.where,
-            actor,
-            fieldTypeLookup(this.kir, entityName)
-          ).slice(offset, offset + limit);
-        } else {
-          items = (await this.store.find(entityName, args.filter, { limit, offset, tenantId: actor?.tenantId })).items;
-        }
+        const { items } = await listMatching(this.store, this.kir, entityName, {
+          where: scope.where,
+          actor,
+          filter: args.filter,
+          tenantId: actor?.tenantId,
+          limit,
+          offset,
+        });
         return {
           content: [{ type: "text", text: JSON.stringify(items, null, 2) }],
         };
@@ -1120,17 +1111,22 @@ export class KerangkaServer {
         if (!entityName) throw new Error(`Unknown entity for update tool: ${entityKey}`);
 
         this.mcpRequireTenant(entityName, actor);
-        const existing = await this.store.get<Record<string, unknown>>(entityName, args.id, { tenantId: actor?.tenantId });
-        if (!existing) throw new Error(`${entityName} with id '${args.id}' not found.`);
-        this.mcpRequire(this.permit(entityName, "update", actor, existing));
+        const updated = await this.writes.run(entityName, args.id, actor?.tenantId, async () => {
+          const existing = await this.store.get<Record<string, unknown>>(entityName, args.id, { tenantId: actor?.tenantId });
+          if (!existing) throw new Error(`${entityName} with id '${args.id}' not found.`);
+          this.mcpRequire(this.permit(entityName, "update", actor, existing));
 
-        const merged = { ...existing, ...this.mcpAccept(entityName, args.patch || {}, actor, existing) };
-        const validation = this.engine.validate(entityName, merged);
-        if (!validation.valid) {
-          throw new Error(`INPUT_INVALID: ${validation.errors.map((e) => `${e.field ?? ""} ${e.message}`.trim()).join("; ")}`);
-        }
-        const updatedWithCompute = this.engine.compute(entityName, merged);
-        const updated = await this.store.update(entityName, args.id, updatedWithCompute, this.writtenBy(actor));
+          const merged = { ...existing, ...this.mcpAccept(entityName, args.patch || {}, actor, existing) };
+          const validation = this.engine.validate(entityName, merged);
+          if (!validation.valid) {
+            throw new Error(`INPUT_INVALID: ${validation.errors.map((e) => `${e.field ?? ""} ${e.message}`.trim()).join("; ")}`);
+          }
+          const updatedWithCompute = this.engine.compute(entityName, merged);
+          return this.store.update(entityName, args.id, updatedWithCompute, {
+            ...this.writtenBy(actor),
+            expectedVersion: versionRead(existing),
+          });
+        });
         return {
           content: [
             {
@@ -1149,30 +1145,35 @@ export class KerangkaServer {
         if (!entityName) throw new Error(`Unknown entity for action tool: ${entityKey}`);
 
         this.mcpRequireTenant(entityName, actor);
-        const item = await this.store.get(entityName, args.id, { tenantId: actor?.tenantId });
-        if (!item) throw new Error(`${entityName} with id '${args.id}' not found.`);
-
         const { id: _id, roles: _r, actorId: _a, tenantId: _t, ...input } = args;
-        const result = this.engine.run(entityName, actionName, item as Record<string, unknown>, input, actor);
+        const { result, record } = await this.changeByTool(entityName, args.id, actor, (item) =>
+          this.engine.run(entityName, actionName, item, input, actor)
+        );
         if (!result.ok) {
           return {
             isError: true,
             content: [{ type: "text", text: `Action execution failed: ${result.message || result.error}` }],
           };
         }
-
-        const updatedState = result.record || item;
-        await this.store.update(entityName, args.id, updatedState as Record<string, unknown>, this.writtenBy(actor));
+        // An action promises what a transition promises: what it emits is queued, and settled.
+        const effectsFailed = await this.runWithDelivery(
+          entityName,
+          String(args.id),
+          result.events,
+          result.effects,
+          actor?.tenantId
+        );
 
         return {
           content: [
             {
               type: "text",
-              text: `Action '${actionName}' executed successfully on ${entityName} ${args.id}.\nNew State:\n${JSON.stringify(
-                updatedState,
-                null,
-                2
-              )}`,
+              text:
+                `Action '${actionName}' executed successfully on ${entityName} ${args.id}.\nNew State:\n${JSON.stringify(
+                  record,
+                  null,
+                  2
+                )}` + notDelivered(effectsFailed),
             },
           ],
         };
@@ -1186,21 +1187,14 @@ export class KerangkaServer {
         if (!entityName) throw new Error(`Unknown entity for transition tool: ${entityKey}`);
 
         this.mcpRequireTenant(entityName, actor);
-        const item = await this.store.get(entityName, args.id, { tenantId: actor?.tenantId });
-        if (!item) throw new Error(`${entityName} with id '${args.id}' not found.`);
-
         // The caller supplies the actor's roles, as the HTTP path does with the request
         // body. A hardcoded `["admin"]` meant an MCP tool could not drive any action the
         // model guards by role — and because the guard rejected it first, the run emitted
         // nothing, which is part of why its events going missing went unnoticed for so long.
         // A call that names no actor holds no role (the dev actor aside); this used to default
         // to admin, so any MCP client could drive any guarded transition.
-        const { roles: _roles, actorId: _actorId, ...transitionArgs } = args as Record<string, unknown>;
-        const result = this.engine.transition(
-          entityName,
-          item as Record<string, unknown>,
-          actionName,
-          actor
+        const { result, record } = await this.changeByTool(entityName, args.id, actor, (item) =>
+          this.engine.transition(entityName, item, actionName, actor)
         );
         if (!result.ok) {
           return {
@@ -1209,8 +1203,6 @@ export class KerangkaServer {
           };
         }
 
-        const updatedState = result.record || item;
-        await this.store.update(entityName, args.id, updatedState as Record<string, unknown>, this.writtenBy(actor));
         // Queued and settled like the HTTP path. A tool call that emits an event used to
         // drop it: the effects were dispatched and nothing recorded what the run promised.
         const effectsFailed = await this.runWithDelivery(
@@ -1227,18 +1219,10 @@ export class KerangkaServer {
               type: "text",
               text:
                 `Transition '${actionName}' executed successfully on ${entityName} ${args.id}.\nNew State:\n${JSON.stringify(
-                  updatedState,
+                  record,
                   null,
                   2
-                )}` +
-                // The aggregate is written and that is not in doubt. What is in doubt is
-                // whether the side effect happened, and a tool result that says only
-                // "successfully" is what this gap looked like from the outside.
-                (effectsFailed.length > 0
-                  ? `\nNot delivered: ${effectsFailed
-                      .map((f) => `${f.type}${f.target ? ` to ${f.target}` : ""} (${f.code})`)
-                      .join(", ")}`
-                  : ""),
+                )}` + notDelivered(effectsFailed),
             },
           ],
         };
@@ -1427,7 +1411,7 @@ export class KerangkaServer {
       return;
     }
     if (!owner.authorizeRecordRead(res, view.entity, actor, record)) return;
-    owner.sendJson(res, 200, owner.screens.form(viewId, { id, data: owner.engine.encodeRecord(view.entity, record), version: versionOf(record) }, viewerOf(actor)));
+    owner.sendJson(res, 200, owner.screens.form(viewId, { id, data: owner.engine.encodeRecord(view.entity, record), version: versionRead(record) }, viewerOf(actor)));
   }
 
   /** What a handler is given: the route it is serving, and the request's own parts. */
@@ -1847,7 +1831,7 @@ export class KerangkaServer {
       } else if (effect.type === "cancel-timer") {
         try {
           if (this.scheduler.cancelByTarget) {
-            await this.scheduler.cancelByTarget(effect.target || recordId || "", effect.action);
+            await this.scheduler.cancelByTarget(effect.target || recordId || "", effect.action, tenantId);
           }
         } catch (err) {
           failed.push({
@@ -1956,19 +1940,27 @@ export class KerangkaServer {
     const recordId = job.target;
     if (!recordId) return;
 
-    const record = await this.store.get(entityName, recordId);
-    if (!record) return;
-
-    const systemActor = { id: "system", roles: ["system", "admin"] };
-    const res = this.engine.run(entityName, opName, record, {}, systemActor);
-    if (res.ok && res.record) {
-      await this.store.update(entityName, recordId, res.record, {
-        actor: { id: "system" },
-      });
+    // The key alone may be another tenant's record too.
+    const { tenantId } = job;
+    const systemActor = { id: "system", roles: ["system", "admin"], ...(tenantId === undefined ? {} : { tenantId }) };
+    const res = await this.writes.run(entityName, recordId, tenantId, async () => {
+      const record = await this.store.get<Record<string, unknown>>(entityName, recordId, { tenantId });
+      if (!record) return undefined;
+      const result = this.engine.run(entityName, opName, record, {}, systemActor);
+      if (result.ok && result.record) {
+        await this.store.update(entityName, recordId, result.record, {
+          tenantId,
+          actor: { id: "system" },
+          expectedVersion: versionRead(record),
+        });
+      }
+      return result;
+    });
+    if (res?.ok && res.record) {
       // Keyed on either, not on effects alone: a job that emits an event and performs no
       // host effect still promised something, and the old condition dropped it on the floor.
       if ((res.effects && res.effects.length > 0) || (res.events && res.events.length > 0)) {
-        await this.runWithDelivery(entityName, recordId, res.events, res.effects);
+        await this.runWithDelivery(entityName, recordId, res.events, res.effects, tenantId);
       }
     }
   }

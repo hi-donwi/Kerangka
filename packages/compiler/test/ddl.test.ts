@@ -226,4 +226,64 @@ describe("SQL DDL Generator", () => {
       db.close();
     }
   });
+
+  describe("references", () => {
+    const model = (entities: Record<string, unknown>, multitenancy?: unknown) =>
+      compile({ kerangka: "0.1", app: "refs", entities, ...(multitenancy ? { multitenancy } : {}) } as never);
+
+    it("adds a foreign key once the table it points at is there", () => {
+      const kir = model({
+        Person: { fields: { id: "string!", team: "ref(Team)" } },
+        Team: { fields: { id: "string!", lead: "ref(Person)", parent: "ref(Team)" } },
+      });
+      const ddl = generateDDL(kir, { dialect: "postgres" });
+      const person = ddl.slice(ddl.indexOf('CREATE TABLE IF NOT EXISTS "person"'), ddl.indexOf('CREATE TABLE IF NOT EXISTS "team"'));
+      expect(person).not.toContain("FOREIGN KEY");
+      expect(ddl.indexOf('ALTER TABLE "person" ADD CONSTRAINT "fk_person_team"')).toBeGreaterThan(ddl.indexOf('CREATE TABLE IF NOT EXISTS "team"'));
+      expect(ddl).toContain('  CONSTRAINT "fk_team_lead" FOREIGN KEY ("lead") REFERENCES "person" ("id")');
+      expect(ddl).toContain('  CONSTRAINT "fk_team_parent" FOREIGN KEY ("parent") REFERENCES "team" ("id")');
+      // SQLite looks the table up when a row is written, and cannot add a constraint afterwards.
+      expect(generateDDL(kir, { dialect: "sqlite" })).toContain('  CONSTRAINT "fk_person_team" FOREIGN KEY ("team") REFERENCES "team" ("id")');
+    });
+
+    it("keeps a reference inside its tenant", () => {
+      const tenancy = { strategy: "discriminator", field: "orgId" };
+      const kir = model({ Team: { fields: { id: "string!" } }, Person: { fields: { id: "string!", team: "ref(Team)" } } }, tenancy);
+      for (const dialect of ["postgres", "sqlite"] as const) {
+        const ddl = generateDDL(kir, { dialect });
+        expect(ddl).toContain('CONSTRAINT "fk_person_team" FOREIGN KEY ("org_id", "team") REFERENCES "team" ("org_id", "id")');
+        expect(ddl).toContain('"idx_person_team" ON "person" ("org_id", "team")');
+      }
+    });
+
+    it("gives a reference the type of the key it holds", () => {
+      const kir = model({
+        Team: { fields: { id: "uuid!" } },
+        Slot: { key: "no", fields: { no: "int!" } },
+        Badge: { key: "person", fields: { person: "ref(Person)!" } },
+        Person: { fields: { id: "string!", team: "ref(Team)", slot: "ref(Slot)", badge: "ref(Badge)" } },
+      });
+      const ddl = generateDDL(kir, { dialect: "postgres" });
+      expect(ddl).toContain('"team" UUID');
+      expect(ddl).toContain('"slot" INTEGER');
+      expect(ddl).toContain('"badge" TEXT');
+    });
+
+    it("stores an embedded record in the row, with nothing to point at", () => {
+      const kir = model({
+        Place: { embedded: true, fields: { city: "string!" } },
+        Shop: { fields: { id: "string!", place: "ref(Place)" } },
+      });
+      const ddl = generateDDL(kir, { dialect: "postgres" });
+      expect(ddl).toContain('"place" TEXT');
+      expect(ddl).not.toContain("fk_shop_place");
+    });
+
+    it("uses the tenant field a model declares instead of adding a second one", () => {
+      const kir = model({ Team: { fields: { id: "string!", tenantId: "string" } } }, { strategy: "discriminator", field: "tenantId" });
+      const ddl = generateDDL(kir, { dialect: "postgres" });
+      expect(ddl.match(/"tenant_id" /g)).toHaveLength(1);
+      expect(ddl).toContain('"tenant_id" TEXT NOT NULL');
+    });
+  });
 });

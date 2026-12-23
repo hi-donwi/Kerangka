@@ -20,6 +20,8 @@ export interface ScheduledJob {
   runAt?: string; // ISO 8601 UTC instant
   target?: string;
   action?: string;
+  /** The tenant whose record `target` is. A key is unique within a tenant only. */
+  tenantId?: string;
   dispatchedAt?: string;
 }
 
@@ -60,10 +62,10 @@ export interface SchedulerPort {
   cancel(jobId: string): Promise<void>;
 
   /**
-   * Cancels pending scheduled jobs matching a target record ID and optional action.
-   * Returns the count of cancelled jobs.
+   * Cancels pending scheduled jobs matching a target record ID and optional action. With a
+   * tenant, the jobs of another tenant stay. Returns the count of cancelled jobs.
    */
-  cancelByTarget?(target: string, action?: string): Promise<number>;
+  cancelByTarget?(target: string, action?: string, tenantId?: string): Promise<number>;
 
   /**
    * Retrieves all jobs due for execution at or before the given instant (defaults to now).

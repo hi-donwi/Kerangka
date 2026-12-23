@@ -22,7 +22,7 @@ describe("PostgreSQL Query Builder & Store Adapter", () => {
       { status: "sent" },
       { limit: 20, offset: 0, sort: { dueDate: "asc" } }
     );
-    expect(findQuery.dataQuery.sql).toContain("SELECT * FROM invoice WHERE (deleted = FALSE OR deleted IS NULL) AND status = $1 ORDER BY due_date ASC LIMIT $2 OFFSET $3");
+    expect(findQuery.dataQuery.sql).toContain("SELECT * FROM invoice WHERE (deleted = FALSE OR deleted IS NULL) AND status = $1 ORDER BY due_date ASC, number ASC LIMIT $2 OFFSET $3");
     expect(findQuery.dataQuery.values).toEqual(["sent", 20, 0]);
     expect(findQuery.countQuery.sql).toBe("SELECT COUNT(*) as count FROM invoice WHERE (deleted = FALSE OR deleted IS NULL) AND status = $1");
     expect(findQuery.countQuery.values).toEqual(["sent"]);
@@ -62,7 +62,7 @@ describe("PostgreSQL Query Builder & Store Adapter", () => {
     const updateQuery = builder.buildUpdate("Todo", "td-1", {
       completed: true,
     });
-    expect(updateQuery.sql).toContain("UPDATE todo SET completed = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2 RETURNING *");
+    expect(updateQuery.sql).toContain("UPDATE todo SET completed = $1, updated_at = CURRENT_TIMESTAMP, version = version + 1 WHERE id = $2 RETURNING *");
     expect(updateQuery.values).toEqual([true, "td-1"]);
   });
 

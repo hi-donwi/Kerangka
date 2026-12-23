@@ -63,8 +63,14 @@ describe("an update that sends the whole record back", () => {
     const { sql, values } = builder.buildUpdate("Task", "t1", record);
     const columns = assignedColumns(sql);
     expect(new Set(columns).size).toBe(columns.length);
-    expect(columns).toEqual(expect.arrayContaining(["updated_by", "version"]));
-    expect(values).toEqual(expect.arrayContaining(["someone", 4]));
+    expect(columns).toContain("updated_by");
+    expect(values).toContain("someone");
+  });
+
+  it("counts the change although nobody asked for a check, so that the next one who does sees it", () => {
+    const { sql, values } = builder.buildUpdate("Task", "t1", record);
+    expect(sql).toContain("version = version + 1");
+    expect(values).not.toContain(4);
   });
 });
 

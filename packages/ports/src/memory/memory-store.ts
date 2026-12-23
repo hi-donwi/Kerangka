@@ -16,6 +16,7 @@ import {
   UniqueConstraintError,
   VersionConflictError,
 } from "../store.js";
+import { TransactionGate, type TransactionScope } from "../transaction-gate.js";
 
 function readPath(record: Record<string, unknown>, path: string): unknown {
   return path.split(".").reduce<unknown>((value, key) => {
@@ -94,6 +95,10 @@ function matchesPredicate(node: unknown, record: Record<string, unknown>): boole
   }
 }
 
+function isUnindexed(value: unknown): boolean {
+  return value === undefined || value === null || typeof value === "object";
+}
+
 function indexKey(value: unknown): string {
   return `${typeof value}:${JSON.stringify(value)}`;
 }
@@ -141,12 +146,25 @@ function isBlank(value: unknown): boolean {
   return value === undefined || value === null || value === "";
 }
 
+/** What was there before a transaction first changed it, newest last. */
+type Undo = () => void;
+
 export class MemoryStore implements StorePort {
   // entityName -> id -> record
-  private data: Map<string, Map<string | number, Record<string, unknown>>>;
-  private indexes = new Map<string, Map<string, Map<string, Set<string | number>>>>();
-  private outbox: OutboxMessage[] = [];
-  private timers: TimerEntry[] = [];
+  private readonly data: Map<string, Map<string | number, Record<string, unknown>>>;
+  private readonly indexes = new Map<string, Map<string, Map<string, Set<string | number>>>>();
+  /** The place of a record in the order records are listed in: the order they were created in. */
+  private readonly places = new Map<string, Map<string | number, number>>();
+  // The store a transaction hands out shares every field of this one, so none is ever reassigned.
+  private readonly sequence = { next: 0 };
+  private readonly outbox: OutboxMessage[] = [];
+  private readonly timers: TimerEntry[] = [];
+
+  private readonly gate = new TransactionGate();
+  /** Set on the store a transaction hands out. */
+  private readonly scope?: TransactionScope;
+  /** One list for each open transaction, the innermost last. */
+  private readonly undoLists: Undo[][] = [];
 
   private readonly outgoing = new Map<string, MemoryStoreReference[]>();
   private readonly incoming = new Map<string, MemoryStoreReference[]>();
@@ -168,7 +186,9 @@ export class MemoryStore implements StorePort {
     }
     for (const [entity, key] of Object.entries(options?.keys ?? {})) this.keyFields.set(entity, key);
     this.data = initialData ?? new Map();
-    for (const entityName of this.data.keys()) this.rebuildIndexes(entityName);
+    for (const [entityName, table] of this.data) {
+      for (const [id, record] of table) this.index(entityName, id, undefined, record);
+    }
   }
 
   async get<T = Record<string, unknown>>(
@@ -176,6 +196,14 @@ export class MemoryStore implements StorePort {
     id: string | number,
     options?: { tenantId?: string }
   ): Promise<T | null> {
+    return this.gate.enter(() => this.read<T>(entityName, id, options), this.scope);
+  }
+
+  private read<T = Record<string, unknown>>(
+    entityName: string,
+    id: string | number,
+    options?: { tenantId?: string }
+  ): T | null {
     const table = this.data.get(entityName);
     if (!table) return null;
     const item = table.get(String(id));
@@ -193,6 +221,10 @@ export class MemoryStore implements StorePort {
     filter?: QueryFilter,
     options?: QueryOptions
   ): Promise<QueryResult<T>> {
+    return this.gate.enter(() => this.list<T>(entityName, filter, options), this.scope);
+  }
+
+  private list<T>(entityName: string, filter?: QueryFilter, options?: QueryOptions): QueryResult<T> {
     const table = this.data.get(entityName);
     if (!table) {
       return { items: [], total: 0, limit: options?.limit, offset: options?.offset };
@@ -214,8 +246,12 @@ export class MemoryStore implements StorePort {
       else candidateIds = new Set([...candidateIds].filter((id) => ids.has(id)));
     }
 
+    const places = this.places.get(entityName);
     let items = candidateIds
-      ? [...candidateIds].map((id) => table.get(id)).filter((item): item is Record<string, unknown> => Boolean(item))
+      ? [...candidateIds]
+          .sort((a, b) => (places?.get(a) ?? 0) - (places?.get(b) ?? 0))
+          .map((id) => table.get(id))
+          .filter((item): item is Record<string, unknown> => Boolean(item))
       : Array.from(table.values());
 
     // Soft delete filtering
@@ -280,6 +316,14 @@ export class MemoryStore implements StorePort {
     record: Record<string, unknown>,
     options?: { tenantId?: string; actor?: { id?: string } }
   ): Promise<T> {
+    return this.gate.enter(() => this.insert<T>(entityName, record, options), this.scope);
+  }
+
+  private insert<T>(
+    entityName: string,
+    record: Record<string, unknown>,
+    options?: { tenantId?: string; actor?: { id?: string } }
+  ): T {
     if (!this.data.has(entityName)) {
       this.data.set(entityName, new Map());
     }
@@ -306,8 +350,7 @@ export class MemoryStore implements StorePort {
     // Every record has a version from the start, as a row does in the SQL stores.
     data.version = Number(record.version ?? 1);
 
-    table.set(id, data);
-    this.rebuildIndexes(entityName);
+    this.put(entityName, id, data);
     return structuredClone(data) as T;
   }
 
@@ -317,7 +360,16 @@ export class MemoryStore implements StorePort {
     patch: Record<string, unknown>,
     options?: { tenantId?: string; actor?: { id?: string }; expectedVersion?: number }
   ): Promise<T> {
-    const existing = await this.get<Record<string, unknown>>(entityName, id, options);
+    return this.gate.enter(() => this.change<T>(entityName, id, patch, options), this.scope);
+  }
+
+  private change<T>(
+    entityName: string,
+    id: string | number,
+    patch: Record<string, unknown>,
+    options?: { tenantId?: string; actor?: { id?: string }; expectedVersion?: number }
+  ): T {
+    const existing = this.read<Record<string, unknown>>(entityName, id, options);
     if (!existing) {
       throw new Error(`Record not found in ${entityName} with id '${id}'`);
     }
@@ -346,8 +398,7 @@ export class MemoryStore implements StorePort {
     this.assertUnique(entityName, String(id), updated, existing);
     this.assertTargetsExist(entityName, String(id), updated, existing);
 
-    this.data.get(entityName)!.set(String(id), updated);
-    this.rebuildIndexes(entityName);
+    this.put(entityName, String(id), updated);
     return structuredClone(updated) as T;
   }
 
@@ -356,7 +407,15 @@ export class MemoryStore implements StorePort {
     id: string | number,
     options?: { tenantId?: string; soft?: boolean; actor?: { id?: string } }
   ): Promise<boolean> {
-    const existing = await this.get(entityName, id, options);
+    return this.gate.enter(() => this.remove(entityName, id, options), this.scope);
+  }
+
+  private remove(
+    entityName: string,
+    id: string | number,
+    options?: { tenantId?: string; soft?: boolean; actor?: { id?: string } }
+  ): boolean {
+    const existing = this.read(entityName, id, options);
     if (!existing) return false;
 
     if (options?.soft) {
@@ -366,33 +425,61 @@ export class MemoryStore implements StorePort {
         deletedAt: new Date().toISOString(),
         ...(options?.actor?.id ? { updatedBy: options.actor.id } : {}),
       };
-      this.data.get(entityName)!.set(String(id), updated);
-      this.rebuildIndexes(entityName);
+      this.put(entityName, String(id), updated);
       return true;
     }
 
     this.assertNotReferenced(entityName, String(id));
-    this.data.get(entityName)!.delete(String(id));
-    this.rebuildIndexes(entityName);
+    this.put(entityName, String(id), undefined);
     return true;
   }
 
   async transaction<R>(fn: (txStore: StorePort) => Promise<R>): Promise<R> {
-    const dataClone = new Map<string, Map<string | number, Record<string, unknown>>>();
-    for (const [k, v] of this.data.entries()) {
-      dataClone.set(k, new Map(v.entries()));
-    }
-    const outboxClone = this.outbox.map((o) => ({ ...o }));
-    const timersClone = this.timers.map((t) => ({ ...t }));
+    return this.gate.transaction(async (scope) => {
+      const undo: Undo[] = [];
+      this.undoLists.push(undo);
+      try {
+        const result = await fn(Object.create(this, { scope: { value: scope } }) as MemoryStore);
+        // What a nested transaction did is undone with the one around it.
+        this.undoLists.at(-2)?.push(...undo);
+        return result;
+      } catch (err) {
+        for (const step of undo.reverse()) step();
+        throw err;
+      } finally {
+        this.undoLists.pop();
+      }
+    }, this.scope);
+  }
 
-    try {
-      return await fn(this);
-    } catch (err) {
-      this.data = dataClone;
-      for (const entityName of this.data.keys()) this.rebuildIndexes(entityName);
-      this.outbox = outboxClone;
-      this.timers = timersClone;
-      throw err;
+  /** Runs a change that an open transaction must be able to take back. */
+  private undoable(change: () => void, undo: Undo): void {
+    this.undoLists.at(-1)?.push(undo);
+    change();
+  }
+
+  /** Stores a record, or removes it when there is none, and keeps the indexes in step. */
+  private put(entityName: string, id: string, record: Record<string, unknown> | undefined): void {
+    const before = this.data.get(entityName)?.get(id);
+    const place = this.places.get(entityName)?.get(id);
+    this.undoable(
+      () => this.write(entityName, id, record),
+      () => this.write(entityName, id, before, place)
+    );
+  }
+
+  private write(entityName: string, id: string, record: Record<string, unknown> | undefined, place?: number): void {
+    const table = this.data.get(entityName)!;
+    const before = table.get(id);
+    this.index(entityName, id, before, record, place);
+    if (record) table.set(id, record);
+    else table.delete(id);
+    // A record that is put back goes back to its place, not to the end of the table.
+    if (record && !before && place !== undefined) {
+      const places = this.places.get(entityName)!;
+      const entries = [...table].sort(([a], [b]) => places.get(a)! - places.get(b)!);
+      table.clear();
+      for (const [key, value] of entries) table.set(key, value);
     }
   }
 
@@ -466,30 +553,37 @@ export class MemoryStore implements StorePort {
     }
   }
 
-  private rebuildIndexes(entityName: string): void {
-    const table = this.data.get(entityName);
-    if (!table) {
-      this.indexes.delete(entityName);
-      return;
-    }
-    const fields = new Map<string, Map<string, Set<string | number>>>();
-    for (const [id, record] of table.entries()) {
-      for (const [field, value] of Object.entries(record)) {
-        if (value === undefined || value === null || typeof value === "object") continue;
-        let values = fields.get(field);
-        if (!values) {
-          values = new Map();
-          fields.set(field, values);
-        }
-        let ids = values.get(indexKey(value));
-        if (!ids) {
-          ids = new Set();
-          values.set(indexKey(value), ids);
-        }
-        ids.add(id);
-      }
-    }
+  /** Moves a record from the values it had to the values it has. */
+  private index(
+    entityName: string,
+    id: string | number,
+    before: Record<string, unknown> | undefined,
+    after: Record<string, unknown> | undefined,
+    place?: number
+  ): void {
+    const fields = this.indexes.get(entityName) ?? new Map<string, Map<string, Set<string | number>>>();
     this.indexes.set(entityName, fields);
+    const places = this.places.get(entityName) ?? new Map<string | number, number>();
+    this.places.set(entityName, places);
+
+    for (const [field, value] of Object.entries(before ?? {})) {
+      if (isUnindexed(value) || after?.[field] === value) continue;
+      const values = fields.get(field);
+      const ids = values?.get(indexKey(value));
+      ids?.delete(id);
+      if (ids?.size === 0) values!.delete(indexKey(value));
+    }
+    for (const [field, value] of Object.entries(after ?? {})) {
+      if (isUnindexed(value) || before?.[field] === value) continue;
+      let values = fields.get(field);
+      if (!values) fields.set(field, (values = new Map()));
+      let ids = values.get(indexKey(value));
+      if (!ids) values.set(indexKey(value), (ids = new Set()));
+      ids.add(id);
+    }
+
+    if (!after) places.delete(id);
+    else if (!places.has(id)) places.set(id, place ?? this.sequence.next++);
   }
 
   // ---------------------------------------------------------------------------
@@ -497,24 +591,22 @@ export class MemoryStore implements StorePort {
   // ---------------------------------------------------------------------------
 
   async enqueueOutbox(message: OutboxMessage): Promise<void> {
-    this.outbox.push({
-      ...message,
-      createdAt: message.createdAt ?? new Date().toISOString(),
-    });
+    const entry = { ...message, createdAt: message.createdAt ?? new Date().toISOString() };
+    return this.gate.enter(() => this.undoable(
+      () => void this.outbox.push(entry),
+      () => void this.outbox.splice(this.outbox.indexOf(entry), 1)
+    ), this.scope);
   }
 
   async fetchPendingOutbox(limit = 100): Promise<OutboxMessage[]> {
-    return this.outbox
+    return this.gate.enter(() => this.outbox
       .filter((m) => !m.dispatchedAt)
       .slice(0, limit)
-      .map((m) => structuredClone(m));
+      .map((m) => structuredClone(m)), this.scope);
   }
 
   async markOutboxDispatched(id: string): Promise<void> {
-    const msg = this.outbox.find((m) => m.id === id);
-    if (msg) {
-      msg.dispatchedAt = new Date().toISOString();
-    }
+    return this.gate.enter(() => this.markDispatched(this.outbox.find((m) => m.id === id)), this.scope);
   }
 
   // ---------------------------------------------------------------------------
@@ -522,23 +614,31 @@ export class MemoryStore implements StorePort {
   // ---------------------------------------------------------------------------
 
   async enqueueTimer(entry: TimerEntry): Promise<void> {
-    this.timers.push({
-      ...entry,
-    });
+    const timer = { ...entry };
+    return this.gate.enter(() => this.undoable(
+      () => void this.timers.push(timer),
+      () => void this.timers.splice(this.timers.indexOf(timer), 1)
+    ), this.scope);
   }
 
   async fetchDueTimers(now?: string | Date, limit = 100): Promise<TimerEntry[]> {
     const nowMs = now ? new Date(now).getTime() : Date.now();
-    return this.timers
+    return this.gate.enter(() => this.timers
       .filter((t) => !t.dispatchedAt && new Date(t.triggerAt).getTime() <= nowMs)
       .slice(0, limit)
-      .map((t) => structuredClone(t));
+      .map((t) => structuredClone(t)), this.scope);
   }
 
   async markTimerDispatched(id: string): Promise<void> {
-    const entry = this.timers.find((t) => t.id === id);
-    if (entry) {
-      entry.dispatchedAt = new Date().toISOString();
-    }
+    return this.gate.enter(() => this.markDispatched(this.timers.find((t) => t.id === id)), this.scope);
+  }
+
+  private markDispatched(entry: { dispatchedAt?: string } | undefined): void {
+    if (!entry) return;
+    const before = entry.dispatchedAt;
+    this.undoable(
+      () => { entry.dispatchedAt = new Date().toISOString(); },
+      () => { entry.dispatchedAt = before; }
+    );
   }
 }
