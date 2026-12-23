@@ -136,8 +136,8 @@ describe("action behaviour changes", () => {
   });
 
   it("key order in a statement is not a change", () => {
-    const before = { roles: ["buyer"], do: [{ call: "stock.reserve", args: {} }] };
-    const after = { roles: ["buyer"], do: [{ args: {}, call: "stock.reserve" }] };
+    const before = { roles: ["buyer"], do: [{ call: "stock.reserve", with: {} }] };
+    const after = { roles: ["buyer"], do: [{ with: {}, call: "stock.reserve" }] };
     const result = diff(model(place(before)), model(place(after)));
 
     expect(result.changes).toEqual([]);

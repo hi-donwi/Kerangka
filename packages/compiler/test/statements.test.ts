@@ -57,6 +57,26 @@ describe("statement diagnostics", () => {
     expect(diagnostics[0]?.hint).toContain("append");
   });
 
+  it.each([
+    [{ set: { status: "'sent'" }, when: "id == 'o-1'" }, "when", '"if"'],
+    [{ emit: "Noted", with: { id: "id" } }, "with", "data"],
+    [{ emit: { event: "Noted", data: {} } }, "data", "event"],
+    [{ call: "notify", args: { id: "id" } }, "args", "with"],
+    [{ create: { entity: "Note", value: { id: "n-1" } } }, "value", "values"],
+    [{ fail: { code: "STOP", mesage: "no" } }, "mesage", "message"],
+    [{ transition: "send", else: [] }, "else", "no other keys"],
+  ])("refuses the key of %j that nothing reads", (statement, key, hint) => {
+    const diagnostics = diagnosticsFor(orderDoc([statement]));
+
+    expect(diagnostics.map(({ code }) => code)).toEqual(["UNKNOWN_KEY"]);
+    expect(diagnostics[0]?.message).toContain(`takes no '${key}'`);
+    expect(diagnostics[0]?.hint).toContain(hint);
+  });
+
+  it.each(["set", "append", "remove", "create"])("refuses a %s that is no object", (verb) => {
+    expect(diagnosticsFor(orderDoc([{ [verb]: "Note" }])).map(({ code }) => code)).toEqual(["SCHEMA_INVALID"]);
+  });
+
   it("refuses a create of an unknown entity", () => {
     const diagnostics = diagnosticsFor(
       orderDoc([{ create: { entity: "Ghost", values: { id: "g-1" } } }]),

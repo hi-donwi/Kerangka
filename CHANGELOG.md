@@ -70,6 +70,12 @@ All notable changes to this project are documented here. The format follows
   and a `readFilter` that is not written as text. Each of them compiled before and then did nothing, so a
   model with such a mistake has to be corrected before it compiles. The engine refuses the same in a model
   that was not compiled, with `TIMER_INVALID`, `STATEMENT_UNKNOWN` or `READ_FILTER_NOT_COMPILED`.
+- **`kerangka check` reports a key in a statement or a timer that nothing reads.** With `{ "set": {...}, "when": "..." }`
+  the field was set always, `args` in place of `with` called the extension without its input, and a timer with
+  `run` in place of `action` ran the operation it stands in. A `set`, `append`, `remove` or `create` that is no object is
+  reported too.
+- A field or an `element` of a list that is written as a number, or an `element` as a text, is reported with its
+  place in the model. The compiler ended with a `TypeError`.
 - An operation is refused when a cell of it asks a decision table that does not decide. The text of the
   call, `tierOf(total)`, was stored in the field.
 - **The `when` of a policy decides whether it runs.** Written as text, such as `"event.amount > 100"`, it was ignored,

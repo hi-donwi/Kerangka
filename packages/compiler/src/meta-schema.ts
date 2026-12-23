@@ -916,49 +916,54 @@ class StructuralValidator {
     }
   }
 
-  /** Whether a field is written in a form this compiler understands. */
-  private isFieldForm(value: unknown): value is string | Record<string, unknown> {
-    if (typeof value === "string") return true; // the shorthand
-    return isPlainObject(value);
-  }
-
   private validateFields(fields: unknown, path: string, entityName: string): void {
     if (fields === undefined) return;
     if (!isPlainObject(fields)) return; // already reported by checkMap
 
     for (const [fieldName, field] of Object.entries(fields)) {
-      if (!this.isFieldForm(field)) continue; // already reported by checkMap
       if (typeof field === "string") {
         // The shorthand carries its own diagnostics from `normalizeField`, which knows how
         // to parse `decimal(12,2) >= 0 = 0` and say which part it did not understand. This
         // layer only has to know the form is legal, not what it means.
         continue;
       }
-      const definition = field;
-      const at = (key: string) => `${path}/${fieldName}${key ? `/${key}` : ""}`;
-      this.unknownKeys(definition, FIELD_KEYS, at, "field key");
-
-      // The one that used to throw. A field with no `type` reached the semantic layer as
-      // `undefined` and produced `Cannot read properties of undefined (reading 'length')` —
-      // a stack trace instead of a diagnostic naming the field that has no type.
-      if (definition.type === undefined) {
-        this.error(
-          "MISSING_FIELD_TYPE",
-          `Field '${entityName}.${fieldName}' has no 'type'.`,
-          at(""),
-          `Every field declares a type, for example "type": "string".`
-        );
-        continue;
-      }
-      if (typeof definition.type !== "string") {
-        this.error(
-          "SCHEMA_INVALID",
-          `Field '${entityName}.${fieldName}' has a non-string type.`,
-          at("type"),
-          `Write "type": "string", not ${JSON.stringify(definition.type)?.slice(0, 40)}.`
-        );
-      }
+      this.validateDefinition(field, `${path}/${fieldName}`, `Field '${entityName}.${fieldName}'`);
     }
+  }
+
+  /** A field in its long form, and the element of a list, which has no short one. */
+  private validateDefinition(definition: unknown, path: string, name: string): void {
+    if (!isPlainObject(definition)) {
+      this.error(
+        "SCHEMA_INVALID",
+        `${name} must be an object with a 'type', not ${describe(definition)}.`,
+        path,
+        `Write { "type": "string" }.`
+      );
+      return;
+    }
+    const at = (key: string) => `${path}${key ? `/${key}` : ""}`;
+    this.unknownKeys(definition, FIELD_KEYS, at, "field key");
+
+    // The one that used to throw. A field with no `type` reached the semantic layer as
+    // `undefined` and produced `Cannot read properties of undefined (reading 'length')` —
+    // a stack trace instead of a diagnostic naming the field that has no type.
+    if (definition.type === undefined) {
+      this.error(
+        "MISSING_FIELD_TYPE",
+        `${name} has no 'type'.`,
+        at(""),
+        `Every field declares a type, for example "type": "string".`
+      );
+    } else if (typeof definition.type !== "string") {
+      this.error(
+        "SCHEMA_INVALID",
+        `${name} has a non-string type.`,
+        at("type"),
+        `Write "type": "string", not ${JSON.stringify(definition.type)?.slice(0, 40)}.`
+      );
+    }
+    if (definition.element !== undefined) this.validateDefinition(definition.element, at("element"), `The element of ${name.replace(/^F/, "f")}`);
   }
 
   /** Check a value that must be a string, such as `workflow.field`. */
