@@ -69,13 +69,13 @@ configured base path and must not shadow a released version. See
 
 | Component | Version | License |
 |---|---|---|
-| Astro | 7.4.0 | MIT |
+| Astro | 7.5.3 | MIT |
 | Starlight (`@astrojs/starlight`) | 0.42.6 | MIT |
 | Markdown (`@astrojs/markdown-remark`) | 7.3.3 | MIT |
 | React | 19.3.1 | MIT |
-| Vite (portal toolchain) | 8.3.7 | MIT |
+| Vite (portal toolchain) | 8.4.5 | MIT |
 | Vite (kitchen sink) | 6.4.6 | MIT |
-| `uidl-runtime` | 0.1.12 | MIT |
+| `uidl-runtime` | 0.3.0 | MIT |
 | Playwright | 1.64.1 | Apache-2.0 |
 
 Kerangka itself is Apache-2.0. Content is authored in this repository; no third-party
@@ -87,17 +87,9 @@ Astro 7.4 and Starlight 0.42 replace the vulnerable Astro 5 toolchain. The conte
 configuration now uses the documented `docsLoader()` API rather than legacy collection
 compatibility. The Markdown processor peer is declared explicitly.
 
-As of 2026-12-22, npm audit --include=dev reports **five moderate findings**, in Astro,
-semver and the SVGO, css-select and css-what chain, with no high or critical findings.
-The lockfile resolves Vite 8.3.7, the first fixed release of the 8.3 line for
-[GHSA-p4f5-76q4-ffq7](https://github.com/advisories/GHSA-p4f5-76q4-ffq7), and parse5 8.1.1
-for [GHSA-wp8c-jm64-5g84](https://github.com/advisories/GHSA-wp8c-jm64-5g84).
-The lockfile now pins postcss-selector-parser 6.1.6, above the affected range
-<6.1.5 for [GHSA-rj75-hqrm-r3gf](https://github.com/advisories/GHSA-rj75-hqrm-r3gf);
-that in-range update cleared one moderate finding. A full npm audit fix dry run still
-reported the remaining advisories and proposed broad toolchain updates, so those need a
-separate compatibility review. No cross-major override, downgrade, or security exception
-is applied.
+As of 2026-12-23, npm audit --include=dev reports no finding. SVGO still
+asks for css-select 6, which has no patched domutils, so `package.json` overrides it with
+css-select 7. Remove the override once SVGO asks for that version itself.
 
 audit:security is a high/critical gate, not a claim that the complete audit has no
 findings. Use npm audit --include=dev --json to inspect all severities, and preserve
