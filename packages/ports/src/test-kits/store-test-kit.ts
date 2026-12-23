@@ -6,6 +6,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { WorkClaim, WorkFailure } from "../shared-work.js";
 import { OutboxMessage, StorePort, TimerEntry, VersionConflictError } from "../store.js";
 
 export interface StoreTestKitOptions {
@@ -25,6 +26,25 @@ export const storeTestKitModel = {
     Inventory: { fields: { id: "string!", sku: "string!", qty: "int!" } },
     LogEntry: { fields: { id: "string!", seq: "int!", message: "string!" } },
     Account: { fields: { id: "string!", name: "string!", balance: "int!" } },
+  },
+};
+
+
+/** The two tables of shared work, whose claims follow the same rules. */
+const sharedWork = {
+  messages: {
+    add: (store: StorePort, id: string, createdAt?: string) => store.enqueueOutbox({ id, eventType: "E", payload: {}, createdAt }),
+    claim: async (store: StorePort, claim: WorkClaim, limit?: number) => store.claimOutbox?.(claim, limit),
+    release: async (store: StorePort, id: string, owner: string, failure?: WorkFailure) => store.releaseOutbox?.(id, owner, failure),
+    done: (store: StorePort, id: string) => store.markOutboxDispatched(id),
+    pending: (store: StorePort) => store.fetchPendingOutbox(),
+  },
+  timers: {
+    add: (store: StorePort, id: string, triggerAt = "2020-01-01T00:00:00.000Z") => store.enqueueTimer({ id, target: "t", triggerAt }),
+    claim: async (store: StorePort, claim: WorkClaim, limit?: number) => store.claimDueTimers?.(claim, undefined, limit),
+    release: async (store: StorePort, id: string, owner: string, failure?: WorkFailure) => store.releaseTimer?.(id, owner, failure),
+    done: (store: StorePort, id: string) => store.markTimerDispatched(id),
+    pending: (store: StorePort) => store.fetchDueTimers(),
   },
 };
 
@@ -364,6 +384,74 @@ export function createStoreTestKit(
 
       const dueAfter = await store.fetchDueTimers(now, 10);
       expect(dueAfter.some((t) => t.id === pastTimer.id)).toBe(false);
+    });
+
+    // -------------------------------------------------------------------------
+    // 9. Work that several servers share (ADR-0059). A store without claims skips these.
+    // -------------------------------------------------------------------------
+    for (const [what, work] of Object.entries(sharedWork)) {
+      describe(`claims ${what}`, () => {
+        const claim = (owner: string, leaseMs = 60_000, limit?: number) => work.claim(store, { owner, leaseMs }, limit);
+
+        it("gives each to one owner, oldest first", async () => {
+          for (const n of [3, 1, 2, 5, 4]) await work.add(store, `w${n}`, `2020-01-0${n}T00:00:00.000Z`);
+          const first = await claim("a", 60_000, 2);
+          if (!first) return;
+          expect(first.map((w) => w.id)).toEqual(["w1", "w2"]);
+          const rest = await Promise.all(["a", "b", "c"].map((owner) => claim(owner)));
+          expect(rest.flat().map((w) => w!.id).sort()).toEqual(["w3", "w4", "w5"]);
+          expect(await claim("d")).toEqual([]);
+          expect(await work.pending(store)).toHaveLength(5);
+        });
+
+        it("frees what an owner did not finish in time, and not what it finished", async () => {
+          for (const id of ["done", "lost"]) await work.add(store, id);
+          if (!(await claim("a", 20))) return;
+          await work.done(store, "done");
+          await new Promise((resolve) => setTimeout(resolve, 40));
+          expect((await claim("b"))!.map((w) => w.id)).toEqual(["lost"]);
+          // The first owner is late, and what it says about the work no longer counts.
+          await work.release(store, "lost", "a");
+          expect(await claim("c")).toEqual([]);
+        });
+
+        it("takes work back, at once or later, and counts what failed", async () => {
+          await work.add(store, "w");
+          if (!(await claim("a"))) return;
+          await work.release(store, "w", "a");
+          const [again] = (await claim("b"))!;
+          expect(again!.attempts).toBeUndefined();
+
+          await work.release(store, "w", "b", { error: "no answer", retryInMs: 0 });
+          expect((await claim("a"))![0]).toMatchObject({ id: "w", attempts: 1, lastError: "no answer" });
+          await work.release(store, "w", "a", { error: "still none", retryInMs: 60_000 });
+          expect(await claim("a")).toEqual([]);
+          expect((await work.pending(store))[0]).toMatchObject({ attempts: 2, lastError: "still none" });
+        });
+
+        it("undoes a claim with its transaction", async () => {
+          await work.add(store, "w");
+          let taken: unknown;
+          await store.transaction(async (tx) => {
+            taken = await work.claim(tx, { owner: "a", leaseMs: 60_000 });
+            throw new Error("Abort transaction");
+          }).catch(() => undefined);
+          if (!taken) return;
+          expect(taken).toHaveLength(1);
+          expect(await claim("b")).toHaveLength(1);
+        });
+      });
+    }
+
+    it("stores a message as claimed, and any payload as it is", async () => {
+      const payloads: unknown[] = [{ a: [1, null] }, "hello", "", "12", "null", 0, false, null, ["x"]];
+      for (const [index, payload] of payloads.entries()) {
+        await store.enqueueOutbox({ id: `m${index}`, eventType: "E", payload }, { owner: "a", leaseMs: 60_000 });
+      }
+      const pending = await store.fetchPendingOutbox();
+      expect(payloads.map((_, index) => pending.find((m) => m.id === `m${index}`)?.payload)).toEqual(payloads);
+      if (!store.claimOutbox) return;
+      expect(await store.claimOutbox({ owner: "b", leaseMs: 1000 })).toEqual([]);
     });
   });
 }

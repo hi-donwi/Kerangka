@@ -8,7 +8,8 @@
 
 import { randomUUID } from "node:crypto";
 import { ScheduledJob, SchedulerPort, ScheduleOptions } from "./scheduler.js";
-import { StorePort } from "./store.js";
+import type { WorkClaim, WorkFailure } from "./shared-work.js";
+import { StorePort, TimerEntry } from "./store.js";
 
 export class StoreScheduler implements SchedulerPort {
   constructor(readonly store: StorePort) {}
@@ -115,21 +116,17 @@ export class StoreScheduler implements SchedulerPort {
    * Retrieves all jobs due for execution at or before the given instant.
    */
   async getDueJobs(now?: string | Date): Promise<ScheduledJob[]> {
-    const entries = await this.store.fetchDueTimers(now);
-    return entries.map((entry) => {
-      const p = entry.payload as Record<string, unknown> | undefined;
-      return {
-        id: entry.id,
-        name: (p?.jobName as string) ?? entry.target,
-        target: entry.target,
-        action: p?.action as string | undefined,
-        ...(p?.tenantId === undefined ? {} : { tenantId: p.tenantId as string }),
-        payload: p?.payload !== undefined ? p.payload : entry.payload,
-        runAt: entry.triggerAt,
-        cronExpr: p?.cronExpr as string | undefined,
-        dispatchedAt: entry.dispatchedAt,
-      };
-    });
+    return (await this.store.fetchDueTimers(now)).map(jobOf);
+  }
+
+  /** Takes due jobs that no other server holds. A store that cannot claim hands out every due job. */
+  async claimDueJobs(claim: WorkClaim, now?: string | Date): Promise<ScheduledJob[]> {
+    if (!this.store.claimDueTimers) return this.getDueJobs(now);
+    return (await this.store.claimDueTimers(claim, now)).map(jobOf);
+  }
+
+  async releaseJob(jobId: string, owner: string, failure?: WorkFailure): Promise<void> {
+    await this.store.releaseTimer?.(jobId, owner, failure);
   }
 
   /**
@@ -138,4 +135,20 @@ export class StoreScheduler implements SchedulerPort {
   async markDispatched(jobId: string): Promise<void> {
     await this.store.markTimerDispatched(jobId);
   }
+}
+
+function jobOf(entry: TimerEntry): ScheduledJob {
+  const p = entry.payload as Record<string, unknown> | undefined;
+  return {
+    id: entry.id,
+    name: (p?.jobName as string) ?? entry.target,
+    target: entry.target,
+    action: p?.action as string | undefined,
+    ...(p?.tenantId === undefined ? {} : { tenantId: p.tenantId as string }),
+    payload: p?.payload !== undefined ? p.payload : entry.payload,
+    runAt: entry.triggerAt,
+    cronExpr: p?.cronExpr as string | undefined,
+    dispatchedAt: entry.dispatchedAt,
+    ...(entry.attempts ? { attempts: entry.attempts } : {}),
+  };
 }

@@ -14,7 +14,9 @@ import {
   QueryFilter,
   QueryOptions,
   TimerEntry,
-  UnknownFieldError
+  UnknownFieldError,
+  type WorkClaim,
+  type WorkFailure
 } from "@kerangka/ports";
 
 export interface ParameterizedQuery {
@@ -323,22 +325,38 @@ export class PostgresQueryBuilder {
   // Outbox Queries (ADR-0023 / PLAN.md §8.1)
   // ---------------------------------------------------------------------------
 
-  buildEnqueueOutbox(message: OutboxMessage): ParameterizedQuery {
+  buildEnqueueOutbox(message: OutboxMessage, claim?: WorkClaim): ParameterizedQuery {
     const createdAt = message.createdAt ?? new Date().toISOString();
-    const payloadStr = typeof message.payload === "string" ? message.payload : JSON.stringify(message.payload);
+    const [columns, places] = claim ? [", claimed_by, claimed_until", `, $9, ${after("$10")}`] : ["", ""];
     return {
-      sql: `INSERT INTO _outbox (id, event_type, payload, aggregate_id, aggregate_type, tenant_id, created_at, dispatched_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      sql: `INSERT INTO _outbox (id, event_type, payload, aggregate_id, aggregate_type, tenant_id, created_at, dispatched_at${columns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8${places})`,
       values: [
         message.id,
         message.eventType,
-        payloadStr,
+        JSON.stringify(message.payload ?? null),
         message.aggregateId ?? null,
         message.aggregateType ?? null,
         message.tenantId ?? null,
         createdAt,
         message.dispatchedAt ?? null,
+        ...(claim ? [claim.owner, claim.leaseMs] : []),
       ],
     };
+  }
+
+  /**
+   * Takes messages nobody holds. The row lock keeps two callers from the same row while the statement
+   * runs, and `claimed_until` does after it. The database's clock decides, so the servers' need not agree.
+   */
+  buildClaimOutbox(claim: WorkClaim, limit = 100): ParameterizedQuery {
+    return {
+      sql: claimSql("_outbox", "created_at"),
+      values: [claim.owner, claim.leaseMs, limit],
+    };
+  }
+
+  buildReleaseOutbox(id: string, owner: string, failure?: WorkFailure): ParameterizedQuery {
+    return releaseQuery("_outbox", id, owner, failure);
   }
 
   buildFetchPendingOutbox(limit = 100): ParameterizedQuery {
@@ -360,11 +378,7 @@ export class PostgresQueryBuilder {
   // ---------------------------------------------------------------------------
 
   buildEnqueueTimer(entry: TimerEntry): ParameterizedQuery {
-    const payloadStr = entry.payload
-      ? typeof entry.payload === "string"
-        ? entry.payload
-        : JSON.stringify(entry.payload)
-      : null;
+    const payloadStr = entry.payload === undefined ? null : JSON.stringify(entry.payload);
     return {
       sql: `INSERT INTO _timers (id, target, payload, trigger_at, dispatched_at) VALUES ($1, $2, $3, $4, $5)`,
       values: [entry.id, entry.target, payloadStr, entry.triggerAt, entry.dispatchedAt ?? null],
@@ -376,6 +390,17 @@ export class PostgresQueryBuilder {
       sql: `SELECT * FROM _timers WHERE dispatched_at IS NULL AND trigger_at <= $1 ORDER BY trigger_at ASC LIMIT $2`,
       values: [now, limit],
     };
+  }
+
+  buildClaimDueTimers(claim: WorkClaim, now: string, limit = 100): ParameterizedQuery {
+    return {
+      sql: claimSql("_timers", "trigger_at", "AND trigger_at <= $4"),
+      values: [claim.owner, claim.leaseMs, limit, now],
+    };
+  }
+
+  buildReleaseTimer(id: string, owner: string, failure?: WorkFailure): ParameterizedQuery {
+    return releaseQuery("_timers", id, owner, failure);
   }
 
   buildMarkTimerDispatched(id: string): ParameterizedQuery {
@@ -448,4 +473,32 @@ export class PostgresQueryBuilder {
     if (typeof val === "object") return JSON.stringify(val);
     return val;
   }
+}
+
+/** So many milliseconds from now, by the clock of the database and not of the transaction. */
+function after(milliseconds: string): string {
+  return `clock_timestamp() + ${milliseconds}::double precision * INTERVAL '1 millisecond'`;
+}
+
+function claimSql(table: "_outbox" | "_timers", order: string, condition = ""): string {
+  return `WITH free AS (
+    SELECT id FROM ${table}
+    WHERE dispatched_at IS NULL AND (claimed_until IS NULL OR claimed_until <= clock_timestamp()) ${condition}
+    ORDER BY ${order} ASC LIMIT $3
+    FOR UPDATE SKIP LOCKED
+  )
+  UPDATE ${table} SET claimed_by = $1, claimed_until = ${after("$2")}
+  FROM free WHERE ${table}.id = free.id
+  RETURNING ${table}.*`;
+}
+
+/** Gives work back to everyone, unless its lease ran out and another server holds it by now. */
+function releaseQuery(table: "_outbox" | "_timers", id: string, owner: string, failure?: WorkFailure): ParameterizedQuery {
+  const [sets, values] = failure
+    ? [`claimed_until = ${after("$3")}, attempts = attempts + 1, last_error = $4`, [failure.retryInMs, failure.error]]
+    : ["claimed_until = NULL", []];
+  return {
+    sql: `UPDATE ${table} SET claimed_by = NULL, ${sets} WHERE id = $1 AND claimed_by = $2 AND dispatched_at IS NULL`,
+    values: [id, owner, ...values],
+  };
 }

@@ -22,6 +22,8 @@ import {
   UniqueConstraintError,
   UnknownFieldError,
   VersionConflictError,
+  type WorkClaim,
+  type WorkFailure,
 } from "@kerangka/ports";
 import { calendarDate } from "./calendar-date.js";
 import { PostgresQueryBuilder } from "./query-builder.js";
@@ -98,6 +100,21 @@ const PG_UNDEFINED_COLUMN = "42703";
 /** What PostgreSQL reports for a value the type of its column cannot hold: `abc` for a UUID or a number, 30 February. */
 const PG_UNHOLDABLE = new Set(["22P02", "22003", "22007", "22008"]);
 
+/** Servers that start together create the tables together, and PostgreSQL fails one of two that create the same one. */
+const LOCK_TABLES = "SELECT pg_advisory_xact_lock(hashtext('kerangka tables'));";
+
+/** What a table of shared work has to hold: who has a row, until when, and how often it failed (ADR-0059). */
+const CLAIM_COLUMNS = [
+  "claimed_by VARCHAR(255)",
+  "claimed_until TIMESTAMPTZ",
+  "attempts INTEGER NOT NULL DEFAULT 0",
+  "last_error TEXT",
+];
+
+/** Finds the tables of shared work that have those columns. */
+const CLAIM_TABLES = `SELECT attrelid FROM pg_attribute
+  WHERE attrelid IN (to_regclass('_outbox'), to_regclass('_timers')) AND attname = 'claimed_until' AND NOT attisdropped`;
+
 /** Whether a statement failed because it asked for a value no record can have. */
 function asksForNothing(err: unknown): boolean {
   return PG_UNHOLDABLE.has((err as { code?: string } | null)?.code ?? "");
@@ -125,6 +142,8 @@ export class PostgresStore implements StorePort {
   private readonly pinned?: Connection;
   private readonly properties = new Map<string, Map<string, string>>();
   private readonly textNumbers = new Map<string, ReadonlySet<string>>();
+  // Held in an object because the store a transaction hands out shares this one's fields.
+  private readonly claims = { ready: false };
 
   constructor(options: PostgresStoreOptions) {
     this.executor = options.executor;
@@ -140,15 +159,20 @@ export class PostgresStore implements StorePort {
       throw new Error("Cannot initialize schema: No KIR document was provided to PostgresStore");
     }
     const ddl = generateDDL(this.kir, { dialect: "postgres", schema: options?.schema });
-    await this.send(ddl);
+    await this.send(`${LOCK_TABLES}\n${ddl}`);
     await this.initInternalTables();
   }
 
   /**
-   * Initializes outbox and timer tables if they do not exist.
+   * Creates the outbox and the timer table, and adds what a table made by an earlier version lacks.
+   *
+   * Tables that are up to date are not altered: even an `ALTER TABLE` that adds nothing waits for
+   * every transaction on the table, and holds up all that come after it.
    */
   async initInternalTables(): Promise<void> {
+    const claims = CLAIM_COLUMNS.map((column) => `ADD COLUMN IF NOT EXISTS ${column}`).join(", ");
     const sql = `
+      ${LOCK_TABLES}
       CREATE TABLE IF NOT EXISTS _outbox (
         id VARCHAR(255) PRIMARY KEY,
         event_type VARCHAR(255) NOT NULL,
@@ -166,8 +190,28 @@ export class PostgresStore implements StorePort {
         trigger_at TIMESTAMPTZ NOT NULL,
         dispatched_at TIMESTAMPTZ
       );
+      DO $$ BEGIN
+        IF (SELECT count(*) FROM (${CLAIM_TABLES}) AS upgraded) < 2 THEN
+          ALTER TABLE _outbox ${claims};
+          ALTER TABLE _timers ${claims};
+          CREATE INDEX IF NOT EXISTS _outbox_pending ON _outbox (created_at) WHERE dispatched_at IS NULL;
+          CREATE INDEX IF NOT EXISTS _timers_pending ON _timers (trigger_at) WHERE dispatched_at IS NULL;
+        END IF;
+      END $$;
     `;
     await this.send(sql);
+  }
+
+  /**
+   * Makes sure that the tables can hold a claim. A database of 0.2.0 has them without the columns, and
+   * nothing says that `initInternalTables` runs again after an upgrade.
+   */
+  private async ensureClaims(): Promise<void> {
+    if (this.claims.ready) return;
+    const { rows } = await this.send(CLAIM_TABLES);
+    if (rows.length < 2) await this.initInternalTables();
+    // What a transaction added goes again if it is rolled back, so it is not remembered from there.
+    if (!this.connection()) this.claims.ready = true;
   }
 
   async get<T = Record<string, unknown>>(
@@ -413,24 +457,28 @@ export class PostgresStore implements StorePort {
   // Outbox Operations (ADR-0023 / PLAN.md §8.1)
   // ---------------------------------------------------------------------------
 
-  async enqueueOutbox(message: OutboxMessage): Promise<void> {
-    const q = this.builder.buildEnqueueOutbox(message);
+  async enqueueOutbox(message: OutboxMessage, claim?: WorkClaim): Promise<void> {
+    if (claim) await this.ensureClaims();
+    const q = this.builder.buildEnqueueOutbox(message, claim);
     await this.send(q.sql, q.values);
   }
 
   async fetchPendingOutbox(limit = 100): Promise<OutboxMessage[]> {
     const q = this.builder.buildFetchPendingOutbox(limit);
     const res = await this.send<Record<string, unknown>>(q.sql, q.values);
-    return res.rows.map((r) => ({
-      id: r.id as string,
-      eventType: (r.event_type ?? r.eventType) as string,
-      payload: typeof r.payload === "string" ? JSON.parse(r.payload) : r.payload,
-      aggregateId: (r.aggregate_id ?? r.aggregateId) as string | undefined,
-      aggregateType: (r.aggregate_type ?? r.aggregateType) as string | undefined,
-      tenantId: (r.tenant_id ?? r.tenantId) as string | undefined,
-      createdAt: (r.created_at ?? r.createdAt) as string,
-      dispatchedAt: (r.dispatched_at ?? r.dispatchedAt) as string | undefined,
-    }));
+    return rowsOf(res).map(outboxMessage);
+  }
+
+  async claimOutbox(claim: WorkClaim, limit = 100): Promise<OutboxMessage[]> {
+    await this.ensureClaims();
+    const q = this.builder.buildClaimOutbox(claim, limit);
+    const res = await this.send<Record<string, unknown>>(q.sql, q.values);
+    return rowsOf(res).map(outboxMessage).sort((a, b) => order(a.createdAt, b.createdAt));
+  }
+
+  async releaseOutbox(id: string, owner: string, failure?: WorkFailure): Promise<void> {
+    const q = this.builder.buildReleaseOutbox(id, owner, failure);
+    await this.send(q.sql, q.values);
   }
 
   async markOutboxDispatched(id: string): Promise<void> {
@@ -450,13 +498,19 @@ export class PostgresStore implements StorePort {
   async fetchDueTimers(now?: string | Date, limit = 100): Promise<TimerEntry[]> {
     const q = this.builder.buildFetchDueTimers(new Date(now ?? Date.now()).toISOString(), limit);
     const res = await this.send<Record<string, unknown>>(q.sql, q.values);
-    return res.rows.map((r) => ({
-      id: r.id as string,
-      target: r.target as string,
-      payload: r.payload ? (typeof r.payload === "string" ? JSON.parse(r.payload) : r.payload) : undefined,
-      triggerAt: instant(r.trigger_at ?? r.triggerAt) as string,
-      dispatchedAt: instant(r.dispatched_at ?? r.dispatchedAt),
-    }));
+    return rowsOf(res).map(timerEntry);
+  }
+
+  async claimDueTimers(claim: WorkClaim, now?: string | Date, limit = 100): Promise<TimerEntry[]> {
+    await this.ensureClaims();
+    const q = this.builder.buildClaimDueTimers(claim, new Date(now ?? Date.now()).toISOString(), limit);
+    const res = await this.send<Record<string, unknown>>(q.sql, q.values);
+    return rowsOf(res).map(timerEntry).sort((a, b) => order(a.triggerAt, b.triggerAt));
+  }
+
+  async releaseTimer(id: string, owner: string, failure?: WorkFailure): Promise<void> {
+    const q = this.builder.buildReleaseTimer(id, owner, failure);
+    await this.send(q.sql, q.values);
   }
 
   async markTimerDispatched(id: string): Promise<void> {
@@ -522,6 +576,49 @@ export class PostgresStore implements StorePort {
     }
     return result;
   }
+}
+
+/**
+ * The rows of a table of shared work, with the payload as the value it is. `pg` has read the JSON
+ * already, and a text it gives is a text. Only an executor without `fields` may hand out the JSON itself.
+ */
+function rowsOf({ rows, fields }: PostgresResult<Record<string, unknown>>): Record<string, unknown>[] {
+  if (fields) return rows;
+  return rows.map((row) => (typeof row.payload === "string" ? { ...row, payload: documentIn(row.payload) } : row));
+}
+
+function outboxMessage(r: Record<string, unknown>): OutboxMessage {
+  return {
+    id: r.id as string,
+    eventType: (r.event_type ?? r.eventType) as string,
+    payload: r.payload,
+    aggregateId: (r.aggregate_id ?? r.aggregateId ?? undefined) as string | undefined,
+    aggregateType: (r.aggregate_type ?? r.aggregateType ?? undefined) as string | undefined,
+    tenantId: (r.tenant_id ?? r.tenantId ?? undefined) as string | undefined,
+    createdAt: instant(r.created_at ?? r.createdAt),
+    dispatchedAt: instant(r.dispatched_at ?? r.dispatchedAt),
+    ...attemptsOf(r),
+  };
+}
+
+function timerEntry(r: Record<string, unknown>): TimerEntry {
+  return {
+    id: r.id as string,
+    target: r.target as string,
+    payload: r.payload ?? undefined,
+    triggerAt: instant(r.trigger_at ?? r.triggerAt) as string,
+    dispatchedAt: instant(r.dispatched_at ?? r.dispatchedAt),
+    ...attemptsOf(r),
+  };
+}
+
+function attemptsOf(r: Record<string, unknown>): { attempts?: number; lastError?: string } {
+  return r.attempts ? { attempts: Number(r.attempts), lastError: (r.last_error ?? undefined) as string | undefined } : {};
+}
+
+/** `RETURNING` says nothing about an order. Two texts of an instant in UTC sort as the instants do. */
+function order(a = "", b = ""): number {
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 function isTextColumn(columns: PostgresResult["fields"], name: string): boolean {

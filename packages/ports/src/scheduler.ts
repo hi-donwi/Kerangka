@@ -5,6 +5,8 @@
  * License: Apache-2.0
  */
 
+import type { WorkClaim, WorkFailure } from "./shared-work.js";
+
 export interface ScheduleOptions {
   id?: string;
   target?: string;
@@ -23,6 +25,8 @@ export interface ScheduledJob {
   /** The tenant whose record `target` is. A key is unique within a tenant only. */
   tenantId?: string;
   dispatchedAt?: string;
+  /** How often running it failed. */
+  attempts?: number;
 }
 
 export interface SchedulerPort {
@@ -68,9 +72,19 @@ export interface SchedulerPort {
   cancelByTarget?(target: string, action?: string, tenantId?: string): Promise<number>;
 
   /**
-   * Retrieves all jobs due for execution at or before the given instant (defaults to now).
+   * Retrieves all jobs due for execution at or before the given instant (defaults to now). It
+   * reads them and takes none: a server that is to run them uses `claimDueJobs`.
    */
   getDueJobs(now?: string | Date): Promise<ScheduledJob[]>;
+
+  /**
+   * Takes due jobs that nobody holds, so that of several servers one runs each (ADR-0059). Without
+   * it every server that polls runs every job.
+   */
+  claimDueJobs?(claim: WorkClaim, now?: string | Date): Promise<ScheduledJob[]>;
+
+  /** Gives a job back, if the owner still holds it. With a failure the attempt is counted. */
+  releaseJob?(jobId: string, owner: string, failure?: WorkFailure): Promise<void>;
 
   /**
    * Marks a scheduled job as dispatched / completed.
