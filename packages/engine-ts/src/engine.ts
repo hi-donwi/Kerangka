@@ -195,6 +195,12 @@ interface ValueProblem {
   expected: string;
 }
 
+/**
+ * A decision table that does not decide, thrown by `compute`. The field it computes has no value, so
+ * the record cannot be stored. `can`, `plan` and `run` refuse with its code.
+ */
+export class DecisionError extends K1EvaluationError {}
+
 const mismatch = (expected: string): ValueProblem => ({ code: "TYPE_MISMATCH", expected });
 const badFormat = (expected: string): ValueProblem => ({ code: "INVALID_FORMAT", expected });
 
@@ -269,8 +275,7 @@ export class Engine {
 
       // A declared operation: `{ "operator": "multiply", "args": [ … ] }`.
       if (typeof obj.operator === "string") {
-        const args = (obj.args ?? obj.value ?? obj.path ?? []) as unknown[];
-        const node = { $expr: obj.operator, args: this.cellArgs(args, record, extra) };
+        const node = { $expr: obj.operator, args: this.cellArgs(obj, record, extra) };
         return this.evaluateCellNode(node as ExprNode, record, extra, value);
       }
 
@@ -316,8 +321,7 @@ export class Engine {
         return { $bind: obj.path };
       }
       if (typeof obj.operator === "string") {
-        const args = (obj.args ?? obj.value ?? obj.path ?? []) as unknown[];
-        return { $expr: obj.operator, args: this.cellArgs(args, record, extra) };
+        return { $expr: obj.operator, args: this.cellArgs(obj, record, extra) };
       }
       return null;
     }
@@ -350,9 +354,10 @@ export class Engine {
     return JSON.stringify(value);
   }
 
-  /** Compile each declared argument of an operation cell to an expression node. */
-  private cellArgs(args: unknown[], record: Record<string, unknown>, extra: Record<string, unknown>): ExprNode[] {
-    return args.map((arg) => {
+  /** Compile each declared argument of an operation cell, a list or a single one, to an expression node. */
+  private cellArgs(cell: Record<string, unknown>, record: Record<string, unknown>, extra: Record<string, unknown>): ExprNode[] {
+    const declared = cell.args ?? cell.value ?? cell.path ?? [];
+    return (Array.isArray(declared) ? declared : [declared]).map((arg: unknown) => {
       if (arg !== null && typeof arg === "object") {
         return this.cellNode(arg, record, extra) ?? { literal: null };
       }
@@ -461,7 +466,7 @@ export class Engine {
   private callDecision(name: string, args: unknown[]): unknown {
     const table = (this.ir.decisions ?? {})[name] as DecisionTableDef | undefined;
     if (!table) {
-      throw new K1EvaluationError(`Unknown decision table '${name}'`, "DECISION_UNKNOWN");
+      throw new DecisionError(`Unknown decision table '${name}'`, "DECISION_UNKNOWN");
     }
 
     // Inputs arrive positionally and are bound in declared order (PLAN.md §5.8).
@@ -473,7 +478,7 @@ export class Engine {
     const result = this.decide(name, input);
     if (!result.matched || !result.outputs) {
       const code = result.code ?? "DECISION_NO_MATCH";
-      throw new K1EvaluationError(
+      throw new DecisionError(
         `${code}: ${result.error ?? `Decision table '${name}' matched no row`}`,
         code,
       );
@@ -881,12 +886,13 @@ export class Engine {
           );
           result[fieldName] = heldBy(f, val);
         } catch (err) {
-          // A decision table that cannot decide must fail the operation, not leave the
-          // field silently unset (ADR-0008, fail closed). Other evaluation failures keep
-          // the prior value, which is what validation then reports on.
-          if (err instanceof K1EvaluationError && err.code.startsWith("DECISION_")) {
+          // The value it came with may be the caller's, so it never stands in for the one that could
+          // not be computed (ADR-0008, fail closed). A table that does not decide fails the operation;
+          // after any other failure the field has no value, which validation then reports on.
+          if (err instanceof DecisionError) {
             throw err;
           }
+          result[fieldName] = null;
         }
       }
     }
@@ -1235,11 +1241,11 @@ export class Engine {
           reason: `The guard of '${opName}' is not a compiled expression`,
         };
       }
-      const workingRecord = this.exactlyComputed(entityName, record);
       const nowIso = options.now
         ? (typeof options.now === "string" ? options.now : options.now.toISOString())
         : new Date().toISOString();
       try {
+        const workingRecord = this.exactlyComputed(entityName, record);
         const passed = Boolean(
           evaluate(
             opDef.when as ExprNode,
@@ -1260,6 +1266,7 @@ export class Engine {
           };
         }
       } catch (err) {
+        if (err instanceof DecisionError) return { allowed: false, code: err.code, reason: err.message };
         return {
           allowed: false,
           code: "GUARD_FAILED",
@@ -1326,6 +1333,15 @@ export class Engine {
   // ---------------------------------------------------------------------------
 
   plan(...args: unknown[]): ExecutionPlan {
+    try {
+      return this.planned(args);
+    } catch (err) {
+      if (err instanceof DecisionError) return { ok: false, error: err.message, code: err.code };
+      throw err;
+    }
+  }
+
+  private planned(args: unknown[]): ExecutionPlan {
     const { entityName, opName, record, input, actor, options } = this.normalizeArgs(args);
 
     const canRes = this.can(entityName, opName, record, input, actor, options);
@@ -1424,9 +1440,14 @@ export class Engine {
                   // Ignore
                 }
               } else if (t.timer?.at) {
-                const atVal = nextRecord[t.timer.at] ?? evaluate(t.timer.at as ExprNode, this.evalContext({ record: nextRecord, now: nowIso }));
-                if (atVal) {
-                  triggerAt = new Date(String(atVal)).toISOString();
+                // `at` names the field that holds the moment. An empty one asks for no timer.
+                const moment = nextRecord[t.timer.at];
+                if (moment) {
+                  const at = new Date(String(moment));
+                  if (Number.isNaN(at.getTime())) {
+                    return { ok: false, error: `'${t.timer.at}' of '${tName}' holds no date`, code: "TIMER_INVALID" };
+                  }
+                  triggerAt = at.toISOString();
                 }
               }
 
@@ -1697,9 +1718,15 @@ export class Engine {
           (typeof statement.timer === "string" ? statement.timer : (statement.timer as { after?: string })?.after);
         const act = (statement.action as string) ?? `${ctx.entityName}.${ctx.opName}`;
         if (dur) {
+          let at: string;
+          try {
+            at = addDuration(ctx.nowIso, String(dur));
+          } catch {
+            return { ok: false, error: `'${String(dur)}' is not a duration`, code: "TIMER_INVALID" };
+          }
           ctx.effects.push({
             type: "timer",
-            at: addDuration(ctx.nowIso, String(dur)),
+            at,
             action: act,
             target: String(ctx.record.id ?? ""),
             payload: (statement.payload as Record<string, unknown> | undefined) ?? {
@@ -1748,7 +1775,7 @@ export class Engine {
     }
 
     const projected = this.compute(entityName, values);
-    const validation = this.validate(entityName, projected);
+    const validation = this.validate(entityName, projected, ctx.nowIso);
     const first = validation.errors[0];
     if (first) {
       return { ok: false, error: first.message, code: first.code };
@@ -1777,9 +1804,8 @@ export class Engine {
       };
     }
 
-    const field = entity.workflow?.field;
-    if (field && target.to) {
-      ctx.record[field] = target.to;
+    if (target.to) {
+      ctx.record[entity.workflow.field ?? "status"] = target.to;
     }
     return this.applyStatements(target.then, ctx, depth);
   }
@@ -2606,10 +2632,8 @@ export class Engine {
             }
           }
         } else if (t.timer?.at) {
-          const atVal = record[t.timer.at] ?? evaluate(t.timer.at as ExprNode, this.evalContext({ record, now: nowIso }));
-          if (atVal) {
-            triggerAtIso = new Date(String(atVal)).toISOString();
-          }
+          const at = record[t.timer.at] ? new Date(String(record[t.timer.at])) : undefined;
+          if (at && !Number.isNaN(at.getTime())) triggerAtIso = at.toISOString();
         }
 
         if (triggerAtIso) {

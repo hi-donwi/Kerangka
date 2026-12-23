@@ -36,6 +36,7 @@ export const K1_FUNCTIONS: readonly string[] = [
   "power",
   "round",
   "sqrt",
+  "startsWith",
   "sum",
   "today",
   "trim",

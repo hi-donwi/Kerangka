@@ -7,6 +7,13 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Security
+- **A computed field no longer keeps the caller's value when it cannot be computed.** Where two rows of a
+  `unique` decision table matched, or no version covered the date, the engine left the field as it came,
+  so a caller could choose the outcome the table was to compute. The operation is now refused with the
+  code of the table (`UNIQUE_VIOLATION`, `EFFECTIVE_VERSION_GAP`), as it was already when no row matched.
+  `run`, `plan` and `can` answer with that code in place of an exception, `compute` throws a
+  `DecisionError`, and both servers answer `422`, not `500`. After any other failure, such as a division
+  by zero, the field is null, so a `required` one refuses the record.
 - **A record of another tenant is not read through a model that only declares the field.** The
   PostgreSQL store ignored the tenant of a request when the model has a `tenantId` field and no
   `multitenancy`, where the memory and SQLite stores apply it. It does now, and also without a model.
@@ -155,6 +162,20 @@ All notable changes to this project are documented here. The format follows
   `invalid-params`. A delete that removes nothing answers `404`.
 
 ### Fixed
+- **`record.<field>` inside `sum` and `avg` reaches the outer record.** `sum(lines, qty * record.rate)`
+  passed `kerangka check` and then came to `0`, since `record` was the row. A bare name is now a name of
+  the row alone: one that the row lacks is null, and never the field of that name on the record. A field
+  of the record with the name of a row field no longer fails the sum.
+- **`len()` counts characters** (`spec/semantics/strings.md`), not UTF-16 units, so a character outside
+  the basic plane counts once.
+- **A model can call `startsWith()`.** The specification and the engine have it; the compiler refused it.
+- **An operation cell takes one argument without a list**, as `spec/semantics/cells.md` says:
+  `{ "operator": "neg", "path": "amount" }` failed with an internal error.
+- **A timer that names no moment refuses the operation** with `TIMER_INVALID`. An invalid duration in a
+  statement, and an empty field in `"timer": { "at": "sendAt" }`, ended in an internal error; an empty
+  field now asks for no timer.
+- `coalesce()` no longer evaluates what comes after the value it returns, and arguments of `concat()`
+  and of a decision table are evaluated once.
 - **Concurrent requests no longer lose each other's writes.** Of a hundred actions on one record at
   the same time a few were counted, and a transition that may happen once happened for everyone who
   asked in time, each with its own event and effects. An action, a transition, an update and their MCP
