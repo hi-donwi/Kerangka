@@ -41,7 +41,8 @@ export interface Diagnostic {
 | `EXPRESSION_TOO_DEEP` | Expression AST tree exceeds maximum depth (limit: 64) |
 | `EXPRESSION_ERROR` | Expression violates AST node count limit or syntax rules |
 | `DECISION_INVALID` | A decision table has a hit policy, a key or a cell that no engine reads |
-| `SCHEDULE_INVALID` | A schedule has no cron expression that comes round, or names nothing to run |
+| `SCHEDULE_INVALID` | A schedule has no cron expression that comes round, names nothing to run, or does not say on which records or with what input |
+| `TIMEZONE_INVALID` | `meta.timezone` is no IANA time zone |
 | `UNKNOWN_TRANSITION` | The `onOverdue` of a task names no transition of its entity |
 
 ### 3.2 Field and Record Validation

@@ -75,6 +75,28 @@ describe("DatabaseOutboxBus on a store that several servers share (ADR-0059)", (
     expect(await store.fetchPendingOutbox()).toEqual([]);
   });
 
+  it("delivers what a transaction publishes once it is committed, and nothing of one that is undone", async () => {
+    const store = new MemoryStore();
+    const bus = new DatabaseOutboxBus({ store });
+    const seen: unknown[] = [];
+    bus.subscribe("*", async (payload) => void seen.push([payload, await store.get("Order", "o1")]));
+
+    await store.transaction(async (tx) => {
+      await tx.create("Order", { id: "o1" });
+      await bus.publish("placed", "undone");
+      throw new Error("no stock");
+    }).catch(() => undefined);
+    expect([seen, await store.fetchPendingOutbox()]).toEqual([[], []]);
+
+    await store.transaction(async (tx) => {
+      await bus.publish("placed", "stored");
+      expect(seen).toEqual([]);
+      await tx.create("Order", { id: "o1" });
+    });
+    expect(seen).toMatchObject([["stored", { id: "o1" }]]);
+    expect(await store.fetchPendingOutbox()).toEqual([]);
+  });
+
   it.each([true, false])("keeps an event whose handler fails, and tries later (published at once: %s)", async (immediateDispatch) => {
     const store = new MemoryStore();
     const onError = vi.fn();

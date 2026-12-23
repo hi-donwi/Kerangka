@@ -9,7 +9,10 @@ import { ScheduledJob, SchedulerPort, Worker } from "@kerangka/ports";
 
 export interface SchedulerRunnerOptions {
   scheduler: SchedulerPort;
-  executeJob: (job: ScheduledJob) => Promise<void>;
+  /** `now` is the time of the tick. */
+  executeJob: (job: ScheduledJob, now: Date) => Promise<void>;
+  /** Called before the due jobs are read, to schedule what is not there yet. */
+  plan?: (now: Date) => Promise<void>;
   pollIntervalMs?: number;
   /**
    * For how many milliseconds this runner holds the jobs it takes, 60,000 by default. A job has to
@@ -38,14 +41,16 @@ export class SchedulerRunner {
    * and marks each dispatched. Returns number of executed jobs.
    */
   async tick(now?: Date | string): Promise<number> {
-    const { scheduler, executeJob, onError } = this.options;
+    const { scheduler, executeJob, onError, plan } = this.options;
+    const at = new Date(now ?? Date.now());
+    await plan?.(at);
     return this.worker.run<ScheduledJob>(
       {
         claim: (claim) => scheduler.claimDueJobs?.(claim, now) ?? scheduler.getDueJobs(now),
         done: async (id) => scheduler.markDispatched?.(id),
         release: async (id, owner, failure) => scheduler.releaseJob?.(id, owner, failure),
       },
-      executeJob,
+      (job) => executeJob(job, at),
       (err, job) => onError?.(err, job)
     );
   }

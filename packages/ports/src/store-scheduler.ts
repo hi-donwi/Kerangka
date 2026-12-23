@@ -7,11 +7,15 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { nextCronRun } from "./cron-jobs.js";
 import { ScheduledJob, SchedulerPort, ScheduleOptions } from "./scheduler.js";
 import type { WorkClaim, WorkFailure } from "./shared-work.js";
 import { StorePort, TimerEntry } from "./store.js";
 
 export class StoreScheduler implements SchedulerPort {
+  /** The cron jobs that were handed out, by id. A timer cannot be read by its id. */
+  private readonly recurring = new Map<string, ScheduledJob>();
+
   constructor(readonly store: StorePort) {}
 
   /**
@@ -36,26 +40,12 @@ export class StoreScheduler implements SchedulerPort {
     payload: unknown,
     options?: ScheduleOptions
   ): Promise<string> {
-    const id = options?.id ?? randomUUID();
-    const triggerAt = typeof runAt === "string" ? new Date(runAt).toISOString() : runAt.toISOString();
-
-    await this.store.enqueueTimer({
-      id,
-      target: options?.target ?? jobName,
-      triggerAt,
-      payload: {
-        jobName,
-        action: options?.action,
-        tenantId: options?.tenantId,
-        payload,
-      },
-    });
-
-    return id;
+    return this.enqueue(jobName, new Date(runAt), payload, options);
   }
 
   /**
-   * Schedules a recurring job based on a standard 5-part cron expression.
+   * Schedules a recurring job based on a standard 5-part cron expression. It is one timer, which
+   * goes off again each time it was dispatched, until it is cancelled.
    */
   async scheduleCron(
     jobName: string,
@@ -63,23 +53,21 @@ export class StoreScheduler implements SchedulerPort {
     payload: unknown,
     options?: ScheduleOptions
   ): Promise<string> {
-    const id = options?.id ?? randomUUID();
-    // Default initial execution: 60s from now
-    const runAt = new Date(Date.now() + 60 * 1000).toISOString();
+    if (!this.store.rescheduleTimer) throw new Error("This store cannot let a timer go off again, so it holds no cron job.");
+    const rule = { cronExpr, timezone: options?.timezone };
+    return this.enqueue(jobName, nextCronRun(rule), payload, options, rule);
+  }
 
-    await this.store.enqueueTimer({
-      id,
-      target: options?.target ?? jobName,
-      triggerAt: runAt,
-      payload: {
-        jobName,
-        action: options?.action,
-        tenantId: options?.tenantId,
-        cronExpr,
-        payload,
-      },
-    });
-
+  private async enqueue(
+    jobName: string,
+    runAt: Date,
+    payload: unknown,
+    options: ScheduleOptions = {},
+    rule: Pick<ScheduledJob, "cronExpr" | "timezone"> = {}
+  ): Promise<string> {
+    const { id = randomUUID(), target = jobName, action, tenantId } = options;
+    const triggerAt = runAt.toISOString();
+    await this.store.enqueueTimer({ id, target, triggerAt, payload: { jobName, action, tenantId, ...rule, payload } });
     return id;
   }
 
@@ -116,13 +104,19 @@ export class StoreScheduler implements SchedulerPort {
    * Retrieves all jobs due for execution at or before the given instant.
    */
   async getDueJobs(now?: string | Date): Promise<ScheduledJob[]> {
-    return (await this.store.fetchDueTimers(now)).map(jobOf);
+    return this.jobsOf(await this.store.fetchDueTimers(now));
   }
 
   /** Takes due jobs that no other server holds. A store that cannot claim hands out every due job. */
   async claimDueJobs(claim: WorkClaim, now?: string | Date): Promise<ScheduledJob[]> {
     if (!this.store.claimDueTimers) return this.getDueJobs(now);
-    return (await this.store.claimDueTimers(claim, now)).map(jobOf);
+    return this.jobsOf(await this.store.claimDueTimers(claim, now));
+  }
+
+  private jobsOf(timers: TimerEntry[]): ScheduledJob[] {
+    const jobs = timers.map(jobOf);
+    for (const job of jobs) if (job.cronExpr !== undefined) this.recurring.set(job.id, job);
+    return jobs;
   }
 
   async releaseJob(jobId: string, owner: string, failure?: WorkFailure): Promise<void> {
@@ -130,10 +124,13 @@ export class StoreScheduler implements SchedulerPort {
   }
 
   /**
-   * Marks a scheduled job as dispatched.
+   * Marks a scheduled job as dispatched. A cron job waits for its next time, unless it was cancelled.
    */
   async markDispatched(jobId: string): Promise<void> {
-    await this.store.markTimerDispatched(jobId);
+    const job = this.recurring.get(jobId);
+    if (!job) return this.store.markTimerDispatched(jobId);
+    await this.store.rescheduleTimer?.(jobId, nextCronRun(job, job.runAt).toISOString());
+    this.recurring.delete(jobId);
   }
 }
 
@@ -148,6 +145,7 @@ function jobOf(entry: TimerEntry): ScheduledJob {
     payload: p?.payload !== undefined ? p.payload : entry.payload,
     runAt: entry.triggerAt,
     cronExpr: p?.cronExpr as string | undefined,
+    ...(p?.timezone === undefined ? {} : { timezone: p.timezone as string }),
     dispatchedAt: entry.dispatchedAt,
     ...(entry.attempts ? { attempts: entry.attempts } : {}),
   };

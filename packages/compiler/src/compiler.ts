@@ -222,6 +222,8 @@ export class Compiler {
         valueTypes: Object.keys(allTypes),
         decisions: doc.decisions ?? {},
         schedules: doc.schedules ?? {},
+        timezone: doc.meta?.timezone ?? "UTC",
+        multitenant: doc.multitenancy !== undefined,
       },
       (diagnostic) => this.addError(diagnostic.code, diagnostic.message, diagnostic.path, diagnostic.hint)
     ).validate();

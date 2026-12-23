@@ -17,6 +17,7 @@ import {
   VersionConflictError,
 } from "../store.js";
 import type { WorkClaim, WorkFailure } from "../shared-work.js";
+import { CommitHooks } from "../commit-hooks.js";
 import { TransactionGate, type TransactionScope } from "../transaction-gate.js";
 
 function readPath(record: Record<string, unknown>, path: string): unknown {
@@ -164,6 +165,7 @@ export class MemoryStore implements StorePort {
   private readonly claims = new WeakMap<OutboxMessage | TimerEntry, { owner?: string; until: number }>();
 
   private readonly gate = new TransactionGate();
+  private readonly commits = new CommitHooks();
   /** Set on the store a transaction hands out. */
   private readonly scope?: TransactionScope;
   /** One list for each open transaction, the innermost last. */
@@ -438,7 +440,7 @@ export class MemoryStore implements StorePort {
   }
 
   async transaction<R>(fn: (txStore: StorePort) => Promise<R>): Promise<R> {
-    return this.gate.transaction(async (scope) => {
+    return this.commits.transaction(() => this.gate.transaction(async (scope) => {
       const undo: Undo[] = [];
       this.undoLists.push(undo);
       try {
@@ -452,7 +454,11 @@ export class MemoryStore implements StorePort {
       } finally {
         this.undoLists.pop();
       }
-    }, this.scope);
+    }, this.scope));
+  }
+
+  afterCommit(work: () => Promise<void>): Promise<void> {
+    return this.commits.afterCommit(work);
   }
 
   /** Runs a change that an open transaction must be able to take back. */
@@ -627,10 +633,13 @@ export class MemoryStore implements StorePort {
 
   async enqueueTimer(entry: TimerEntry): Promise<void> {
     const timer = { ...entry };
-    return this.gate.enter(() => this.undoable(
-      () => void this.timers.push(timer),
-      () => void this.timers.splice(this.timers.indexOf(timer), 1)
-    ), this.scope);
+    return this.gate.enter(() => {
+      if (this.timers.some(({ id }) => id === timer.id)) return;
+      this.undoable(
+        () => void this.timers.push(timer),
+        () => void this.timers.splice(this.timers.indexOf(timer), 1)
+      );
+    }, this.scope);
   }
 
   async fetchDueTimers(now?: string | Date, limit = 100): Promise<TimerEntry[]> {
@@ -655,6 +664,19 @@ export class MemoryStore implements StorePort {
 
   async releaseTimer(id: string, owner: string, failure?: WorkFailure): Promise<void> {
     return this.gate.enter(() => this.release(this.timers, id, owner, failure), this.scope);
+  }
+
+  async rescheduleTimer(id: string, triggerAt: string): Promise<void> {
+    return this.gate.enter(() => {
+      const timer = this.timers.find((t) => t.id === id && !t.dispatchedAt);
+      if (!timer) return;
+      const { attempts, lastError, triggerAt: before } = timer;
+      this.undoable(
+        () => void Object.assign(timer, { triggerAt, attempts: undefined, lastError: undefined }),
+        () => void Object.assign(timer, { triggerAt: before, attempts, lastError })
+      );
+      this.hold(timer, { until: 0 });
+    }, this.scope);
   }
 
   private take<T extends OutboxMessage | TimerEntry>(

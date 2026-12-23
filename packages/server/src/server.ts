@@ -55,6 +55,7 @@ import {
 import { RecipeProjector, type KpiResult, type Viewer } from "@kerangka/uidl-projector";
 import { APP_CONTENT_SECURITY_POLICY, DEFAULT_APP_DIR, readAppAsset, readAppPage } from "./app-page.js";
 import { describePlayground, renderPlayground } from "./playground.js";
+import { ModelSchedules } from "./model-schedules.js";
 import { SchedulerRunner } from "./scheduler-runner.js";
 import { SessionStoreLike } from "./session-store.js";
 import type { HostEffectEntry, OutboxEntry } from "./session-store.js";
@@ -68,6 +69,7 @@ import {
 } from "./operational-openapi.js";
 
 export interface ServerOptions {
+  /** Default: 3000. With 0 the system picks a free one, which `port` of the server says once it has started. */
   port?: number;
   host?: string;
   store?: StorePort;
@@ -85,6 +87,10 @@ export interface ServerOptions {
    */
   session?: SessionStoreLike;
   scheduler?: SchedulerPort;
+  /**
+   * Run what is due by time: the timers of the model and its `schedules`. Off by default, for a host
+   * that does so elsewhere. Several servers on one store share the work (ADR-0059).
+   */
   enableSchedulerRunner?: boolean;
   runnerPollIntervalMs?: number;
   quiet?: boolean;
@@ -257,9 +263,29 @@ function generatedId(entityName: string): string {
   return `${entityName.toLowerCase()}_${randomUUID()}`;
 }
 
+/** Why a request was not carried out, in words its caller may read. */
+class RefusedError extends Error {}
+
+/** Whether an error is about what was asked for. Any other may hold a path, or a fragment of SQL. */
+function isRefusal(err: unknown): err is Error {
+  return [
+    RefusedError,
+    BadRequestError,
+    DecimalPrecisionError,
+    DecisionError,
+    ReferenceConstraintError,
+    UniqueConstraintError,
+    UnknownFieldError,
+    VersionConflictError,
+  ].some((type) => err instanceof type);
+}
+
+/** What a guard says when it is not the time for an operation. For a timer that is an answer, not a fault. */
+const NOT_NOW: readonly (string | undefined)[] = ["GUARD_FAILED", "INVALID_STATE_TRANSITION"];
+
 export class KerangkaServer {
   readonly kir: KIRDocument;
-  readonly port: number;
+  port: number;
   readonly host: string;
   readonly store: StorePort;
   readonly connectors: ConnectorsPort;
@@ -268,13 +294,14 @@ export class KerangkaServer {
   readonly session: SessionStoreLike | null;
   readonly runner: SchedulerRunner;
   readonly engine: Engine;
-  readonly openApiSpec: Record<string, unknown>;
+  openApiSpec: Record<string, unknown>;
   readonly graphqlSchema: string;
   readonly mcpTools: McpToolDefinition[];
   readonly uidlDocs: Record<string, UIDLDocument>;
   /** List and form screens compiled per request through UIDL recipes (ADR-0045). */
   readonly screens: RecipeProjector;
 
+  private readonly schedules: ModelSchedules;
   private httpServer: http.Server | null = null;
   private quiet: boolean;
   private enableSchedulerRunner: boolean;
@@ -308,7 +335,7 @@ export class KerangkaServer {
 
   constructor(kir: KIRDocument, options: ServerOptions = {}) {
     this.kir = kir;
-    this.port = options.port || 3000;
+    this.port = options.port ?? 3000;
     this.host = options.host || "localhost";
     this.quiet = options.quiet ?? false;
     this.idempotencyStore = options.idempotencyStore ?? new MemoryIdempotencyStore();
@@ -324,11 +351,11 @@ export class KerangkaServer {
     this.studioHost = options.studioHost;
     this.engine = new Engine(kir);
 
+    this.schedules = new ModelSchedules(kir, this.engine, this.store, this.scheduler, (message) => this.warn(message));
     this.runner = new SchedulerRunner({
       scheduler: this.scheduler,
-      executeJob: async (job) => {
-        await this.executeScheduledJob(job);
-      },
+      plan: (now) => this.schedules.plan(now),
+      executeJob: (job, now) => this.executeScheduledJob(job, now),
       pollIntervalMs: options.runnerPollIntervalMs ?? 1000,
       onError: (err, job) => {
         if (!this.quiet) {
@@ -340,18 +367,26 @@ export class KerangkaServer {
       },
     });
 
-    this.openApiSpec = withOperationalRoutes(
-      generateOpenAPI(kir, { serverUrl: `http://${this.host}:${this.port}` }),
-      this.session !== null
-    );
+    this.openApiSpec = this.describeApi();
     this.graphqlSchema = generateGraphQL(kir);
     this.mcpTools = generateMcpTools(kir);
     this.uidlDocs = generateUIDL(kir);
     this.screens = new RecipeProjector(kir);
   }
 
+  private describeApi(): Record<string, unknown> {
+    return withOperationalRoutes(
+      generateOpenAPI(this.kir, { serverUrl: `http://${this.host}:${this.port}` }),
+      this.session !== null
+    );
+  }
+
+  private warn(message: string, ...details: unknown[]): void {
+    if (!this.quiet) console.warn(`[kerangka] ${message}`, ...details);
+  }
+
   async start(): Promise<void> {
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
       this.httpServer = http.createServer(async (req, res) => {
         try {
           await this.handleRequest(req, res);
@@ -405,9 +440,19 @@ export class KerangkaServer {
         }
       });
 
-      this.httpServer.listen(this.port, this.host, () => {
+      const server = this.httpServer;
+      server.once("error", reject);
+      server.listen(this.port, this.host, () => {
+        server.off("error", reject);
+        const address = server.address();
+        if (this.port === 0 && address !== null && typeof address === "object") {
+          this.port = address.port;
+          this.openApiSpec = this.describeApi();
+        }
         if (this.enableSchedulerRunner) {
           this.runner.start();
+        } else if (Object.keys(this.kir.schedules ?? {}).length > 0) {
+          this.warn("The model has schedules, and this server does not run them. Set enableSchedulerRunner to have it do so.");
         }
         if (!this.quiet) {
           console.log(`Kerangka Dev Server running at http://${this.host}:${this.port}`);
@@ -990,7 +1035,7 @@ export class KerangkaServer {
 
   /** Throws the refusal for an MCP tool, which reports it as `isError`. */
   private mcpRequire(decision: { allowed: true } | { allowed: false; code: string; reason: string }): void {
-    if (!decision.allowed) throw new Error(`${decision.code}: ${decision.reason}`);
+    if (!decision.allowed) throw new RefusedError(`${decision.code}: ${decision.reason}`);
   }
 
   /** What an MCP call may write, held to the boundary a REST request is held to (ADR-0056). */
@@ -1003,7 +1048,7 @@ export class KerangkaServer {
     const accepted = this.engine.acceptWrite(entityName, input, { existing, tenantId: actor?.tenantId });
     if (accepted.ok) return this.scopeRecord(entityName, accepted.values, actor?.tenantId);
     const detail = accepted.errors.map((e) => e.message).join("; ") || accepted.reason;
-    throw new Error(`${accepted.code}: ${detail}`);
+    throw new RefusedError(`${accepted.code}: ${detail}`);
   }
 
   /** The store options of a write made for `actor`: its tenant, and whom to record as the writer. */
@@ -1020,7 +1065,7 @@ export class KerangkaServer {
   ): Promise<{ result: ExecutionResult; record?: Record<string, unknown> }> {
     return this.writes.run(entityName, id, actor?.tenantId, async () => {
       const item = await this.store.get<Record<string, unknown>>(entityName, id, { tenantId: actor?.tenantId });
-      if (!item) throw new Error(`${entityName} with id '${id}' not found.`);
+      if (!item) throw new RefusedError(`${entityName} with id '${id}' not found.`);
       const result = decide(item);
       if (!result.ok) return { result };
       const record = await this.store.update<Record<string, unknown>>(entityName, id, result.record || item, {
@@ -1031,9 +1076,27 @@ export class KerangkaServer {
     });
   }
 
+  /** Creates a record for a tool or a schedule, held to the same rules as a REST create. */
+  private async createRecord(
+    entityName: string,
+    input: Record<string, unknown>,
+    actor: ActorContext | undefined
+  ): Promise<Record<string, unknown>> {
+    this.mcpRequireTenant(entityName, actor);
+    this.mcpRequire(this.permit(entityName, "create", actor, input));
+    const values = this.mcpAccept(entityName, input, actor);
+    const withDefaults = this.engine.applyDefaults(entityName, values, actor, new Date());
+    const validation = this.engine.validate(entityName, withDefaults);
+    if (!validation.valid) {
+      throw new RefusedError(`INPUT_INVALID: ${validation.errors.map((e) => `${e.field ?? ""} ${e.message}`.trim()).join("; ")}`);
+    }
+    const record = this.engine.compute(entityName, withDefaults);
+    return this.store.create<Record<string, unknown>>(entityName, record, this.writtenBy(actor));
+  }
+
   private mcpRequireTenant(entityName: string, actor: ActorContext | undefined): void {
     if (actor?.tenantId || !this.engine.isTenantScoped(entityName)) return;
-    throw new Error(`TENANT_REQUIRED: '${entityName}' is tenant-scoped and the call named no tenant.`);
+    throw new RefusedError(`TENANT_REQUIRED: '${entityName}' is tenant-scoped and the call named no tenant.`);
   }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1044,11 +1107,11 @@ export class KerangkaServer {
       if (name.startsWith("list_")) {
         const entityKey = name.replace("list_", "");
         const entityName = Object.keys(this.kir.entities).find((k) => k.toLowerCase() === entityKey);
-        if (!entityName) throw new Error(`Unknown entity for list tool: ${entityKey}`);
+        if (!entityName) throw new RefusedError(`Unknown entity for list tool: ${entityKey}`);
 
         this.mcpRequire(this.permit(entityName, "read", actor, undefined, { listing: true }));
         const scope = this.engine.authorizeRead(entityName, actor);
-        if (!scope.allowed) throw new Error(`${scope.code ?? "PERMISSION_DENIED"}: ${scope.reason ?? "Read denied."}`);
+        if (!scope.allowed) throw new RefusedError(`${scope.code ?? "PERMISSION_DENIED"}: ${scope.reason ?? "Read denied."}`);
 
         const limit = pageNumber(args.limit, "limit", 50);
         const offset = pageNumber(args.offset, "offset", 0);
@@ -1069,10 +1132,10 @@ export class KerangkaServer {
       if (name.startsWith("get_")) {
         const entityKey = name.replace("get_", "");
         const entityName = Object.keys(this.kir.entities).find((k) => k.toLowerCase() === entityKey);
-        if (!entityName) throw new Error(`Unknown entity for get tool: ${entityKey}`);
+        if (!entityName) throw new RefusedError(`Unknown entity for get tool: ${entityKey}`);
 
         const item = await this.store.get<Record<string, unknown>>(entityName, args.id, { tenantId: actor?.tenantId });
-        if (!item) throw new Error(`${entityName} with id '${args.id}' not found.`);
+        if (!item) throw new RefusedError(`${entityName} with id '${args.id}' not found.`);
         this.mcpRequire(this.canReadRecord(entityName, actor, item));
         return {
           content: [{ type: "text", text: JSON.stringify(item, null, 2) }],
@@ -1082,23 +1145,13 @@ export class KerangkaServer {
       if (name.startsWith("create_")) {
         const entityKey = name.replace("create_", "");
         const entityName = Object.keys(this.kir.entities).find((k) => k.toLowerCase() === entityKey);
-        if (!entityName) throw new Error(`Unknown entity for create tool: ${entityKey}`);
+        if (!entityName) throw new RefusedError(`Unknown entity for create tool: ${entityKey}`);
 
         const entityDef = this.kir.entities[entityName];
         const keyField = entityDef?.key || "id";
         const { roles: _roles, actorId: _actorId, tenantId: _tenantId, ...data } = args;
         const id = String(data[keyField] || generatedId(entityName));
-        this.mcpRequireTenant(entityName, actor);
-        this.mcpRequire(this.permit(entityName, "create", actor, { ...data, [keyField]: id }));
-        // Held to the same rules as a REST create; this path used to store whatever it was given.
-        const values = this.mcpAccept(entityName, { ...data, [keyField]: id }, actor);
-        const withDefaults = this.engine.applyDefaults(entityName, values, actor, new Date());
-        const validation = this.engine.validate(entityName, withDefaults);
-        if (!validation.valid) {
-          throw new Error(`INPUT_INVALID: ${validation.errors.map((e) => `${e.field ?? ""} ${e.message}`.trim()).join("; ")}`);
-        }
-        const record = this.engine.compute(entityName, withDefaults);
-        const created = await this.store.create(entityName, record, this.writtenBy(actor));
+        const created = await this.createRecord(entityName, { ...data, [keyField]: id }, actor);
         return {
           content: [
             {
@@ -1112,18 +1165,18 @@ export class KerangkaServer {
       if (name.startsWith("update_")) {
         const entityKey = name.replace("update_", "");
         const entityName = Object.keys(this.kir.entities).find((k) => k.toLowerCase() === entityKey);
-        if (!entityName) throw new Error(`Unknown entity for update tool: ${entityKey}`);
+        if (!entityName) throw new RefusedError(`Unknown entity for update tool: ${entityKey}`);
 
         this.mcpRequireTenant(entityName, actor);
         const updated = await this.writes.run(entityName, args.id, actor?.tenantId, async () => {
           const existing = await this.store.get<Record<string, unknown>>(entityName, args.id, { tenantId: actor?.tenantId });
-          if (!existing) throw new Error(`${entityName} with id '${args.id}' not found.`);
+          if (!existing) throw new RefusedError(`${entityName} with id '${args.id}' not found.`);
           this.mcpRequire(this.permit(entityName, "update", actor, existing));
 
           const merged = { ...existing, ...this.mcpAccept(entityName, args.patch || {}, actor, existing) };
           const validation = this.engine.validate(entityName, merged);
           if (!validation.valid) {
-            throw new Error(`INPUT_INVALID: ${validation.errors.map((e) => `${e.field ?? ""} ${e.message}`.trim()).join("; ")}`);
+            throw new RefusedError(`INPUT_INVALID: ${validation.errors.map((e) => `${e.field ?? ""} ${e.message}`.trim()).join("; ")}`);
           }
           const updatedWithCompute = this.engine.compute(entityName, merged);
           return this.store.update(entityName, args.id, updatedWithCompute, {
@@ -1146,7 +1199,7 @@ export class KerangkaServer {
         const actionName = parts.pop()!;
         const entityKey = parts.join("_");
         const entityName = Object.keys(this.kir.entities).find((k) => k.toLowerCase() === entityKey);
-        if (!entityName) throw new Error(`Unknown entity for action tool: ${entityKey}`);
+        if (!entityName) throw new RefusedError(`Unknown entity for action tool: ${entityKey}`);
 
         this.mcpRequireTenant(entityName, actor);
         const { id: _id, roles: _r, actorId: _a, tenantId: _t, ...input } = args;
@@ -1188,7 +1241,7 @@ export class KerangkaServer {
         const actionName = parts.pop()!;
         const entityKey = parts.join("_");
         const entityName = Object.keys(this.kir.entities).find((k) => k.toLowerCase() === entityKey);
-        if (!entityName) throw new Error(`Unknown entity for transition tool: ${entityKey}`);
+        if (!entityName) throw new RefusedError(`Unknown entity for transition tool: ${entityKey}`);
 
         this.mcpRequireTenant(entityName, actor);
         // The caller supplies the actor's roles, as the HTTP path does with the request
@@ -1232,12 +1285,12 @@ export class KerangkaServer {
         };
       }
 
-      throw new Error(`Tool '${name}' is not recognized.`);
+      throw new RefusedError(`Tool '${name}' is not recognized.`);
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : String(err);
+      if (!isRefusal(err) && !this.quiet) console.error(`[ERROR] MCP tool ${String(name)}:`, err);
       return {
         isError: true,
-        content: [{ type: "text", text: `Error: ${message}` }],
+        content: [{ type: "text", text: `Error: ${isRefusal(err) ? err.message : "The call could not be completed."}` }],
       };
     }
   }
@@ -1934,38 +1987,79 @@ export class KerangkaServer {
     return undelivered;
   }
 
-  async executeScheduledJob(job: ScheduledJob): Promise<void> {
-    const actionFullName = job.action || (job.name.includes(".") ? job.name : undefined);
-    if (!actionFullName) return;
+  /**
+   * Runs a job that is due, as the system. What the model refuses is reported and not tried again;
+   * any other failure throws, and the runner tries the job later.
+   */
+  async executeScheduledJob(job: ScheduledJob, now = new Date()): Promise<void> {
+    if (this.schedules.isRun(job)) return this.schedules.start(job, now);
 
-    const [entityName, opName] = actionFullName.split(".");
-    if (!entityName || !opName) return;
+    const action = job.action || (job.name.includes(".") ? job.name : undefined);
+    const [entityName, operation] = action?.split(".") ?? [];
+    const id = job.target;
+    if (!entityName || !operation || !id) return;
 
-    const recordId = job.target;
-    if (!recordId) return;
-
-    // The key alone may be another tenant's record too.
     const { tenantId } = job;
-    const systemActor = { id: "system", roles: ["system", "admin"], ...(tenantId === undefined ? {} : { tenantId }) };
-    const res = await this.writes.run(entityName, recordId, tenantId, async () => {
-      const record = await this.store.get<Record<string, unknown>>(entityName, recordId, { tenantId });
-      if (!record) return undefined;
-      const result = this.engine.run(entityName, opName, record, {}, systemActor);
-      if (result.ok && result.record) {
-        await this.store.update(entityName, recordId, result.record, {
-          tenantId,
-          actor: { id: "system" },
-          expectedVersion: versionRead(record),
-        });
-      }
-      return result;
-    });
-    if (res?.ok && res.record) {
-      // Keyed on either, not on effects alone: a job that emits an event and performs no
-      // host effect still promised something, and the old condition dropped it on the floor.
-      if ((res.effects && res.effects.length > 0) || (res.events && res.events.length > 0)) {
-        await this.runWithDelivery(entityName, recordId, res.events, res.effects, tenantId);
-      }
+    const actor = { id: "system", roles: ["system", "admin"], ...(tenantId === undefined ? {} : { tenantId }) };
+    const input = ((job.payload as { input?: unknown } | null | undefined)?.input ?? {}) as Record<string, unknown>;
+    try {
+      await this.runAsSystem(entityName, operation, id, input, actor);
+    } catch (err) {
+      // A version that changed under the job is the one refusal that may be none the next time.
+      if (!isRefusal(err) || err instanceof VersionConflictError) throw err;
+      this.warn(`'${action}' was due on '${id}' and is refused: ${err.message}`);
     }
+  }
+
+  private async runAsSystem(
+    entityName: string,
+    operation: string,
+    id: string,
+    input: Record<string, unknown>,
+    actor: ActorContext
+  ): Promise<void> {
+    const { tenantId } = actor;
+    const { key = "id", actions, workflow } = this.kir.entities[entityName] ?? {};
+    const declared = actions?.[operation] !== undefined || workflow?.transitions?.[operation] !== undefined;
+    const read = () => this.store.get<Record<string, unknown>>(entityName, id, { tenantId });
+
+    if (operation === "create" && !declared) {
+      // Made by an earlier try of this job, which failed after that.
+      if (await read()) return;
+      const created = await this.createRecord(entityName, { ...input, [key]: id }, actor);
+      this.broadcastChange(entityName, { operation: "create", id, version: versionRead(created), tenantId }, [created]);
+      return;
+    }
+    if (operation === "delete" && !declared) {
+      const record = await read();
+      if (!record) return;
+      this.mcpRequire(this.permit(entityName, "delete", actor, record));
+      await this.store.delete(entityName, id, this.writtenBy(actor));
+      this.broadcastChange(entityName, { operation: "delete", id, tenantId }, [record]);
+      return;
+    }
+
+    const change = await this.writes.run(entityName, id, tenantId, async () => {
+      const record = await read();
+      if (!record) return undefined;
+      const result = this.engine.run(entityName, operation, record, input, actor);
+      if (!result.ok) {
+        if (NOT_NOW.includes(result.code)) return undefined;
+        throw new RefusedError(result.message ?? result.code ?? "It failed.");
+      }
+      const stored = await this.store.update<Record<string, unknown>>(entityName, id, result.record ?? record, {
+        ...this.writtenBy(actor),
+        expectedVersion: versionRead(record),
+      });
+      return { record, result, stored };
+    });
+    if (!change) return;
+    const { record, result, stored } = change;
+    await this.runWithDelivery(entityName, id, result.events, result.effects, tenantId);
+    this.broadcastChange(
+      entityName,
+      { operation: "action", id, action: operation, version: versionRead(stored), tenantId },
+      [record, stored]
+    );
   }
 }

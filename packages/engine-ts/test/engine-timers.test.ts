@@ -7,6 +7,32 @@ import { resolve } from "node:path";
 describe("Engine Timers, Schedules, and Temporal Semantics", () => {
   const baseTime = "2026-09-28T10:00:00.000Z";
 
+  it("takes today from the clock of the application's time zone, whatever a field is called", () => {
+    const kir = compile({
+      kerangka: "0.1",
+      app: "visits",
+      meta: { timezone: "Asia/Jakarta" },
+      entities: {
+        Visit: {
+          fields: { id: "string!", timezone: "string", on: "date", isToday: { type: "bool", compute: "on == today()" } },
+          actions: { mark: { do: [{ set: { on: "today()" } }] } },
+        },
+      },
+      schedules: { nightly: { cron: "0 1 * * *", run: "Visit.mark", for: "true" } },
+    } as never);
+    const engine = new Engine(kir);
+    // In Jakarta it is the 29th from 17:00 UTC on.
+    const now = "2026-09-28T17:30:00.000Z";
+    const visit = { id: "v1", timezone: "America/New_York" };
+    expect(engine.run("Visit", "mark", visit, {}, undefined, { now }).record).toMatchObject({ on: "2026-09-29" });
+    expect(engine.schedules("Visit", visit, now)).toMatchObject([{ triggerAt: "2026-09-28T18:00:00.000Z" }]);
+
+    const stored = { ...visit, on: "2026-09-29", isToday: false };
+    expect(engine.matches("Visit", "isToday", stored, { now })).toBe(true);
+    expect(engine.matches("Visit", "isToday", stored, { now: baseTime })).toBe(false);
+    expect(() => engine.matches("Visit", "nowhere > 1 +", stored)).toThrow();
+  });
+
   it("emits timer effect when entering a state with timed transition and cancel-timer when leaving", () => {
     const ir = {
       kerangka: "0.1",

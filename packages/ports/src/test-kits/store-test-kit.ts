@@ -386,6 +386,54 @@ export function createStoreTestKit(
       expect(dueAfter.some((t) => t.id === pastTimer.id)).toBe(false);
     });
 
+    it("keeps the timer that is there when another has its id, also once it went off", async () => {
+      const timer = { id: "t1", target: "first", payload: {}, triggerAt: "2020-01-01T00:00:00.000Z" };
+      await store.enqueueTimer(timer);
+      await store.enqueueTimer({ ...timer, target: "second" });
+      expect(await store.fetchDueTimers()).toMatchObject([{ id: "t1", target: "first" }]);
+      await store.markTimerDispatched("t1");
+      await store.enqueueTimer({ ...timer, target: "third" });
+      expect(await store.fetchDueTimers()).toEqual([]);
+    });
+
+    it("lets a timer go off again, unless it was dispatched", async () => {
+      if (!store.rescheduleTimer) return;
+      await store.enqueueTimer({ id: "t1", target: "t", payload: {}, triggerAt: "2020-01-01T00:00:00.000Z" });
+      await store.claimDueTimers?.({ owner: "a", leaseMs: 60_000 });
+      await store.rescheduleTimer("t1", "2020-01-02T00:00:00.000Z");
+      expect(await store.fetchDueTimers("2020-01-01T12:00:00.000Z")).toEqual([]);
+      expect(await store.fetchDueTimers()).toMatchObject([{ id: "t1", triggerAt: "2020-01-02T00:00:00.000Z" }]);
+      if (store.claimDueTimers) expect(await store.claimDueTimers({ owner: "b", leaseMs: 60_000 })).toHaveLength(1);
+
+      await store.markTimerDispatched("t1");
+      await store.rescheduleTimer("t1", "2020-01-03T00:00:00.000Z");
+      expect(await store.fetchDueTimers()).toEqual([]);
+    });
+
+    it("does what waits for a transaction once it is committed, and not when it is undone", async () => {
+      if (!store.afterCommit) return;
+      const log: string[] = [];
+      const say = (text: string) => async () => void log.push(text);
+      await store.afterCommit(say("outside"));
+      await store.transaction(async (tx) => {
+        await store.afterCommit!(say("outer"));
+        await tx.transaction(async (inner) => {
+          await inner.afterCommit!(say("nested"));
+          log.push("in");
+        });
+        await tx.transaction(async (inner) => {
+          await inner.afterCommit!(say("nested and undone"));
+          throw new Error("Abort transaction");
+        }).catch(() => undefined);
+        log.push("still in");
+      });
+      await store.transaction(async () => {
+        await store.afterCommit!(say("undone"));
+        throw new Error("Abort transaction");
+      }).catch(() => undefined);
+      expect(log).toEqual(["outside", "in", "still in", "outer", "nested"]);
+    });
+
     // -------------------------------------------------------------------------
     // 9. Work that several servers share (ADR-0059). A store without claims skips these.
     // -------------------------------------------------------------------------

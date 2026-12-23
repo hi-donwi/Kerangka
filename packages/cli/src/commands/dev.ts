@@ -13,6 +13,7 @@ import { MemoryStore } from "@kerangka/ports";
 import { startStudio, type StudioHost } from "@kerangka/studio-server";
 import { announceStudio, isStudioPort } from "./studio.js";
 import { studioCommandFor, studioNotRunningLine } from "./studio-hint.js";
+import { untilStopped } from "./until-stopped.js";
 
 export interface DevOptions {
   port?: number;
@@ -65,7 +66,8 @@ export async function devCommand(filePath: string, options: DevOptions = {}): Pr
     }
 
     server = new KerangkaServer(kir, {
-      port: options.port || 3000,
+      port: options.port ?? 3000,
+      enableSchedulerRunner: true,
       host: options.host || "localhost",
       store: new MemoryStore(undefined, declaredStoreRules(kir)),
       // A local playground drives guarded actions without a login: a request that names no
@@ -84,27 +86,10 @@ export async function devCommand(filePath: string, options: DevOptions = {}): Pr
 
     await server.start();
 
-    if (!studio) {
-      console.log(studioNotRunningLine(filePath));
-      // Keep process alive
-      await new Promise<void>(() => {});
-      return true;
-    }
-
-    announceStudio(studio, options.studioWritable === true);
-    const running = { studio, server };
-    return await new Promise<boolean>((resolve) => {
-      const stop = () => {
-        process.off("SIGINT", stop);
-        process.off("SIGTERM", stop);
-        void Promise.all([running.studio.close(), running.server.stop()]).then(
-          () => resolve(true),
-          () => resolve(false),
-        );
-      };
-      process.once("SIGINT", stop);
-      process.once("SIGTERM", stop);
-    });
+    if (studio) announceStudio(studio, options.studioWritable === true);
+    else console.log(studioNotRunningLine(filePath));
+    const running = [studio?.close.bind(studio), server.stop.bind(server)];
+    return await untilStopped(() => Promise.all(running.map((close) => close?.())));
   } catch (err: any) {
     console.error(`Error starting dev server: ${err.message}`);
     await Promise.allSettled([studio?.close(), server?.stop()]);

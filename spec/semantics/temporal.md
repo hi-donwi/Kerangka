@@ -55,7 +55,22 @@ Engines must never overflow into the subsequent month (e.g. `2026-01-31 + P1M` m
 ## 5. Schedules and Cron Semantics
 
 Schedules in Kerangka (timers, recurring workflows, polling policies) use the standard 5-field cron syntax (`minute hour day-of-month month day-of-week`):
-1. **Timezone Context:** Cron schedules evaluate in the application's declared `meta.timezone`.
+1. **Timezone Context:** Cron schedules evaluate in the application's declared `meta.timezone`. A name that is no IANA time zone is refused at compile time (`TIMEZONE_INVALID`).
 2. **Daylight Saving Time (DST) Transitions:**
    - **Spring Forward (Gap):** If a scheduled time falls within a skipped DST hour (e.g., 02:30 when clock jumps from 02:00 to 03:00), the job executes at the next valid instant (03:00).
    - **Fall Back (Duplicate):** If a scheduled time occurs during an ambiguous repeated hour (e.g., 01:30 when clock rolls back from 02:00 to 01:00), the job executes exactly once during the first pass.
+3. **What a Run Does:** A schedule names an operation, the records it runs on, and its input:
+
+   ```json
+   "schedules": {
+     "remind": { "cron": "0 1 * * *", "run": "Invoice.remind", "for": "status == 'sent' && due < today()", "input": { "note": "second notice" } },
+     "report": { "cron": "0 6 1 * *", "run": "Report.create", "input": { "title": "Monthly" } }
+   }
+   ```
+
+   - `run` is an action, a transition, `delete` or `create` of an entity.
+   - `for` is a K1 condition over the record, computed at the time of the run. It is required, and `"true"` picks every record. `create` has none.
+   - `input` names inputs of the action, or fields of the record to create.
+   - The operation runs once for each record, as the actor `system` in the tenant of the record. A failure on one record does not hold up the others.
+4. **Missed Runs:** A run that is due while no server is up happens once when one is back. Later runs that were missed as well are not made up for.
+5. **Several Servers:** However many servers share a store, each run happens once (ADR-0061).

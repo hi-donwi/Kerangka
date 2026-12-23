@@ -57,7 +57,8 @@ export class DatabaseOutboxBus implements BusPort {
   /**
    * Publishes an event by persisting it to the outbox table.
    * If immediateDispatch is enabled, dispatches to matching in-process subscribers. An event that a
-   * handler fails on is published all the same, and `pollAndDispatch` delivers it again.
+   * handler fails on is published all the same, and `pollAndDispatch` delivers it again. One that is
+   * published in a transaction of the store is delivered once that is committed, or never.
    */
   async publish(event: string, payload: unknown, metadata?: EventMetadata): Promise<void> {
     const id = metadata?.id ?? randomUUID();
@@ -74,7 +75,10 @@ export class DatabaseOutboxBus implements BusPort {
     if (!this.immediateDispatch) return this.store.enqueueOutbox(message);
 
     await this.store.enqueueOutbox(message, this.worker.claim);
-    await this.worker.attempt(this.source, message, () => this.dispatchToHandlers(event, payload, metadata), this.onError);
+    const deliver = async () => {
+      await this.worker.attempt(this.source, message, () => this.dispatchToHandlers(event, payload, metadata), this.onError);
+    };
+    await (this.store.afterCommit ? this.store.afterCommit(deliver) : deliver());
   }
 
   /**

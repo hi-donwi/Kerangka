@@ -380,7 +380,7 @@ export class PostgresQueryBuilder {
   buildEnqueueTimer(entry: TimerEntry): ParameterizedQuery {
     const payloadStr = entry.payload === undefined ? null : JSON.stringify(entry.payload);
     return {
-      sql: `INSERT INTO _timers (id, target, payload, trigger_at, dispatched_at) VALUES ($1, $2, $3, $4, $5)`,
+      sql: `INSERT INTO _timers (id, target, payload, trigger_at, dispatched_at) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (id) DO NOTHING`,
       values: [entry.id, entry.target, payloadStr, entry.triggerAt, entry.dispatchedAt ?? null],
     };
   }
@@ -401,6 +401,13 @@ export class PostgresQueryBuilder {
 
   buildReleaseTimer(id: string, owner: string, failure?: WorkFailure): ParameterizedQuery {
     return releaseQuery("_timers", id, owner, failure);
+  }
+
+  buildRescheduleTimer(id: string, triggerAt: string): ParameterizedQuery {
+    return {
+      sql: `UPDATE _timers SET trigger_at = $2, claimed_by = NULL, claimed_until = NULL, attempts = 0, last_error = NULL WHERE id = $1 AND dispatched_at IS NULL`,
+      values: [id, triggerAt],
+    };
   }
 
   buildMarkTimerDispatched(id: string): ParameterizedQuery {

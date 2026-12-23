@@ -16,7 +16,10 @@ const model = (workflow: object = {}, rest: Record<string, unknown> = {}, late: 
         transitions: { go: { from: "open", to: "done" }, late: { from: "done", to: "open", ...late } },
         ...workflow,
       },
-      actions: { remind: { do: [{ set: { total: 1 } }] } },
+      actions: {
+        remind: { do: [{ set: { total: 1 } }] },
+        tag: { input: { label: "string" }, do: [{ set: { total: 2 } }] },
+      },
     },
   },
   ...rest,
@@ -75,18 +78,47 @@ describe("a timer that would never go off is no part of a model", () => {
 });
 
 describe("a schedule names a time and something to run", () => {
+  const NIGHTLY = "/schedules/nightly";
   it.each([
-    [{ cron: "0 1 * * *", run: "Order.remind" }, []],
-    [{ cron: "0 1 * * *", action: "Order.late" }, []],
-    [{ cron: "0 1 * * *", run: "Order.create" }, []],
-    [{ cron: "every day", run: "Order.remind" }, ["SCHEDULE_INVALID /schedules/nightly/cron"]],
-    [{ cron: "0 0 31 2 *", run: "Order.remind" }, ["SCHEDULE_INVALID /schedules/nightly/cron"]],
-    [{ run: "Order.remind" }, ["SCHEDULE_INVALID /schedules/nightly/cron"]],
-    [{ cron: "0 1 * * *" }, ["SCHEDULE_INVALID /schedules/nightly"]],
-    [{ cron: "0 1 * * *", run: "Order.remnd" }, ["UNKNOWN_OPERATION /schedules/nightly/run"]],
-    [{ cron: "0 1 * * *", run: "remind" }, ["UNKNOWN_ENTITY /schedules/nightly/run"]],
+    [{ run: "Order.remind", for: "true" }, []],
+    [{ action: "Order.late", for: "status == 'done' && sendAt < now()" }, []],
+    [{ run: "Order.tag", for: "total > 1", input: { label: "late" } }, []],
+    [{ run: "Order.delete", for: "status == 'done'" }, []],
+    [{ run: "Order.create", input: { status: "open" } }, []],
+    [{ run: "Order.remind", for: "true", cron: "every day" }, [`SCHEDULE_INVALID ${NIGHTLY}/cron`]],
+    [{ run: "Order.remind", for: "true", cron: "0 0 31 2 *" }, [`SCHEDULE_INVALID ${NIGHTLY}/cron`]],
+    [{ run: "Order.remind", for: "true", cron: undefined }, [`SCHEDULE_INVALID ${NIGHTLY}/cron`]],
+    [{}, [`SCHEDULE_INVALID ${NIGHTLY}`]],
+    [{ run: "Order.remnd", for: "true" }, [`UNKNOWN_OPERATION ${NIGHTLY}/run`]],
+    [{ run: "remind", for: "true" }, [`UNKNOWN_ENTITY ${NIGHTLY}/run`]],
+    [{ run: "Order.update", for: "true" }, [`UNKNOWN_OPERATION ${NIGHTLY}/run`]],
+    [{ run: "Order.remind" }, [`SCHEDULE_INVALID ${NIGHTLY}`]],
+    [{ run: "Order.remind", where: "true", for: "true" }, [`SCHEDULE_INVALID ${NIGHTLY}/where`]],
+    [{ run: "Order.remind", for: "status ==" }, [`SCHEDULE_INVALID ${NIGHTLY}/for`]],
+    [{ run: "Order.remind", for: "stats == 'done'" }, [`UNKNOWN_FIELD ${NIGHTLY}/for`]],
+    [{ run: "Order.create", for: "true" }, [`SCHEDULE_INVALID ${NIGHTLY}/for`]],
+    [{ run: "Order.create", input: { state: "open" } }, [`SCHEDULE_INVALID ${NIGHTLY}/input/state`]],
+    [{ run: "Order.tag", for: "true", input: { tag: "late" } }, [`SCHEDULE_INVALID ${NIGHTLY}/input/tag`]],
+    [{ run: "Order.tag", for: "true", input: "late" }, [`SCHEDULE_INVALID ${NIGHTLY}/input`]],
   ])("%j", (nightly, expected) => {
-    expect(refusals(model({}, { schedules: { nightly } }))).toEqual(expected);
+    expect(refusals(model({}, { schedules: { nightly: { cron: "0 1 * * *", ...nightly } } }))).toEqual(expected);
+  });
+
+  it("does not make a record that has to belong to a tenant", () => {
+    const schedules = { nightly: { cron: "0 1 * * *", run: "Order.create" } };
+    const multitenancy = { strategy: "discriminator", field: "orgId" };
+    expect(refusals(model({}, { schedules, multitenancy }))).toEqual([`SCHEDULE_INVALID ${NIGHTLY}`]);
+    schedules.nightly = { cron: "0 1 * * *", run: "Order.remind", for: "true" } as never;
+    expect(refusals(model({}, { schedules, multitenancy }))).toEqual([]);
+  });
+
+  it.each([
+    ["Asia/Jakarta", []],
+    ["UTC", []],
+    ["Jakarta", ["TIMEZONE_INVALID /meta/timezone"]],
+    ["GMT+7 or so", ["TIMEZONE_INVALID /meta/timezone"]],
+  ])("runs in the time zone %s", (timezone, expected) => {
+    expect(refusals(model({}, { meta: { timezone } }))).toEqual(expected);
   });
 
   it("of a context is part of the model, and two of one name are both kept", () => {
@@ -97,7 +129,7 @@ describe("a schedule names a time and something to run", () => {
         const definition = {
           context: name,
           entities: { [entity]: { fields: { id: "string!", seen: "int" }, actions: { sweep: { do: [{ set: { seen: 1 } }] } } } },
-          schedules: { nightly: { cron: "0 1 * * *", run: `${entity}.sweep` }, [name]: { cron: "0 2 * * *", run: `${entity}.sweep` } },
+          schedules: { nightly: { cron: "0 1 * * *", run: `${entity}.sweep`, for: "true" }, [name]: { cron: "0 2 * * *", run: `${entity}.sweep`, for: "true" } },
         };
         writeFileSync(join(dir, "contexts", name, "context.kerangka.json"), JSON.stringify(definition));
       };

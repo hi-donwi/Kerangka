@@ -13,9 +13,11 @@ import { KerangkaServer, SqliteSessionStore, serveStdio } from "@kerangka/server
 import { loadEngine } from "@kerangka/engine-ts";
 import { MemoryStore } from "@kerangka/ports";
 import { resolveTargetFile } from "../target.js";
+import { untilStopped } from "./until-stopped.js";
 
 export interface ServeOptions {
   port?: number;
+  /** Default: this machine only. The server takes the actor from a header, so it needs a login in front of it. */
   host?: string;
   quiet?: boolean;
   /** Serve JSON-RPC 2.0 over stdin/stdout instead of listening on a port. */
@@ -77,8 +79,9 @@ export async function serveCommand(filePath: string, options: ServeOptions = {})
     }
 
     const server = new KerangkaServer(kir, {
-      port: options.port || 3000,
-      host: options.host || "0.0.0.0",
+      port: options.port ?? 3000,
+      host: options.host ?? "localhost",
+      enableSchedulerRunner: true,
       store: new MemoryStore(undefined, declaredStoreRules(kir)),
       quiet: options.quiet ?? false,
       // No devActor: a deployed server takes the actor from each request (X-Actor-Id,
@@ -87,7 +90,7 @@ export async function serveCommand(filePath: string, options: ServeOptions = {})
     });
 
     await server.start();
-    return true;
+    return await untilStopped(() => server.stop());
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
     console.error(`Error starting server: ${redactSessionUrl(message, options.session)}`);

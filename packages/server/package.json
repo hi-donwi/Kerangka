@@ -20,6 +20,7 @@
     "@kerangka/adapter-sqlite": "0.2.0",
     "@kerangka/compiler": "0.2.0",
     "@kerangka/engine-ts": "0.2.0",
+    "@kerangka/k1": "0.2.0",
     "@kerangka/ports": "0.2.0",
     "@kerangka/uidl-projector": "0.2.0"
   },
