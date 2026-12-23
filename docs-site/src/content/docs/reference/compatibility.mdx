@@ -20,7 +20,7 @@ implements the semantics.
 | UIDL documents | supported | `kerangka uidl` and `emit uidl` |
 | SQL DDL (Postgres/SQLite) | supported | `ddl` and `db diff` |
 | Docker Compose | supported | `compose` |
-| Codegen | supported (TS, Java 21, Python, Go, Rust, Dart) | multi-target with tests |
+| Codegen | supported (TS, Java 21, Python, Go, Rust, Dart) | compiled in CI, where each reads and writes real records |
 
 ## Conformance
 
@@ -38,7 +38,7 @@ implements the semantics.
 | Go | An engine and a reference server for a subset of the model | Decision tables and own tests |
 | Python | An engine for a subset of the model | Decision tables and own tests |
 | Dart | An engine for a subset of the model | Own tests |
-| Java | The types of a compiled model and of a store | Not checked in CI |
+| Java | The types of a compiled model and of a store | Compiled in CI |
 
 Any other language can drive the reference engine through the sidecar, `kerangka serve --stdio`.
 

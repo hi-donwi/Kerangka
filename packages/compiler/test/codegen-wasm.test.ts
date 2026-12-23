@@ -30,12 +30,10 @@ describe("WebAssembly (Wasm) Code Generation", () => {
     expect(wasmCode).toContain("pub fn from_json(val: JsValue) -> Result<Invoice, JsValue>");
     expect(wasmCode).toContain("#[wasm_bindgen(js_name = toJson)]");
     expect(wasmCode).toContain("pub fn to_json(&self) -> Result<JsValue, JsValue>");
-    expect(wasmCode).toContain("#[wasm_bindgen(js_name = validate)]");
-    expect(wasmCode).toContain("pub fn validate(&self) -> bool");
 
-    // Action methods
-    expect(wasmCode).toContain("#[wasm_bindgen(js_name = send)]");
-    expect(wasmCode).toContain("pub fn send(&mut self) -> Result<bool, JsValue>");
+    // It once had a `validate` that was always true, and operations that did nothing and succeeded.
+    expect(wasmCode).not.toContain("validate");
+    expect(wasmCode).not.toContain("Ok(true)");
   });
 
   it("supports WasmCodegen.generate directly", () => {

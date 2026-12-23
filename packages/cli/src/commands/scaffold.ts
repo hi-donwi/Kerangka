@@ -71,9 +71,9 @@ export function scaffoldCommand(
     console.log(`  Frontend: ${frontend.toUpperCase()}`);
     console.log(`  Database: ${db.toUpperCase()}`);
     console.log(`\nStack Switcher commands:`);
-    console.log(`  Switch to Go backend:     npx kerangka codegen ${appName}.kerangka.json --target go -o backend/models.go`);
+    console.log(`  Switch to Go backend:     npx kerangka codegen ${appName}.kerangka.json --target go --package main -o backend/models.go`);
     console.log(`  Switch to Python backend: npx kerangka codegen ${appName}.kerangka.json --target python -o backend/models.py`);
-    console.log(`  Switch to Rust backend:   npx kerangka codegen ${appName}.kerangka.json --target rust -o backend/models.rs`);
+    console.log(`  Switch to Rust backend:   npx kerangka codegen ${appName}.kerangka.json --target rust -o backend/src/models.rs`);
     console.log(`  Re-generate UIDL screens: npx kerangka uidl ${appName}.kerangka.json -o frontend/screens/`);
     console.log("");
 
@@ -90,11 +90,11 @@ export function scaffoldBackend(targetDir: string, kir: any, backend: BackendSta
 
   switch (backend) {
     case "go": {
-      const goCode = generateCode(kir, "go", { packageName: "model" });
+      const goCode = generateCode(kir, "go", { packageName: "main" });
       fs.writeFileSync(path.join(backendDir, "models.go"), goCode, "utf-8");
       fs.writeFileSync(
         path.join(backendDir, "go.mod"),
-        `module ${kir.app}-backend\n\ngo 1.22\n\nrequire github.com/shopspring/decimal v1.4.0\n`,
+        `module ${kir.app}-backend\n\ngo 1.22\n${goCode.includes("shopspring/decimal") ? "\nrequire github.com/shopspring/decimal v1.4.0\n" : ""}`,
         "utf-8"
       );
       fs.writeFileSync(
@@ -134,7 +134,6 @@ func main() {
       fs.writeFileSync(
         path.join(backendDir, "main.py"),
         `from fastapi import FastAPI
-from models import Task
 
 app = FastAPI(title="${kir.app} API")
 
@@ -378,19 +377,19 @@ Regenerate strongly-typed models for your desired language:
 
 \`\`\`bash
 # Switch to Go
-npx kerangka codegen ${appName}.kerangka.json --target go -o backend/models.go
+npx kerangka codegen ${appName}.kerangka.json --target go --package main -o backend/models.go
 
 # Switch to Python
 npx kerangka codegen ${appName}.kerangka.json --target python -o backend/models.py
 
 # Switch to Rust
-npx kerangka codegen ${appName}.kerangka.json --target rust -o backend/models.rs
+npx kerangka codegen ${appName}.kerangka.json --target rust -o backend/src/models.rs
 
 # Switch to TypeScript / Node
 npx kerangka codegen ${appName}.kerangka.json --target ts -o backend/models.ts
 
 # Switch to Java 21
-npx kerangka codegen ${appName}.kerangka.json --target java -o backend/models.java
+npx kerangka codegen ${appName}.kerangka.json --target java -o backend/Models.java
 \`\`\`
 
 ### 2. Switch or Update Frontend

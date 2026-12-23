@@ -18,6 +18,8 @@ export type TargetLanguage = "ts" | "typescript" | "java" | "python" | "py" | "g
 
 export interface CodegenOptions {
   packageName?: string;
+  /** The class that holds the generated Java types; Java wants the file to have its name. */
+  className?: string;
 }
 
 export class CodeGenerator {
@@ -28,7 +30,7 @@ export class CodeGenerator {
       case "typescript":
         return TypeScriptCodegen.generate(kir);
       case "java":
-        return JavaCodegen.generate(kir, options.packageName || "com.kerangka.model");
+        return JavaCodegen.generate(kir, options.packageName || "com.kerangka.model", options.className);
       case "py":
       case "python":
         return PythonCodegen.generate(kir);
