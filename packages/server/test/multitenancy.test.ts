@@ -105,6 +105,38 @@ describe.each(cases.map((c) => [`${c.model[0]} over ${c.store[0]} through ${c.su
   });
 });
 
+describe.each(stores)("the records of two tenants in %s", (name, open) => {
+  const kir = compile({
+    kerangka: "0.1",
+    app: "tenant-values",
+    multitenancy: { strategy: "discriminator", field: "orgId" },
+    entities: {
+      Team: { fields: { id: "string!" } },
+      User: { key: "id", fields: { id: "string!", email: "string unique", team: "ref(Team)" } },
+    },
+  } as never);
+  const [one, two] = [{ tenantId: "one" }, { tenantId: "two" }];
+
+  it("may hold the same value in a unique field, and only once each", async () => {
+    const store = open(kir);
+    await store.create("User", { id: "1", email: "a" }, one);
+    await store.create("User", { id: "2", email: "a" }, two);
+    await store.create("User", { id: "3", email: "b" }, two);
+    const taken = { name: "UniqueConstraintError", field: "email" };
+    await expect(store.create("User", { id: "4", email: "a" }, two)).rejects.toMatchObject(taken);
+    await expect(store.update("User", "3", { email: "a" }, two)).rejects.toMatchObject(taken);
+    expect(await store.update("User", "2", { email: "a" }, two)).toMatchObject({ email: "a" });
+    await expect(store.create("User", { id: "3", email: "c" }, two)).rejects.toMatchObject({ field: "id" });
+  });
+
+  it.skipIf(name === "sqlite without a schema")("refer to records of their own tenant only", async () => {
+    const store = open(kir);
+    await store.create("Team", { id: "t" }, one);
+    await expect(store.create("User", { id: "2", team: "t" }, two)).rejects.toMatchObject({ name: "ReferenceConstraintError" });
+    expect(await store.create("User", { id: "1", team: "t" }, one)).toMatchObject({ team: "t" });
+  });
+});
+
 describe("a timer in a model with tenants", () => {
   it("runs on the record of the tenant that set it, where another has one with the same key", async () => {
     const kir = compile({

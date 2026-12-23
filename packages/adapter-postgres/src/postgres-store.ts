@@ -156,13 +156,27 @@ export class PostgresStore implements StorePort {
   }
 
   /**
-   * Initializes PostgreSQL schema DDL.
+   * Creates the tables of the model, in a schema of their own when one is named.
+   *
+   * The statements of the store name no schema, so the connection has to look there. That is set here for
+   * a single connection. The connections of a pool have to be opened with it, and it is refused when they
+   * are not: the tables would be found by one connection, and by none of the others.
    */
   async initSchema(options?: { schema?: string }): Promise<void> {
     if (!this.kir) {
       throw new Error("Cannot initialize schema: No KIR document was provided to PostgresStore");
     }
-    const ddl = generateDDL(this.kir, { dialect: "postgres", schema: options?.schema });
+    const { schema } = options ?? {};
+    if (schema && isPool(this.executor)) {
+      const { rows } = await this.executor.query<{ search_path?: string }>("SHOW search_path");
+      const first = rows[0]?.search_path?.split(",")[0]?.trim().replace(/^"(.*)"$/, "$1").replace(/""/g, '"');
+      if (first !== schema) {
+        throw new Error(
+          `The connections of this pool do not use the schema '${schema}'. Open them with it, as in new Pool({ options: "-c search_path=${schema}" }).`
+        );
+      }
+    }
+    const ddl = generateDDL(this.kir, { dialect: "postgres", schema });
     await this.send(`${LOCK_TABLES}\n${ddl}`);
     await this.initInternalTables();
   }
@@ -303,12 +317,13 @@ export class PostgresStore implements StorePort {
 
   /**
    * The property a unique violation is about. PostgreSQL names the column in the error's detail,
-   * `Key (email)=(a@b.c) already exists.`; when that cannot be read the key is the best answer.
+   * `Key (email)=(a@b.c) already exists.`, with the tenant's column before it when values are unique
+   * within a tenant. When that cannot be read the key is the best answer.
    */
   private violatedProperty(entityName: string, err: unknown): string {
     const key = this.kir?.entities[entityName]?.key ?? "id";
     const detail = (err as { detail?: unknown } | null)?.detail;
-    const column = typeof detail === "string" ? /^Key \(([^)=]+?)\)=/.exec(detail)?.[1]?.replace(/"/g, "") : undefined;
+    const column = typeof detail === "string" ? /^Key \(([^)=]+?)\)=/.exec(detail)?.[1]?.split(", ").at(-1)?.replace(/"/g, "") : undefined;
     if (!column || column === toSnakeCase(key)) return key;
     const fields = Object.keys(this.kir?.entities[entityName]?.fields ?? {});
     return fields.find((field) => toSnakeCase(field) === column) ?? column;

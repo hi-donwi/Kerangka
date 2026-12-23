@@ -44,7 +44,7 @@ func TestAUniqueFieldIsNotTakenTwice(t *testing.T) {
 		t.Fatalf("expected NOT_UNIQUE with %q, got %v", want, problem)
 	}
 	anonymous.refused(t, srv, http.StatusConflict, "NOT_UNIQUE", "POST", "/api/Contact", `{"id":"c-2","badge":"1000000"}`, "badge:NOT_UNIQUE")
-	// Of another tenant too, as for a key.
+	// Of another tenant too, in a model that has none.
 	alpha.refused(t, srv, http.StatusConflict, "NOT_UNIQUE", "POST", "/api/Contact", `{"email":"a@example.com"}`, "email:NOT_UNIQUE")
 	if list := anonymous.record(t, srv, http.StatusOK, "GET", "/api/Contact", ""); list["Total"] != 1.0 {
 		t.Fatalf("a refused record was stored: %v", list)
@@ -52,6 +52,29 @@ func TestAUniqueFieldIsNotTakenTwice(t *testing.T) {
 	// The value is free again when the record that held it is gone.
 	anonymous.record(t, srv, http.StatusNoContent, "DELETE", "/api/Contact/c-1", "")
 	anonymous.record(t, srv, http.StatusCreated, "POST", "/api/Contact", `{"id":"c-2","email":"a@example.com"}`)
+}
+
+func TestTwoTenantsMayHaveTheSameUniqueValue(t *testing.T) {
+	doc := document(t, contactModel)
+	doc.Multitenancy = map[string]any{"strategy": "discriminator", "field": "orgId"}
+	store := server.NewMemoryStoreFor(doc)
+	ctx := context.Background()
+	create := func(id, email, tenant string) error {
+		_, err := store.Create(ctx, "Contact", map[string]any{"id": id, "email": email}, tenant)
+		return err
+	}
+	for _, err := range []error{create("1", "a@x.org", "A"), create("2", "a@x.org", "B"), create("3", "b@x.org", "B")} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	var taken *ports.NotUniqueError
+	if err := create("4", "a@x.org", "B"); !errors.As(err, &taken) || taken.Field != "email" {
+		t.Fatalf("expected email to be taken within the tenant, got %v", err)
+	}
+	if _, err := store.Update(ctx, "Contact", "3", map[string]any{"email": "a@x.org"}, "B"); !errors.As(err, &taken) {
+		t.Fatalf("expected an update to be refused too, got %v", err)
+	}
 }
 
 func TestAnUpdateDoesNotTakeAUniqueValue(t *testing.T) {

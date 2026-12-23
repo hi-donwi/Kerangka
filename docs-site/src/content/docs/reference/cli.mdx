@@ -47,6 +47,11 @@ npx kerangka emit openapi app.kerangka.json -o build/openapi.json --include-oper
 | `db diff <old> <new>` | Generate plain SQL migration |
 | `compose <file>` | Generate Docker Compose infrastructure |
 
+`db diff` compares two versions of a model: columns, enum values, `min` and `max`, `unique`, references,
+defaults and indexes. `--phase expand` writes what the new version of the application needs before it starts, and
+`--phase contract` what can only follow once the old one has gone. SQLite cannot change the constraints of
+a table that exists, so `db diff --dialect sqlite` refuses such a change.
+
 ## Development
 
 | Command | Purpose |

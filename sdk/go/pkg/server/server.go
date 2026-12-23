@@ -500,8 +500,9 @@ func writeProblem(w http.ResponseWriter, status int, code, title, detail string,
 // store knows the model (NewMemoryStoreFor, New), and `id` until then. `id` is that text as well,
 // unless the entity has a field of that name which is not its key.
 //
-// Once it knows the model, it also refuses a second record with the value of a `unique` field. Two
-// that it held before then stay, and either can be updated as long as it keeps the value.
+// Once it knows the model, it also refuses a second record with the value of a `unique` field, within
+// a tenant when the model has multitenancy. Two that it held before then stay, and either can be
+// updated as long as it keeps the value.
 type MemoryStore struct {
 	mu   sync.RWMutex
 	data map[string]map[string]storedRecord // entity -> id -> record
@@ -510,6 +511,7 @@ type MemoryStore struct {
 	generated map[string]int
 	entities  map[string]kir.Entity
 	unique    map[string][]string // entity -> its `unique` fields but the key, in order
+	perTenant bool                // whether a value is unique within a tenant
 }
 
 type storedRecord struct {
@@ -543,6 +545,7 @@ func (m *MemoryStore) keepKeysOf(doc *kir.Document) {
 	defer m.mu.Unlock()
 
 	m.entities = doc.Entities
+	m.perTenant = doc.Multitenancy != nil
 	m.unique = make(map[string][]string)
 	for entityName, entity := range doc.Entities {
 		for name, raw := range entity.Fields {
@@ -636,7 +639,7 @@ func (m *MemoryStore) Create(ctx context.Context, entityName string, record map[
 	if _, taken := records[id]; taken {
 		return nil, ports.ErrNotUnique
 	}
-	if err := m.checkUnique(entityName, id, values, nil); err != nil {
+	if err := m.checkUnique(entityName, id, tenantID, values, nil); err != nil {
 		return nil, err
 	}
 
@@ -678,9 +681,9 @@ func randomUUID() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
 
-// checkUnique refuses values that hold what another record has in a `unique` field. before is the
-// record that an update changes: a value it already holds is not checked again.
-func (m *MemoryStore) checkUnique(entityName, id string, values, before map[string]any) error {
+// checkUnique refuses values that hold what another record of the tenant has in a `unique` field.
+// before is the record that an update changes: a value it already holds is not checked again.
+func (m *MemoryStore) checkUnique(entityName, id, tenantID string, values, before map[string]any) error {
 	for _, field := range m.unique[entityName] {
 		value, ok := uniqueText(values[field])
 		if !ok {
@@ -690,6 +693,9 @@ func (m *MemoryStore) checkUnique(entityName, id string, values, before map[stri
 			continue
 		}
 		for other, record := range m.data[entityName] {
+			if m.perTenant && !record.reachableFrom(tenantID) {
+				continue
+			}
 			if held, ok := uniqueText(record.values[field]); ok && held == value && other != id {
 				return &ports.NotUniqueError{Field: field}
 			}
@@ -724,7 +730,7 @@ func (m *MemoryStore) Update(ctx context.Context, entityName string, id string, 
 			return nil, errKeyChanged
 		}
 	}
-	if err := m.checkUnique(entityName, id, patch, record.values); err != nil {
+	if err := m.checkUnique(entityName, id, record.tenantID, patch, record.values); err != nil {
 		return nil, err
 	}
 	for k, v := range patch {
