@@ -22,13 +22,22 @@ We maintain the specification, compiler, CLI, Tier 1 engines, and conformance su
 - Requires multi-language build tooling in CI (npm, Maven, poetry, pub, go).
 
 ### Neutral
-- Individual engine patch versions may vary, but minor versions always match the specification release.
+- Individual engine patch versions may vary, but the packages and SDKs of one release share a minor version.
 
 ## Alternatives Considered
 
 | Option | Why rejected |
 |---|---|
 | One repository per language | Creates coordination friction, stale engines, and broken conformance tests. |
+
+## Amendment: the packages may be ahead of the specification (2026-12-23)
+
+This record said that the minor version always matches the specification release. Semantic
+versioning asks for a new minor version when a `0.x` package changes behavior, and most such
+changes bring an engine or a server to what specification 0.1 already says. The packages are
+therefore 0.2.0 while the specification stays at 0.1, and a model still starts with
+`"kerangka": "0.1"`. A new minor version of the specification still needs a new minor version of
+the packages.
 
 ## Follow-up
 

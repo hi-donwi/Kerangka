@@ -1,6 +1,6 @@
 {
   "name": "@kerangka/session-postgres",
-  "version": "0.1.11",
+  "version": "0.2.0",
   "description": "Optional node-postgres executor for Kerangka durable sessions",
   "type": "module",
   "main": "./dist/index.js",
@@ -16,7 +16,7 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "@kerangka/server": "0.1.11",
+    "@kerangka/server": "0.2.0",
     "pg": "^8.13.1"
   },
   "devDependencies": {
