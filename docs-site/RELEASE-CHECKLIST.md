@@ -9,7 +9,7 @@ publishing; the publish step itself waits for the C3 review.
 |---|---|---|
 | C1 | Docs shell, first-model tutorial, sample contract | awaiting owner review |
 | C2 | Live execution required: disposable workers, bounded inputs/output, no host I/O, source-only fallback | awaiting owner review |
-| C3 | Pre-publication review: attribution, security limitations, versioned paths, artifact | awaiting owner review |
+| C3 | Pre-publication review: attribution, security limitations, versioned paths, artifact | approved for v0.2.0 on 2026-12-23 |
 
 ## Checks before a release
 
