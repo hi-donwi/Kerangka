@@ -20,12 +20,12 @@ import { Engine } from "@kerangka/engine-ts";
  * engine is IR-only by design (ADR-0005) and depends on nothing but `@kerangka/k1`, so
  * importing the compiler into `engine-ts` would be a dependency the package does not have.
  */
-const ticketDoc = (transition: Record<string, unknown>) => ({
+const ticketDoc = (transition: Record<string, unknown>, fields: Record<string, string> = {}) => ({
   kerangka: "0.1",
   app: "timer-test",
   entities: {
     Ticket: {
-      fields: { id: "string!", status: "enum(open, in_progress, resolved) = open" },
+      fields: { id: "string!", status: "enum(open, in_progress, resolved) = open", ...fields },
       workflow: {
         field: "status",
         states: ["open", "in_progress", "resolved"],
@@ -57,7 +57,7 @@ describe("a compiled model keeps what the engine reads", () => {
     expect(duration.entities.Ticket.workflow?.transitions.autoResolve.timer).toBe("PT1H");
 
     const trigger = compile(
-      JSON.stringify(ticketDoc({ from: "in_progress", to: "resolved", timer: { at: "dueAt" } }))
+      JSON.stringify(ticketDoc({ from: "in_progress", to: "resolved", timer: { at: "dueAt" } }, { dueAt: "datetime" }))
     );
     expect(trigger.entities.Ticket.workflow?.transitions.autoResolve.timer).toEqual({ at: "dueAt" });
   });

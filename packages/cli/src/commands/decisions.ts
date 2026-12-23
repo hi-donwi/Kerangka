@@ -13,8 +13,11 @@ export interface DecisionExportOptions {
 
 export interface DecisionImportOptions {
   into: string;
-  hitPolicy?: "first" | "unique" | "collect" | "priority";
+  /** `first`, `unique` or `collect`. */
+  hitPolicy?: string;
 }
+
+const HIT_POLICIES = ["first", "unique", "collect"];
 
 function escapeCsvCell(val: unknown): string {
   if (val === undefined || val === null) return "";
@@ -120,6 +123,11 @@ export function decisionsImportCommand(
     return false;
   }
 
+  if (options.hitPolicy !== undefined && !HIT_POLICIES.includes(options.hitPolicy)) {
+    console.error(`Error: '${options.hitPolicy}' is not a hit policy. Use one of: ${HIT_POLICIES.join(", ")}.`);
+    return false;
+  }
+
   const csvPath = resolve(process.cwd(), csvFilePath);
   if (!existsSync(csvPath)) {
     console.error(`Error: CSV file '${csvPath}' does not exist.`);
@@ -189,7 +197,12 @@ export function decisionsImportCommand(
     doc.decisions = {};
   }
 
-  const existingTable = doc.decisions[tableName] || {};
+  // The rows of a versioned table are chosen by date, so rules beside its versions would never be read.
+  const { rows: _replaced, ...existingTable } = doc.decisions[tableName] || {};
+  if (existingTable.versions) {
+    console.error(`Error: '${tableName}' has versions. Write the new rows as a version of the table in '${docPath}'.`);
+    return false;
+  }
   doc.decisions[tableName] = {
     ...existingTable,
     hitPolicy: options.hitPolicy || existingTable.hitPolicy || "first",

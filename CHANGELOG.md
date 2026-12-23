@@ -33,6 +33,23 @@ All notable changes to this project are documented here. The format follows
 - A migration for SQLite that drops a reference drops its index first. SQLite refused it.
 - `PostgresStore.initSchema` can run on several servers at once. One of them failed when they started
   together on an empty database.
+- **What a model asks for is done or refused, and no longer passed over.** `kerangka check` now reports a
+  timer, a task or a transition whose duration is none (`"3 days"` for `"P3D"`), a timer at a field the
+  entity does not have, an `onOverdue` or an `action` that names no operation, a schedule without a cron
+  expression that comes round, a decision table with a hit policy, a key or a column that does not exist,
+  and a `readFilter` that is not written as text. Each of them compiled before and then did nothing, so a
+  model with such a mistake has to be corrected before it compiles. The engine refuses the same in a model
+  that was not compiled, with `TIMER_INVALID`, `STATEMENT_UNKNOWN` or `READ_FILTER_NOT_COMPILED`.
+- An operation is refused when a cell of it asks a decision table that does not decide. The text of the
+  call, `tierOf(total)`, was stored in the field.
+- A decision table with the hit policy `collect` answers an expression with a list. It was no value at all.
+- A decision table with periods, asked by an expression, decides with the `now` of the operation. It used
+  the time of the clock. `Engine.compute` takes a `now` too.
+- A timer statement can wait for the moment a field holds: `{ "timer": { "at": "sendAt" } }`. It did nothing.
+- The `schedules` of a context are part of the compiled model. They were left out.
+- `kerangka decisions import` refuses a hit policy that does not exist, and a table whose versions would hide
+  the imported rules.
+- The Rust engine does the same for cells, timer statements, and tables with periods.
 
 ## [0.2.0] - 2026-12-23
 

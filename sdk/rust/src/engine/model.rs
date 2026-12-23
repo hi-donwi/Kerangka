@@ -550,33 +550,40 @@ impl Workflow {
     }
 }
 
-impl Transition {
-    fn read(part: Part<'_>) -> Read<Self> {
-        let from = part.get("from").map(|from| match from.value {
-            Value::List(states) => states.clone(),
-            state => vec![state.clone()],
-        });
+impl Timer {
+    /// The timer of a transition or a statement: `after`, or `timer` as a duration, as
+    /// `{ "after": <duration> }` or as `{ "at": <field> }`.
+    pub(crate) fn read(part: &Part<'_>) -> Read<Option<Self>> {
         let timer = part.get("timer");
         let after = part.get("after").or_else(|| match &timer {
             Some(timer) if timer.value.as_str().is_some() => Some(timer.clone()),
             Some(timer) => timer.get("after"),
             None => None,
         });
+        if let Some(after) = after {
+            return after.duration().map(Timer::After).map(Some);
+        }
+        let Some(timer) = timer else {
+            return Ok(None);
+        };
+        let field = timer.text_of("at")?;
+        let field = field.ok_or_else(|| timer.invalid("has neither 'after' nor 'at'"))?;
+        Ok(Some(Timer::At(field)))
+    }
+}
+
+impl Transition {
+    fn read(part: Part<'_>) -> Read<Self> {
+        let from = part.get("from").map(|from| match from.value {
+            Value::List(states) => states.clone(),
+            state => vec![state.clone()],
+        });
         Ok(Transition {
             label: part.text_of("label")?,
             from: from.unwrap_or_default(),
             to: part.text_of("to")?,
             gate: Gate::read(&part)?,
-            timer: match (after, timer) {
-                (Some(after), _) => Some(Timer::After(after.duration()?)),
-                (None, Some(timer)) => {
-                    let field = timer.text_of("at")?;
-                    Some(Timer::At(field.ok_or_else(|| {
-                        timer.invalid("has neither 'after' nor 'at'")
-                    })?))
-                }
-                (None, None) => None,
-            },
+            timer: Timer::read(&part)?,
             statements: Statement::read_all(&part, "then")?,
             emits: part.items("emit", Emit::read)?,
         })

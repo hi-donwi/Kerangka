@@ -40,6 +40,9 @@ export interface Diagnostic {
 | `COMPUTED_CYCLE` | Circular dependency between computed fields |
 | `EXPRESSION_TOO_DEEP` | Expression AST tree exceeds maximum depth (limit: 64) |
 | `EXPRESSION_ERROR` | Expression violates AST node count limit or syntax rules |
+| `DECISION_INVALID` | A decision table has a hit policy, a key or a cell that no engine reads |
+| `SCHEDULE_INVALID` | A schedule has no cron expression that comes round, or names nothing to run |
+| `UNKNOWN_TRANSITION` | The `onOverdue` of a task names no transition of its entity |
 
 ### 3.2 Field and Record Validation
 | Error Code | Meaning |
@@ -68,6 +71,11 @@ export interface Diagnostic {
 | `UNKNOWN_ENTITY` | The model has no such entity |
 | `UNKNOWN_OPERATION` | The entity has no such transition or action |
 | `UNKNOWN_ACTION` | The same, answered by an HTTP server with 404 |
+| `STATEMENT_UNKNOWN` | A statement is not in the vocabulary of `cells.md` |
+| `TIMER_INVALID` | A timer has no duration and no field to go off at, or one that holds no date (also reported at compile time) |
+| `DECISION_NO_MATCH` | A decision table that the operation asks matched no row |
+| `UNIQUE_VIOLATION` | More than one row matched in a decision table that allows one |
+| `DECISION_TOO_DEEP` | Decision tables ask one another more than 16 deep |
 | `INPUT_INVALID` | Action payload does not satisfy input schema |
 | `GUARD_FAILED` | Action `when` predicate evaluated to `false` or `null`, or cannot be evaluated |
 | `GUARD_UNSUPPORTED` | The engine cannot evaluate the `when` predicate, such as source text in a model that was not compiled; an HTTP server answers 501 |

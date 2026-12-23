@@ -4,7 +4,7 @@ use super::cell::Cell;
 use super::model::{Part, Periods, Version};
 use super::{Engine, Refusal, Tables};
 use crate::decimal::Numeric;
-use crate::error::ModelError;
+use crate::error::{EvalError, ModelError};
 use crate::eval::{holds, Scope};
 use crate::expr::Expr;
 use crate::value::{Map, Value};
@@ -269,20 +269,17 @@ impl Decision {
     }
 
     /// What the table answers: an object of its outputs, or a list of them for `collect`.
-    ///
-    /// `now` chooses between the periods of a table that names no field for its effective date.
     pub(crate) fn decide(
         &self,
         name: &str,
         input: &Value,
-        now: Option<&str>,
         tables: &Tables<'_>,
     ) -> Result<Value, Refusal> {
         let mut answers = Vec::new();
-        for row in self.rows.applicable(input, now)? {
+        for row in self.rows.applicable(input, tables.now)? {
             let passes = |(test, name): (&Test, &String)| test.passes(input.get(name), input);
             if row.tests.iter().zip(&self.inputs).all(passes) {
-                answers.push(row.answer(input, tables));
+                answers.push(row.answer(input, tables)?);
                 if self.policy == Policy::First {
                     break;
                 }
@@ -318,7 +315,7 @@ impl Decision {
             .iter()
             .map(|name| (name.clone(), args.next().unwrap_or_default()))
             .collect();
-        let answer = self.decide(name, &Value::Map(input), None, tables)?;
+        let answer = self.decide(name, &Value::Map(input), tables)?;
         let [output] = self.outputs.as_slice() else {
             return Ok(answer);
         };
@@ -335,7 +332,7 @@ impl Decision {
 }
 
 impl Row {
-    fn answer(&self, input: &Value, tables: &Tables<'_>) -> Value {
+    fn answer(&self, input: &Value, tables: &Tables<'_>) -> Result<Value, EvalError> {
         let output = |(name, cell): &(String, Cell)| {
             let given = input.get(name);
             let names = [("cell", given), ("value", given)];
@@ -346,9 +343,10 @@ impl Row {
                 functions: Some(tables),
                 ..Scope::default()
             };
-            (name.clone(), cell.resolve(&scope))
+            Ok((name.clone(), cell.resolve(&scope)?))
         };
-        Value::Map(self.outputs.iter().map(output).collect())
+        let outputs = self.outputs.iter().map(output);
+        Ok(Value::Map(outputs.collect::<Result<_, EvalError>>()?))
     }
 }
 

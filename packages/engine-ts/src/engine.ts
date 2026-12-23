@@ -205,9 +205,15 @@ export class DecisionError extends K1EvaluationError {}
 const mismatch = (expected: string): ValueProblem => ({ code: "TYPE_MISMATCH", expected });
 const badFormat = (expected: string): ValueProblem => ({ code: "INVALID_FORMAT", expected });
 
+/** How many decision tables may ask one another before the answer is given up. */
+const MAX_TABLES = 16;
+
 export class Engine {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   readonly ir: any;
+
+  /** How many decision tables led to the one that is being asked. */
+  private tablesAsked = 0;
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   constructor(ir: any) {
@@ -384,7 +390,10 @@ export class Engine {
     try {
       const value = evaluate(node, this.evalContext({ record, data: record, ...extra }));
       return value === null ? original : value;
-    } catch {
+    } catch (err) {
+      // A table that does not decide refuses the operation, as it does in a computed field. The text
+      // of the call is no answer of it.
+      if (err instanceof DecisionError) throw err;
       return original;
     }
   }
@@ -427,11 +436,11 @@ export class Engine {
    * Model-level functions callable from a K1 expression. Decision tables are the
    * built-in case (PLAN.md §5.8): `compute: "approverRouting(days)"`.
    */
-  private decisionFunctions(): Record<string, (args: unknown[]) => unknown> {
+  private decisionFunctions(now?: string | Date): Record<string, (args: unknown[]) => unknown> {
     const tables = (this.ir.decisions ?? {}) as Record<string, DecisionTableDef>;
     const fns: Record<string, (args: unknown[]) => unknown> = {};
     for (const name of Object.keys(tables)) {
-      fns[name] = (args: unknown[]) => this.callDecision(name, args);
+      fns[name] = (args: unknown[]) => this.callDecision(name, args, now);
     }
     return fns;
   }
@@ -446,11 +455,13 @@ export class Engine {
     outputs: Record<string, unknown>,
     columns: { name: string; type?: string }[],
     input: Record<string, unknown>,
+    now?: string | Date,
   ): Record<string, unknown> {
     const out: Record<string, unknown> = {};
     for (const col of columns) {
       const coerced = this.coerceCell(outputs[col.name], col.type);
       out[col.name] = this.resolveCell(coerced, input, {
+        now,
         ...input,
         cell: input[col.name],
         value: input[col.name],
@@ -464,10 +475,13 @@ export class Engine {
     return out;
   }
 
-  private callDecision(name: string, args: unknown[]): unknown {
+  private callDecision(name: string, args: unknown[], now?: string | Date): unknown {
     const table = (this.ir.decisions ?? {})[name] as DecisionTableDef | undefined;
     if (!table) {
       throw new DecisionError(`Unknown decision table '${name}'`, "DECISION_UNKNOWN");
+    }
+    if (this.tablesAsked >= MAX_TABLES) {
+      throw new DecisionError(`Decision table '${name}' asks itself for its answer`, "DECISION_TOO_DEEP");
     }
 
     // Inputs arrive positionally and are bound in declared order (PLAN.md §5.8).
@@ -476,7 +490,13 @@ export class Engine {
       input[col.name] = args[index] ?? null;
     });
 
-    const result = this.decide(name, input);
+    this.tablesAsked += 1;
+    let result: DecisionResult;
+    try {
+      result = this.decide(name, input, now);
+    } finally {
+      this.tablesAsked -= 1;
+    }
     if (!result.matched || !result.outputs) {
       const code = result.code ?? "DECISION_NO_MATCH";
       throw new DecisionError(
@@ -485,12 +505,10 @@ export class Engine {
       );
     }
 
-    const outputs = result.outputs as Record<string, unknown>;
-    const names = table.outputs.map((out) => out.name);
-    if (names.length === 1) {
-      return outputs[names[0]!];
-    }
-    return outputs;
+    // The one output of a table, or an object of several. A table that collects answers with a list.
+    const [only, ...others] = table.outputs.map((out) => out.name);
+    const answer = (outputs: Record<string, unknown>): unknown => (others.length === 0 ? outputs[only!] : outputs);
+    return Array.isArray(result.outputs) ? result.outputs.map(answer) : answer(result.outputs);
   }
 
   /** Evaluation context with the model's decision tables bound as functions. */
@@ -569,7 +587,7 @@ export class Engine {
   }
 
   private evalContext(base: Record<string, unknown>): Record<string, unknown> {
-    return { ...base, functions: this.decisionFunctions() };
+    return { ...base, functions: this.decisionFunctions(base.now as string | Date | undefined) };
   }
 
   // ---------------------------------------------------------------------------
@@ -866,11 +884,16 @@ export class Engine {
     return withoutDecimals(result);
   }
 
-  compute(entityName: string, record: Record<string, unknown>): Record<string, unknown> {
-    return withoutDecimals(this.exactlyComputed(entityName, record));
+  /** The record with its computed fields. `now` is the moment they are computed at, the clock's by default. */
+  compute(entityName: string, record: Record<string, unknown>, now?: string | Date): Record<string, unknown> {
+    return withoutDecimals(this.exactlyComputed(entityName, record, now));
   }
 
-  private exactlyComputed(entityName: string, record: Record<string, unknown>): Record<string, unknown> {
+  private exactlyComputed(
+    entityName: string,
+    record: Record<string, unknown>,
+    now?: string | Date
+  ): Record<string, unknown> {
     const entity = this.ir.entities?.[entityName];
     if (!entity) return { ...record };
 
@@ -883,7 +906,7 @@ export class Engine {
         try {
           const val = evaluate(
             f.compute as ExprNode,
-            this.evalContext({ record: result, data: result }),
+            this.evalContext({ record: result, data: result, now }),
           );
           result[fieldName] = heldBy(f, val);
         } catch (err) {
@@ -1138,7 +1161,7 @@ export class Engine {
 
         if (check && typeof check === "object") {
           try {
-            const passed = Boolean(evaluate(check as ExprNode, this.evalContext({ record, data: record })));
+            const passed = Boolean(evaluate(check as ExprNode, this.evalContext({ record, data: record, now })));
             if (!passed) {
               errors.push({
                 id: rule.id,
@@ -1164,7 +1187,7 @@ export class Engine {
       for (const inv of entity.invariants) {
         if (inv.assert && typeof inv.assert === "object") {
           try {
-            const passed = Boolean(evaluate(inv.assert as ExprNode, this.evalContext({ record, data: record })));
+            const passed = Boolean(evaluate(inv.assert as ExprNode, this.evalContext({ record, data: record, now })));
             if (!passed) {
               errors.push({
                 id: inv.id,
@@ -1251,7 +1274,7 @@ export class Engine {
         ? (typeof options.now === "string" ? options.now : options.now.toISOString())
         : new Date().toISOString();
       try {
-        const workingRecord = this.exactlyComputed(entityName, record);
+        const workingRecord = this.exactlyComputed(entityName, record, nowIso);
         const passed = Boolean(
           evaluate(
             opDef.when as ExprNode,
@@ -1342,7 +1365,9 @@ export class Engine {
     try {
       return this.planned(args);
     } catch (err) {
-      if (err instanceof DecisionError) return { ok: false, error: err.message, code: err.code };
+      if (err instanceof DecisionError || err instanceof TimerError) {
+        return { ok: false, error: err.message, code: err.code };
+      }
       throw err;
     }
   }
@@ -1361,14 +1386,13 @@ export class Engine {
 
     const entity = this.ir.entities?.[entityName];
     const isTransition = Boolean(entity.workflow?.transitions?.[opName]);
-    const workingRecord = this.exactlyComputed(entityName, record);
-    const nextRecord: Record<string, unknown> = { ...workingRecord };
-    const events: CloudEvent[] = [];
-    const effects: Effect[] = [];
-
     const nowIso = options.now
       ? (typeof options.now === "string" ? options.now : options.now.toISOString())
       : new Date().toISOString();
+    const workingRecord = this.exactlyComputed(entityName, record, nowIso);
+    const nextRecord: Record<string, unknown> = { ...workingRecord };
+    const events: CloudEvent[] = [];
+    const effects: Effect[] = [];
 
     if (isTransition) {
       const transition = entity.workflow.transitions[opName];
@@ -1412,22 +1436,17 @@ export class Engine {
       // 2. Entering toState: schedule timers for toState (PLAN.md §5.9)
       if (toState && entity.workflow) {
         if (entity.workflow.tasks) {
-          for (const [, taskDef] of Object.entries(entity.workflow.tasks)) {
+          for (const [taskName, taskDef] of Object.entries(entity.workflow.tasks)) {
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             const task = taskDef as any;
             if (task.state === toState && task.due && task.onOverdue) {
-              try {
-                const triggerAt = addDuration(nowIso, String(task.due));
-                effects.push({
-                  type: "timer",
-                  at: triggerAt,
-                  action: `${entityName}.${task.onOverdue}`,
-                  target: recordId,
-                  payload: { entity: entityName, id: recordId, transition: task.onOverdue },
-                });
-              } catch {
-                // Ignore duration parse errors gracefully
-              }
+              effects.push({
+                type: "timer",
+                at: timerAt({ after: task.due }, nextRecord, nowIso, taskName)!,
+                action: `${entityName}.${task.onOverdue}`,
+                target: recordId,
+                payload: { entity: entityName, id: recordId, transition: task.onOverdue },
+              });
             }
           }
         }
@@ -1437,26 +1456,7 @@ export class Engine {
             const t = tDef as any;
             const matchesTo = t.from === toState || (Array.isArray(t.from) && t.from.includes(toState));
             if (matchesTo && (t.after || t.timer)) {
-              let triggerAt: string | undefined;
-              const durStr = t.after ?? (typeof t.timer === "string" ? t.timer : t.timer?.after);
-              if (durStr) {
-                try {
-                  triggerAt = addDuration(nowIso, String(durStr));
-                } catch {
-                  // Ignore
-                }
-              } else if (t.timer?.at) {
-                // `at` names the field that holds the moment. An empty one asks for no timer.
-                const moment = nextRecord[t.timer.at];
-                if (moment) {
-                  const at = parseInstant(String(moment));
-                  if (!at) {
-                    return { ok: false, error: `'${t.timer.at}' of '${tName}' holds no date`, code: "TIMER_INVALID" };
-                  }
-                  triggerAt = at.toISOString();
-                }
-              }
-
+              const triggerAt = timerAt(t.after ? { after: t.after } : t.timer, nextRecord, nowIso, tName);
               if (triggerAt) {
                 effects.push({
                   type: "timer",
@@ -1536,14 +1536,14 @@ export class Engine {
       }
     }
 
-    const projectedRecord = this.exactlyComputed(entityName, nextRecord);
+    const projectedRecord = this.exactlyComputed(entityName, nextRecord, nowIso);
     const fieldErr = this.changedFieldError(entityName, record, projectedRecord);
     if (fieldErr) {
       return { ok: false, error: fieldErr.message, code: fieldErr.code };
     }
 
     // Validate Invariants. One that cannot be evaluated has not been shown to hold (ADR-0008).
-    const validation = this.validate(entityName, projectedRecord);
+    const validation = this.validate(entityName, projectedRecord, nowIso);
     const invariantErr = validation.errors.find(
       (e) => e.code === "INVARIANT_FAILED" || e.code === "INVARIANT_EVALUATION_ERROR"
     );
@@ -1608,7 +1608,9 @@ export class Engine {
     }
 
     for (const raw of statements) {
-      if (!raw || typeof raw !== "object") continue;
+      if (!isPlainRecord(raw)) {
+        return { ok: false, error: `A statement must be an object, not ${JSON.stringify(raw)}`, code: "STATEMENT_UNKNOWN" };
+      }
       const statement = raw as Record<string, unknown>;
       const cellScope = { input: ctx.input, actor: ctx.actor, now: ctx.nowIso };
 
@@ -1719,17 +1721,9 @@ export class Engine {
       }
 
       if (statement.timer || statement.after) {
-        const dur =
-          statement.after ??
-          (typeof statement.timer === "string" ? statement.timer : (statement.timer as { after?: string })?.after);
         const act = (statement.action as string) ?? `${ctx.entityName}.${ctx.opName}`;
-        if (dur) {
-          let at: string;
-          try {
-            at = addDuration(ctx.nowIso, String(dur));
-          } catch {
-            return { ok: false, error: `'${String(dur)}' is not a duration`, code: "TIMER_INVALID" };
-          }
+        const at = timerAt(statement.after ? { after: statement.after } : statement.timer, ctx.record, ctx.nowIso, ctx.opName);
+        if (at) {
           ctx.effects.push({
             type: "timer",
             at,
@@ -1780,7 +1774,7 @@ export class Engine {
       values[k] = this.resolveCell(v, ctx.record, { input: ctx.input, actor: ctx.actor, now: ctx.nowIso });
     }
 
-    const projected = this.compute(entityName, values);
+    const projected = this.compute(entityName, values, ctx.nowIso);
     const validation = this.validate(entityName, projected, ctx.nowIso);
     const first = validation.errors[0];
     if (first) {
@@ -2119,7 +2113,14 @@ export class Engine {
           `be ignored. This is a compiler bypass, not a model error.`,
       };
     }
-    if (Array.isArray(declared)) {
+    if (declared !== undefined && declared !== null && !Array.isArray(declared)) {
+      return {
+        allowed: false,
+        code: "READ_FILTER_NOT_COMPILED",
+        reason: `The readFilter on '${entityName}' is not a compiled predicate, so it would be ignored.`,
+      };
+    }
+    if (declared) {
       conditions.push(declared as unknown as ExprNode);
     }
 
@@ -2535,9 +2536,13 @@ export class Engine {
       }
 
       if (ruleMatched) {
-        matchingOutputs.push(
-          this.resolveDecisionOutputs(rule.outputs, table.outputs ?? [], input),
-        );
+        try {
+          matchingOutputs.push(this.resolveDecisionOutputs(rule.outputs, table.outputs ?? [], input, now));
+        } catch (err) {
+          // A cell that asks another table, which does not decide.
+          if (!(err instanceof DecisionError)) throw err;
+          return { matched: false, hitCount: 0, error: err.message, code: err.code };
+        }
         if (hitPolicy === "first") {
           break;
         }
@@ -2783,6 +2788,32 @@ export class Engine {
 
     return { passed: true, actual };
   }
+}
+
+/** A timer that asks for no moment there is. It refuses the operation, as a table that does not decide does. */
+class TimerError extends Error {
+  readonly code = "TIMER_INVALID";
+}
+
+/**
+ * When a timer goes off: a duration from now, or the moment a field of the record holds, as `at` names
+ * it. An empty field asks for no timer.
+ */
+function timerAt(timer: unknown, record: Record<string, unknown>, nowIso: string, name: string): string | undefined {
+  const { after, at } = isPlainRecord(timer) ? timer : { after: timer, at: undefined };
+  if (after) {
+    try {
+      return addDuration(nowIso, String(after));
+    } catch {
+      throw new TimerError(`'${String(after)}' of '${name}' is not a duration`);
+    }
+  }
+  if (typeof at !== "string") throw new TimerError(`The timer of '${name}' has neither 'after' nor 'at'`);
+  const moment = record[at];
+  if (!moment) return undefined;
+  const instant = parseInstant(moment instanceof Date ? moment : String(moment));
+  if (!instant) throw new TimerError(`'${at}' of '${name}' holds no date`);
+  return instant.toISOString();
 }
 
 /** One period as the engine reads it: a rule's check, or a table's rows. */

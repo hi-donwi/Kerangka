@@ -58,6 +58,23 @@ describe("Kerangka CLI Decisions Command (CSV Import & Export)", () => {
     expect(lines[4]).toBe("-,-,0");
   });
 
+  it("refuses a hit policy no engine has, and rules that the versions of a table would hide", () => {
+    const docPath = path.resolve(tmpDir, "versioned-app.kerangka.json");
+    const doc = JSON.stringify({
+      kerangka: "0.1",
+      app: "versioned",
+      entities: {},
+      decisions: { rate: { inputs: [], outputs: [], versions: [{ validFrom: "2026-01-01", rows: [] }] } },
+    });
+    fs.writeFileSync(docPath, doc);
+    const csvPath = path.resolve(tmpDir, "rate.csv");
+    fs.writeFileSync(csvPath, "in:amount,out:rate\n-,5");
+
+    expect(decisionsImportCommand("other", csvPath, { into: docPath, hitPolicy: "priority" })).toBe(false);
+    expect(decisionsImportCommand("rate", csvPath, { into: docPath })).toBe(false);
+    expect(fs.readFileSync(docPath, "utf8")).toBe(doc);
+  });
+
   it("imports decision table from CSV and executes correctly in Engine", () => {
     const docPath = path.resolve(tmpDir, "imported-app.kerangka.json");
     fs.writeFileSync(

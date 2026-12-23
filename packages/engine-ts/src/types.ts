@@ -175,7 +175,7 @@ export interface QueryPlan {
   params?: Record<string, unknown>;
 }
 
-export type DecisionHitPolicy = "first" | "unique" | "collect" | "priority";
+export type DecisionHitPolicy = "first" | "unique" | "collect";
 
 export interface DecisionRule {
   id?: string;

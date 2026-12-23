@@ -1,6 +1,7 @@
 //! Cells (`spec/semantics/cells.md`): a value that a model writes down, which is an expression when it
 //! reads as one, and what is written when it does not or when it comes to nothing.
 
+use crate::error::EvalError;
 use crate::eval::{evaluate, Scope};
 use crate::expr::{is_name_start, Expr, Segment};
 use crate::parser::parse;
@@ -45,23 +46,26 @@ impl Cell {
         })
     }
 
-    pub(crate) fn resolve(&self, scope: &Scope<'_>) -> Value {
-        match self {
+    /// The value of the cell. The only error is a decision table that does not decide: what is written
+    /// stands in for any other expression that comes to nothing, and never for that answer.
+    pub(crate) fn resolve(&self, scope: &Scope<'_>) -> Result<Value, EvalError> {
+        Ok(match self {
             Cell::Literal(value) => value.clone(),
             Cell::Computed { expr, written } => match evaluate(expr, scope) {
                 Ok(value) if !value.is_null() => value.into_owned(),
+                Err(error) if error.undecided => return Err(error),
                 _ => written.clone(),
             },
             Cell::List(cells) => {
-                Value::List(cells.iter().map(|cell| cell.resolve(scope)).collect())
+                let items = cells.iter().map(|cell| cell.resolve(scope));
+                Value::List(items.collect::<Result<_, _>>()?)
             }
-            Cell::Map(cells) => Value::Map(
-                cells
-                    .iter()
-                    .map(|(name, cell)| (name.clone(), cell.resolve(scope)))
-                    .collect(),
-            ),
-        }
+            Cell::Map(cells) => {
+                let entry =
+                    |(name, cell): &(String, Cell)| Ok((name.clone(), cell.resolve(scope)?));
+                Value::Map(cells.iter().map(entry).collect::<Result<_, EvalError>>()?)
+            }
+        })
     }
 }
 

@@ -352,9 +352,12 @@
     },
     "decisionTable": {
       "type": "object",
-      "required": ["hitPolicy", "inputs", "outputs", "rows"],
+      "required": ["inputs", "outputs"],
+      "anyOf": [{ "required": ["rows"] }, { "required": ["rules"] }, { "required": ["versions"] }],
       "additionalProperties": false,
       "properties": {
+        "name": { "type": "string" },
+        "description": { "type": "string" },
         "hitPolicy": {
           "type": "string",
           "enum": ["first", "unique", "collect"]
@@ -384,17 +387,46 @@
         },
         "rows": {
           "type": "array",
+          "description": "A cell for each column, by its name.",
           "items": { "type": "object" }
+        },
+        "rules": {
+          "type": "array",
+          "description": "The same rows, with the input cells in the order of the columns.",
+          "items": {
+            "type": "object",
+            "required": ["inputs", "outputs"],
+            "properties": {
+              "inputs": { "type": "array" },
+              "outputs": { "type": "object" }
+            }
+          }
+        },
+        "versions": {
+          "type": "array",
+          "description": "The rows of each period, for a table that changes with time.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "validFrom": { "type": "string" },
+              "validTo": { "type": "string" },
+              "rows": { "type": "array", "items": { "type": "object" } },
+              "rules": { "type": "array", "items": { "type": "object" } }
+            }
+          }
         }
       }
     },
     "schedule": {
       "type": "object",
-      "required": ["cron", "action"],
+      "required": ["cron"],
+      "anyOf": [{ "required": ["run"] }, { "required": ["action"] }],
       "additionalProperties": false,
       "properties": {
-        "cron": { "type": "string" },
-        "action": { "type": "string" },
+        "cron": { "type": "string", "description": "Five fields." },
+        "run": { "type": "string", "description": "Entity.operation." },
+        "action": { "type": "string", "description": "An older name of `run`." },
+        "for": { "type": "string", "description": "The records it runs on." },
         "input": { "type": "object" }
       }
     },

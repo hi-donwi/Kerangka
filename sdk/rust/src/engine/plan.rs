@@ -6,6 +6,7 @@ use super::{
     to_record, Actor, Available, CloudEvent, Effect, Engine, Execution, Operation, OperationKind,
     Refusal, Tables,
 };
+use crate::error::EvalError;
 use crate::eval::{holds, Scope};
 use crate::temporal;
 use crate::value::{map_from_json, Map, Value, NULL};
@@ -29,26 +30,27 @@ pub(crate) struct Run<'e> {
 
 impl Run<'_> {
     /// The value of a cell, with the record, the input, the actor and the time in reach.
-    pub(crate) fn resolve(&self, cell: &Cell) -> Value {
+    pub(crate) fn resolve(&self, cell: &Cell) -> Result<Value, EvalError> {
         self.resolve_on(cell, &self.record)
     }
 
-    fn resolve_on(&self, cell: &Cell, record: &Value) -> Value {
+    fn resolve_on(&self, cell: &Cell, record: &Value) -> Result<Value, EvalError> {
         let now = self.now.as_str().into();
         let names = [
             ("input", &self.input),
             ("actor", &self.actor),
             ("now", &now),
         ];
-        cell.resolve(&self.engine.tables().scope(record, &names))
+        cell.resolve(&self.engine.tables(Some(&self.now)).scope(record, &names))
     }
 
     /// Raises an event, whose data is of the record and the time alone.
-    pub(crate) fn emit(&mut self, emit: &Emit) {
+    pub(crate) fn emit(&mut self, emit: &Emit) -> Result<(), EvalError> {
         let now = self.now.as_str().into();
+        let tables = self.engine.tables(Some(&self.now));
         let data = emit
             .data
-            .resolve(&self.engine.tables().scope(&self.record, &[("now", &now)]));
+            .resolve(&tables.scope(&self.record, &[("now", &now)]))?;
         let id = self.record.get("id");
         let event = CloudEvent {
             specversion: "1.0".into(),
@@ -64,6 +66,7 @@ impl Run<'_> {
         };
         self.events.push(event.clone());
         self.effects.push(Effect::Emit { event });
+        Ok(())
     }
 
     /// Cancels what waited for the state that is left, and schedules what waits for the one entered.
@@ -116,20 +119,9 @@ impl Run<'_> {
             timers.push((&task.on_overdue, task.due.after(&self.now)?));
         }
         for (name, timer) in timed(entered) {
-            let at = match timer {
-                Timer::After(duration) => duration.after(&self.now)?,
-                // The field holds the moment, and an empty one asks for no timer.
-                Timer::At(field) if self.record.get(field).is_blank() => continue,
-                Timer::At(field) => {
-                    temporal::normalize(&self.record.get(field).text()).map_err(|_| {
-                        Refusal::new(
-                            "TIMER_INVALID",
-                            format!("'{field}' of '{name}' holds no date"),
-                        )
-                    })?
-                }
-            };
-            timers.push((name, at));
+            if let Some(at) = self.moment_of(timer, name)? {
+                timers.push((name, at));
+            }
         }
         for (name, at) in timers {
             self.effects.push(Effect::Timer {
@@ -140,6 +132,22 @@ impl Run<'_> {
             });
         }
         Ok(())
+    }
+
+    /// When a timer goes off. An empty field asks for no timer.
+    pub(crate) fn moment_of(&self, timer: &Timer, name: &str) -> Result<Option<String>, Refusal> {
+        let field = match timer {
+            Timer::After(duration) => return Ok(Some(duration.after(&self.now)?)),
+            Timer::At(field) => field,
+        };
+        let held = self.record.get(field);
+        if held.is_blank() {
+            return Ok(None);
+        }
+        temporal::normalize(&held.text()).map(Some).map_err(|_| {
+            let message = format!("'{field}' of '{name}' holds no date");
+            Refusal::new("TIMER_INVALID", message)
+        })
     }
 }
 
@@ -208,7 +216,7 @@ impl Engine {
     pub fn run(&self, operation: Operation<'_>) -> Result<Execution, Refusal> {
         let request = self.request(&operation)?;
         self.permitted(&operation, &request)?;
-        let working = self.computed(request.entity, request.record.clone())?;
+        let working = self.computed(request.entity, request.record.clone(), Some(&request.now))?;
         self.guarded(&operation, &request, &working)?;
 
         let Request {
@@ -246,23 +254,24 @@ impl Engine {
                 // Every cell of `run` reads the record as it was before the first of them.
                 let working = run.record.clone();
                 for (field, cell) in &action.run {
-                    let value = run.resolve_on(cell, &working);
+                    let value = run.resolve_on(cell, &working)?;
                     run.record.set(field, value);
                 }
                 run.apply(&action.statements, 0)?;
                 &action.emits
             }
         };
-        emits.iter().for_each(|emit| run.emit(emit));
+        emits.iter().try_for_each(|emit| run.emit(emit))?;
 
         let Run {
             record,
             events,
             mut effects,
+            now,
             ..
         } = run;
-        let after = self.computed(entity, record)?;
-        self.check_changes(entity, &before, &after)?;
+        let after = self.computed(entity, record, Some(&now))?;
+        self.check_changes(entity, &before, &after, &now)?;
         let changed = after
             .as_map()
             .into_iter()
@@ -295,7 +304,7 @@ impl Engine {
         if request.declared.gate().when.is_none() {
             return Ok(());
         }
-        let working = self.computed(request.entity, request.record.clone())?;
+        let working = self.computed(request.entity, request.record.clone(), Some(&request.now))?;
         self.guarded(&operation, &request, &working)
     }
 
@@ -423,7 +432,10 @@ impl Engine {
             ("actor", &request.actor),
             ("now", &now),
         ];
-        match holds(expr, &self.tables().scope(working, &names)) {
+        match holds(
+            expr,
+            &self.tables(Some(&request.now)).scope(working, &names),
+        ) {
             Ok(true) => Ok(()),
             Ok(false) => Err(Refusal::new(
                 "GUARD_FAILED",
@@ -441,7 +453,13 @@ impl Engine {
     ///
     /// A field it left alone is not checked again, so a record that is older than a constraint can
     /// still move through its workflow.
-    fn check_changes(&self, entity: &Entity, before: &Value, after: &Value) -> Result<(), Refusal> {
+    fn check_changes(
+        &self,
+        entity: &Entity,
+        before: &Value,
+        after: &Value,
+        now: &str,
+    ) -> Result<(), Refusal> {
         let mut found = Vec::new();
         for (name, field) in &entity.fields {
             if before.get(name) != after.get(name) {
@@ -449,7 +467,7 @@ impl Engine {
             }
         }
         if found.is_empty() {
-            self.check_invariants(entity, after, &mut found);
+            self.check_invariants(entity, after, Some(now), &mut found);
         }
         found
             .into_iter()

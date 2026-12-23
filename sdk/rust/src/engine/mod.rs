@@ -81,7 +81,7 @@ impl Engine {
     ) -> Result<serde_json::Value, Refusal> {
         let input = Value::Map(crate::value::map_from_json(input));
         self.decision(table)?
-            .decide(table, &input, now, &self.tables())
+            .decide(table, &input, &self.tables(now))
             .map(|answer| answer.to_json())
     }
 
@@ -95,10 +95,12 @@ impl Engine {
         self.model.entities.get(name).ok_or_else(unknown)
     }
 
-    fn tables(&self) -> Tables<'_> {
+    /// What an expression may call, at the moment of an operation or the clock's.
+    fn tables<'e>(&'e self, now: Option<&'e str>) -> Tables<'e> {
         Tables {
             engine: self,
             asked: 0,
+            now,
         }
     }
 }
@@ -108,6 +110,7 @@ pub(crate) struct Tables<'e> {
     engine: &'e Engine,
     /// How many tables led to this one.
     asked: usize,
+    now: Option<&'e str>,
 }
 
 impl Functions for Tables<'_> {
@@ -125,8 +128,13 @@ impl Functions for Tables<'_> {
         let tables = Tables {
             engine: self.engine,
             asked: self.asked + 1,
+            now: self.now,
         };
         Some(table.call(name, args, &tables).map_err(undecided))
+    }
+
+    fn now(&self) -> Option<&str> {
+        self.now
     }
 }
 

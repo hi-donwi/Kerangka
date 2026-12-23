@@ -116,6 +116,7 @@ export class Compiler {
       doc.events = wsResult.flattenedEvents;
       doc.policies = wsResult.flattenedPolicies;
       doc.decisions = wsResult.flattenedDecisions;
+      if (Object.keys(wsResult.flattenedSchedules).length > 0) doc.schedules = wsResult.flattenedSchedules;
       doc.traits = wsResult.flattenedTraits;
       if (Object.keys(wsResult.flattenedQueries).length > 0) {
         doc.queries = { ...(doc.queries ?? {}), ...wsResult.flattenedQueries } as RawKerangkaDocument["queries"];
@@ -217,7 +218,8 @@ export class Compiler {
         rawEntities: inlinedEntities,
         origins,
         valueTypes: Object.keys(allTypes),
-        decisions: Object.keys(doc.decisions ?? {}),
+        decisions: doc.decisions ?? {},
+        schedules: doc.schedules ?? {},
       },
       (diagnostic) => this.addError(diagnostic.code, diagnostic.message, diagnostic.path, diagnostic.hint)
     ).validate();

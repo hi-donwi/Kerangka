@@ -468,7 +468,7 @@ async function main(): Promise<void> {
           }
           success = decisionsImportCommand(tableName, csvFile, {
             into: intoDoc,
-            hitPolicy: values["hit-policy"] as "first" | "unique" | "collect" | "priority",
+            hitPolicy: values["hit-policy"],
           });
         } else {
           console.error(`Error: Unknown decisions subcommand '${sub}'. Use 'export' or 'import'.`);

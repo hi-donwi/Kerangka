@@ -130,7 +130,7 @@ impl Engine {
                 Default::Literal(value) => value.clone(),
                 Default::Computed(expr, written) => {
                     let names = [("actor", &actor), ("now", &now)];
-                    let value = self.value_of(expr, &record, &names);
+                    let value = self.value_of(expr, &record, &names, None);
                     value.map_or_else(|_| written.clone(), |value| field.held(value))
                 }
             };
@@ -148,18 +148,25 @@ impl Engine {
     /// `DECISION_NO_MATCH`, or `UNKNOWN_ENTITY`.
     pub fn compute(&self, entity: &str, record: &Record) -> Result<Record, Refusal> {
         let entity = self.entity(entity)?;
-        Ok(super::to_record(
-            &self.computed(entity, Value::Map(map_from_json(record)))?,
-        ))
+        Ok(super::to_record(&self.computed(
+            entity,
+            Value::Map(map_from_json(record)),
+            None,
+        )?))
     }
 
-    pub(crate) fn computed(&self, entity: &Entity, mut record: Value) -> Result<Value, Refusal> {
+    pub(crate) fn computed(
+        &self,
+        entity: &Entity,
+        mut record: Value,
+        now: Option<&str>,
+    ) -> Result<Value, Refusal> {
         if let Value::Map(map) = &mut record {
             self.decode(&entity.fields, map, 0);
         }
         for (name, field) in &entity.fields {
             if let Some(formula) = &field.compute {
-                let value = match self.value_of(formula, &record, &[]) {
+                let value = match self.value_of(formula, &record, &[], now) {
                     Err(error) if error.undecided => return Err(error.into()),
                     value => value.map_or(Value::Null, |value| field.held(value)),
                 };
@@ -174,8 +181,9 @@ impl Engine {
         expr: &Expr,
         record: &Value,
         names: &[(&str, &Value)],
+        now: Option<&str>,
     ) -> Result<Value, EvalError> {
-        evaluate(expr, &self.tables().scope(record, names)).map(std::borrow::Cow::into_owned)
+        evaluate(expr, &self.tables(now).scope(record, names)).map(std::borrow::Cow::into_owned)
     }
 
     // -----------------------------------------------------------------------
@@ -217,13 +225,13 @@ impl Engine {
                 }
             };
             let message = check.message.as_ref().unwrap_or(&rule.message);
-            match holds(&check.expr, &self.tables().scope(record, &[])) {
+            match holds(&check.expr, &self.tables(now).scope(record, &[])) {
                 Ok(true) => {}
                 Ok(false) => add("RULE_FAILED".into(), message),
                 Err(_) => add("RULE_EVALUATION_ERROR".into(), message),
             }
         }
-        self.check_invariants(entity, record, &mut found);
+        self.check_invariants(entity, record, now, &mut found);
         found
     }
 
@@ -231,10 +239,11 @@ impl Engine {
         &self,
         entity: &Entity,
         record: &Value,
+        now: Option<&str>,
         found: &mut Vec<Violation>,
     ) {
         for invariant in &entity.invariants {
-            let code = match holds(&invariant.assert, &self.tables().scope(record, &[])) {
+            let code = match holds(&invariant.assert, &self.tables(now).scope(record, &[])) {
                 Ok(true) => continue,
                 Ok(false) => "INVARIANT_FAILED",
                 // One that cannot be evaluated has not been shown to hold.
