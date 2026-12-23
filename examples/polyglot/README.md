@@ -19,7 +19,7 @@ examples/polyglot/
 ├── backend-go/              # Go service & generated models (models.go)
 ├── backend-python/          # Python FastAPI service & generated models (models.py)
 ├── frontend-screens/        # Projected UIDL screens (task-list, task-form)
-├── frontend-react/          # React web client powered by @hi-donwi/uidl-runtime
+├── frontend-react/          # React web client powered by uidl-runtime
 └── frontend-flutter/        # Flutter mobile client powered by uidl_flutter & models.dart
 ```
 
@@ -80,5 +80,9 @@ kerangka switch frontend react
 ## UI Runtimes
 
 Both **React** and **Flutter** render the exact same declarative UIDL screens located in `frontend-screens/`:
-- In React: `<UIDocumentRenderer document={taskListScreen} />` from `@hi-donwi/uidl-runtime`.
-- In Flutter: `UIDLScreen(assetPath: 'frontend-screens/task-list.uidl.json')` from `uidl_flutter`.
+- In React: `<UIDocumentRenderer document={screen} dataAdapter={dataAdapter} />` from `uidl-runtime`.
+  Run it with `npm install` and `npm run dev` in `frontend-react/`.
+- In Flutter: `UidlRenderer(document: UidlParser.parse(screen))` from `uidl_flutter`. Flutter needs the
+  folders of your platforms first: `flutter create .` in `frontend-flutter/`, then `flutter run`.
+
+Both start without records. `App.tsx` and `main.dart` say where the records of your backend go.

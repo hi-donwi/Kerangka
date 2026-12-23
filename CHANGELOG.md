@@ -180,6 +180,13 @@ All notable changes to this project are documented here. The format follows
   `invalid-params`. A delete that removes nothing answers `404`.
 
 ### Fixed
+- **A project of `kerangka scaffold` installs and starts.** The React frontend asked for
+  `@hi-donwi/uidl-runtime`, which npm does not have, and the Node backend for `workspace:*` packages, which
+  npm refuses, so neither part of the default project could be installed. The Flutter frontend used a widget
+  that `uidl_flutter` does not have, and a hyphen in the name of the project made its package name invalid.
+  The React frontend is now a Vite app that opens on a list, the Node backend listens on port 8080 as the
+  others do, and the README of the project says how to start each part. `kerangka switch frontend` opens on a
+  list of your own model, where it named `task-list`. The polyglot example has the same corrections.
 - **The items of a list are checked as fields are.** `list<decimal>`, `list<date>` and a list of enum
   values accepted any item of the right JSON kind, and the bounds of an item were ignored.
 - **The types of `codegen` compile and read real records in every language.** CI now builds them and has
