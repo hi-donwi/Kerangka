@@ -45,6 +45,7 @@ export class StoreScheduler implements SchedulerPort {
       payload: {
         jobName,
         action: options?.action,
+        tenantId: options?.tenantId,
         payload,
       },
     });
@@ -72,6 +73,7 @@ export class StoreScheduler implements SchedulerPort {
       payload: {
         jobName,
         action: options?.action,
+        tenantId: options?.tenantId,
         cronExpr,
         payload,
       },
@@ -90,16 +92,16 @@ export class StoreScheduler implements SchedulerPort {
   /**
    * Cancels pending scheduled jobs matching a target record ID and optional action.
    */
-  async cancelByTarget(target: string, action?: string): Promise<number> {
-    // Fetch upcoming timers up to 10 years in the future to find matches
+  async cancelByTarget(target: string, action?: string, tenantId?: string): Promise<number> {
+    // Every pending timer up to 10 years ahead. One left out would still go off.
     const futureDate = new Date(Date.now() + 10 * 365 * 24 * 3600 * 1000);
-    const timers = await this.store.fetchDueTimers(futureDate, 1000);
+    const timers = await this.store.fetchDueTimers(futureDate, Number.MAX_SAFE_INTEGER);
     let count = 0;
 
     for (const timer of timers) {
       if (timer.target === target) {
         const p = timer.payload as Record<string, unknown> | undefined;
-        if (!action || p?.action === action) {
+        if ((!action || p?.action === action) && (tenantId === undefined || (p?.tenantId ?? tenantId) === tenantId)) {
           await this.store.markTimerDispatched(timer.id);
           count++;
         }
@@ -121,6 +123,7 @@ export class StoreScheduler implements SchedulerPort {
         name: (p?.jobName as string) ?? entry.target,
         target: entry.target,
         action: p?.action as string | undefined,
+        ...(p?.tenantId === undefined ? {} : { tenantId: p.tenantId as string }),
         payload: p?.payload !== undefined ? p.payload : entry.payload,
         runAt: entry.triggerAt,
         cronExpr: p?.cronExpr as string | undefined,

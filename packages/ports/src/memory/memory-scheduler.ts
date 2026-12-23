@@ -43,6 +43,7 @@ export class MemoryScheduler implements SchedulerPort {
       runAt: runAtIso,
       target: options?.target,
       action: options?.action,
+      ...(options?.tenantId === undefined ? {} : { tenantId: options.tenantId }),
     };
 
     this.jobs.push(job);
@@ -67,6 +68,7 @@ export class MemoryScheduler implements SchedulerPort {
       cronExpr,
       target: options?.target,
       action: options?.action,
+      ...(options?.tenantId === undefined ? {} : { tenantId: options.tenantId }),
     };
 
     this.jobs.push(job);
@@ -86,13 +88,13 @@ export class MemoryScheduler implements SchedulerPort {
   /**
    * Cancels pending scheduled jobs matching a target record ID and optional action.
    */
-  async cancelByTarget(target: string, action?: string): Promise<number> {
+  async cancelByTarget(target: string, action?: string, tenantId?: string): Promise<number> {
     let count = 0;
     const nowIso = new Date().toISOString();
 
     for (const job of this.jobs) {
       if (!job.dispatchedAt && job.target === target) {
-        if (!action || job.action === action) {
+        if ((!action || job.action === action) && (tenantId === undefined || (job.tenantId ?? tenantId) === tenantId)) {
           job.dispatchedAt = nowIso;
           count++;
         }

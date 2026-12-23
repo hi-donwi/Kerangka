@@ -50,6 +50,15 @@ export interface QueryOptions {
    * this does not need to handle `==` here; see ADR-0039 for why the filter is not widened.
    */
   where?: QueryPredicate;
+
+  /**
+   * The page the caller will take out of what `where` leaves (ADR-0058).
+   *
+   * A store that can prove its database answers the whole of `where` as the engine does returns
+   * just this page, counts the rest, and says so with `QueryResult.exact`. Any other store ignores
+   * it and returns every candidate, so a caller must look at `exact` before it trusts `total`.
+   */
+  exactPage?: { limit: number; offset: number };
 }
 
 export interface QueryFilter {
@@ -61,6 +70,8 @@ export interface QueryResult<T = Record<string, unknown>> {
   total: number;
   limit?: number;
   offset?: number;
+  /** `items` is the page asked for with `exactPage`, and `total` counts what the whole `where` keeps. */
+  exact?: boolean;
 }
 
 export interface OutboxMessage {
@@ -220,6 +231,10 @@ export interface StorePort {
 
   /**
    * Finds records matching an optional query filter and pagination options.
+   *
+   * The order is total: records that sort the same, and records of a query without a sort, come
+   * in an order that stays the same between calls. Without one a record can be on two pages, and
+   * another on none.
    */
   find<T = Record<string, unknown>>(
     entityName: string,
@@ -257,6 +272,12 @@ export interface StorePort {
 
   /**
    * Executes a callback within an isolated ACID transaction.
+   *
+   * What the callback does, through the store it is handed or through this one, is stored when it
+   * resolves and undone when it rejects. Nothing else is: a write made elsewhere in the process
+   * while the transaction is open neither joins it nor is lost with it. A transaction inside the
+   * callback is nested, and a failure of it undoes only its own work. The store that is handed
+   * over is refused once the transaction is over.
    */
   transaction<R>(fn: (txStore: StorePort) => Promise<R>): Promise<R>;
 

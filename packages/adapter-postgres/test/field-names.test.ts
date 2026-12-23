@@ -55,7 +55,7 @@ describe("property names in a statement", () => {
     expect(insert.sql).toBe("INSERT INTO leave (id, title, org_id) VALUES ($1, $2, $3) RETURNING *");
     expect(insert.values).toEqual(["1", "A", "A"]);
     const update = builder.buildUpdate("Leave", "1", { title: "A", orgId: "B" }, { tenantId: "A" });
-    expect(update.sql).toBe("UPDATE leave SET title = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2 AND org_id = $3 RETURNING *");
+    expect(update.sql).toBe("UPDATE leave SET title = $1, updated_at = CURRENT_TIMESTAMP, version = version + 1 WHERE id = $2 AND org_id = $3 RETURNING *");
     expect(update.values).toEqual(["A", "1", "A"]);
   });
 });

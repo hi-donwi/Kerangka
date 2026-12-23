@@ -1488,18 +1488,21 @@ export class Engine {
           return { ok: false, error: applied.error, code: applied.code };
         }
       }
-      if (Array.isArray(action.emit)) {
-        for (const emitDef of action.emit) {
-          const evtName = typeof emitDef === "string" ? emitDef : emitDef.event ?? emitDef.name;
-          const rawData = typeof emitDef === "object" ? emitDef.data : {};
-          const evtData = this.resolveEventData(rawData, nextRecord, { now: nowIso }) as Record<
-            string,
-            unknown
-          >;
-          const ce = this.createCloudEvent(evtName, evtData, entityName, nextRecord, actor, options.now);
-          events.push(ce);
-          effects.push({ type: "emit", event: ce });
-        }
+    }
+
+    // The events a transition or an action names in its `emit` list, after what its statements raise.
+    const declaredEvents: unknown = (isTransition ? entity.workflow.transitions : entity.actions)[opName].emit;
+    if (Array.isArray(declaredEvents)) {
+      for (const emitDef of declaredEvents) {
+        const evtName = typeof emitDef === "string" ? emitDef : emitDef.event ?? emitDef.name;
+        const rawData = typeof emitDef === "object" ? emitDef.data : {};
+        const evtData = this.resolveEventData(rawData, nextRecord, { now: nowIso }) as Record<
+          string,
+          unknown
+        >;
+        const ce = this.createCloudEvent(evtName, evtData, entityName, nextRecord, actor, options.now);
+        events.push(ce);
+        effects.push({ type: "emit", event: ce });
       }
     }
 

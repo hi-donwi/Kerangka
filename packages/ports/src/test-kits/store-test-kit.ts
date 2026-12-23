@@ -10,7 +10,23 @@ import { OutboxMessage, StorePort, TimerEntry, VersionConflictError } from "../s
 
 export interface StoreTestKitOptions {
   cleanup?: (store: StorePort) => Promise<void> | void;
+  /** Set when the store was given no model: it cannot know then that a field which holds JSON is a text. */
+  withoutModel?: boolean;
 }
+
+/** The model of the records the kit writes, for a store that needs one: compile it, and create its tables. */
+export const storeTestKitModel = {
+  kerangka: "0.1",
+  app: "store-test-kit",
+  entities: {
+    Product: { fields: { id: "string!", name: "string!", price: "int!" } },
+    Order: { fields: { id: "string!", number: "string!", tenantId: "string" } },
+    Customer: { fields: { id: "string!", name: "string!" } },
+    Inventory: { fields: { id: "string!", sku: "string!", qty: "int!" } },
+    LogEntry: { fields: { id: "string!", seq: "int!", message: "string!" } },
+    Account: { fields: { id: "string!", name: "string!", balance: "int!" } },
+  },
+};
 
 export function createStoreTestKit(
   adapterName: string,
@@ -143,6 +159,40 @@ export function createStoreTestKit(
       ).rejects.toThrow(VersionConflictError);
     });
 
+    it("counts every change, whether or not the one who made it checks", async () => {
+      const created = await store.create("Inventory", { sku: "SKU-97", qty: 1 });
+      const id = created.id as string;
+      const read = (await store.get<Record<string, unknown>>("Inventory", id))!;
+
+      await store.update("Inventory", id, { qty: 2 });
+      await expect(
+        store.update("Inventory", id, { qty: 3 }, { expectedVersion: read.version as number })
+      ).rejects.toThrow(VersionConflictError);
+      expect((await store.get<Record<string, unknown>>("Inventory", id))?.qty).toBe(2);
+    });
+
+    it("lets one of two changes made on the same reading through", async () => {
+      const created = await store.create("Inventory", { sku: "SKU-96", qty: 1 });
+      const id = created.id as string;
+      const version = (await store.get<Record<string, unknown>>("Inventory", id))?.version as number;
+
+      const results = await Promise.allSettled(
+        [10, 20, 30].map((qty) => store.update("Inventory", id, { qty }, { expectedVersion: version }))
+      );
+      expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+      expect(
+        results.filter((result) => result.status === "rejected" && result.reason instanceof VersionConflictError)
+      ).toHaveLength(2);
+    });
+
+    it.skipIf(options.withoutModel ?? false)("gives a text back as the text it was, also when it looks like something else", async () => {
+      const texts = ["[1, 2]", "{\"a\": 1}", "null", "", " x "];
+      for (const name of texts) {
+        const created = await store.create("Customer", { name });
+        expect((await store.get<Record<string, unknown>>("Customer", created.id as string))?.name).toBe(name);
+      }
+    });
+
     // -------------------------------------------------------------------------
     // 5. Pagination & Total Count
     // -------------------------------------------------------------------------
@@ -159,6 +209,21 @@ export function createStoreTestKit(
       expect(page2.items).toHaveLength(2);
     });
 
+    it("pages through records that sort the same without a gap or a repeat", async () => {
+      for (let i = 0; i < 25; i++) await store.create("LogEntry", { seq: 1, message: `Tied #${i}` });
+
+      for (const sort of [undefined, { seq: "asc" as const }, { seq: "desc" as const }]) {
+        const seen: unknown[] = [];
+        for (let offset = 0; offset < 25; offset += 4) {
+          const page = await store.find<Record<string, unknown>>("LogEntry", { seq: 1 }, { limit: 4, offset, sort });
+          expect(page.total).toBe(25);
+          seen.push(...page.items.map((item) => item.id));
+        }
+        expect(seen).toHaveLength(25);
+        expect(new Set(seen).size).toBe(25);
+      }
+    });
+
     // -------------------------------------------------------------------------
     // 6. Transaction Rollback
     // -------------------------------------------------------------------------
@@ -172,6 +237,69 @@ export function createStoreTestKit(
 
       const check = await store.find("Account", { name: "Checking" });
       expect(check.items).toHaveLength(0);
+    });
+
+    /** The names of the accounts a test stored, in order. */
+    const accounts = async () =>
+      (await store.find<Record<string, unknown>>("Account")).items.map((item) => item.name as string).sort();
+    const soon = () => new Promise((resolve) => setTimeout(resolve, 2));
+
+    it("keeps what others store while a transaction is open that rolls back", async () => {
+      let opened!: () => void;
+      const open = new Promise<void>((resolve) => { opened = resolve; });
+      // Waits outside of the transaction, as another request does.
+      const other = open.then(() => store.create("Account", { name: "outside", balance: 1 }));
+      await expect(
+        store.transaction(async (tx) => {
+          await tx.create("Account", { name: "inside", balance: 1 });
+          opened();
+          await soon();
+          throw new Error("Abort transaction");
+        })
+      ).rejects.toThrow("Abort transaction");
+      await other;
+      expect(await accounts()).toEqual(["outside"]);
+    });
+
+    it("runs transactions that start together without mixing them", async () => {
+      const names = ["a", "b", "c", "d", "e", "f"];
+      const results = await Promise.allSettled(
+        names.map((name, index) =>
+          store.transaction(async (tx) => {
+            await tx.create("Account", { name: `${name}1`, balance: index });
+            await soon();
+            await tx.create("Account", { name: `${name}2`, balance: index });
+            if (index % 2 === 1) throw new Error("Abort transaction");
+          })
+        )
+      );
+      expect(results.map((result) => result.status)).toEqual(names.map((_, index) => (index % 2 === 1 ? "rejected" : "fulfilled")));
+      expect(await accounts()).toEqual(["a1", "a2", "c1", "c2", "e1", "e2"]);
+    });
+
+    it("undoes only the inner transaction when only that one fails", async () => {
+      await store.transaction(async (tx) => {
+        await tx.create("Account", { name: "outer", balance: 1 });
+        await tx
+          .transaction(async (inner) => {
+            await inner.create("Account", { name: "inner", balance: 1 });
+            throw new Error("Abort inner");
+          })
+          .catch(() => undefined);
+        await tx.create("Account", { name: "after", balance: 1 });
+      });
+      expect(await accounts()).toEqual(["after", "outer"]);
+    });
+
+    it("sees its own writes in a transaction, and refuses its store once it is over", async () => {
+      let kept: StorePort | undefined;
+      await store.transaction(async (tx) => {
+        const { id } = await tx.create("Account", { name: "seen", balance: 1 });
+        expect((await tx.get<Record<string, unknown>>("Account", id as string))?.name).toBe("seen");
+        kept = tx;
+      });
+      await expect((async () => kept!.create("Account", { name: "late", balance: 1 }))()).rejects.toThrow(/over/);
+      expect(await accounts()).toEqual(["seen"]);
     });
 
     // -------------------------------------------------------------------------
@@ -222,8 +350,15 @@ export function createStoreTestKit(
       const now = "2026-09-28T12:00:00.000Z";
       const due = await store.fetchDueTimers(now, 10);
 
-      expect(due.some((t) => t.id === pastTimer.id)).toBe(true);
+      expect(due.find((t) => t.id === pastTimer.id)).toMatchObject(pastTimer);
       expect(due.some((t) => t.id === futureTimer.id)).toBe(false);
+
+      // A scheduler that polls asks without a time, and one that cancels asks with a `Date`.
+      const dueNow = await store.fetchDueTimers();
+      expect(dueNow.some((t) => t.id === pastTimer.id)).toBe(true);
+      expect(dueNow.some((t) => t.id === futureTimer.id)).toBe(false);
+      const everyTimer = await store.fetchDueTimers(new Date("2100-01-01T00:00:00.000Z"), Number.MAX_SAFE_INTEGER);
+      expect(everyTimer.map((t) => t.id)).toEqual(expect.arrayContaining([pastTimer.id, futureTimer.id]));
 
       await store.markTimerDispatched(pastTimer.id);
 

@@ -104,3 +104,29 @@ describe.each(cases.map((c) => [`${c.model[0]} over ${c.store[0]} through ${c.su
     expect((await send("GET", `/api/${entity}/${id}`, "acme")).status).toBe(200);
   });
 });
+
+describe("a timer in a model with tenants", () => {
+  it("runs on the record of the tenant that set it, where another has one with the same key", async () => {
+    const kir = compile({
+      kerangka: "0.1",
+      app: "tenant-timers",
+      multitenancy: { strategy: "discriminator", field: "orgId" },
+      entities: {
+        Order: {
+          key: "number",
+          fields: { number: "string!", status: "string! = 'open'" },
+          workflow: { field: "status", initial: "open", transitions: { expire: { from: "open", to: "expired" } } },
+        },
+      },
+    } as never);
+    const store = new SqliteStore({ kir });
+    store.initSchema();
+    for (const tenantId of ["a", "b"]) await store.create("Order", { number: "1", status: "open" }, { tenantId });
+    const server = new KerangkaServer(kir, { store, quiet: true });
+    await server.scheduler.scheduleAt("Order.expire", new Date(0), {}, { target: "1", action: "Order.expire", tenantId: "b" });
+    for (const job of await server.scheduler.getDueJobs()) await server.executeScheduledJob(job);
+
+    const status = async (tenantId: string) => (await store.get<Record<string, unknown>>("Order", "1", { tenantId }))?.status;
+    expect([await status("a"), await status("b")]).toEqual(["open", "expired"]);
+  });
+});

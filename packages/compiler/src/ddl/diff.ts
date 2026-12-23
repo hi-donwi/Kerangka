@@ -17,6 +17,9 @@ import {
   isSqlExpressionDefault,
   quoteIdentifier,
   quoteSqlString,
+  referenceColumns,
+  schemaStatements,
+  sqlColumnType,
   SQLDialect,
   toSnakeCase,
 } from "./generator.js";
@@ -440,19 +443,17 @@ export class DBMigrationDiffer {
     const newEntities = this.newKir.entities || {};
 
     // 1. Added Tables (Expand phase)
-    for (const [entityName, entity] of Object.entries(newEntities)) {
-      if (oldEntities[entityName]) continue;
+    const addedEntities = Object.keys(newEntities).filter((entityName) => !oldEntities[entityName]);
+    const tableDdls = DDLGenerator.generateTables(this.newKir, {
+      dialect: this.options.dialect,
+      schema: this.options.schema,
+      includeAuditColumns: true,
+      includeDrop: false,
+      entities: addedEntities,
+    });
+    const inSchema = isPg && this.options.schema ? `${schemaStatements(this.options.schema)}\n` : "";
+    for (const [entityName, tableDdl] of tableDdls) {
       const tableName = toSnakeCase(entityName);
-      const subKir: KIRDocument = {
-        ...this.newKir,
-        entities: { [entityName]: entity },
-      };
-      const tableDdl = DDLGenerator.generate(subKir, {
-        dialect: this.options.dialect,
-        schema: this.options.schema,
-        includeAuditColumns: true,
-        includeDrop: false,
-      });
 
       // Strip generator header comments from single-table DDL
       const sqlBody = tableDdl
@@ -465,7 +466,7 @@ export class DBMigrationDiffer {
         table: tableName,
         destructive: false,
         phase: "expand",
-        sql: sqlBody,
+        sql: inSchema + sqlBody,
         description: `Create table '${tableName}' for new entity '${entityName}'`,
       });
     }
@@ -566,7 +567,7 @@ export class DBMigrationDiffer {
             column: colName,
             destructive: false,
             phase: "expand",
-            sql: `CREATE INDEX IF NOT EXISTS ${quoteIdentifier(idxName)} ON ${quoteIdentifier(tableName)} (${quoteIdentifier(colName)});`,
+            sql: `CREATE INDEX IF NOT EXISTS ${quoteIdentifier(idxName)} ON ${quoteIdentifier(tableName)} (${referenceColumns(this.newKir, colName)});`,
             description: `Create index '${idxName}' for reference field '${colName}' on '${tableName}'`,
           });
         }
@@ -619,7 +620,7 @@ export class DBMigrationDiffer {
           oldField.precision !== newField.precision ||
           oldField.scale !== newField.scale
         ) {
-          const typeSql = this.mapTypeOnly(newField);
+          const typeSql = sqlColumnType(this.newKir, newField, this.options.dialect);
           const typeChangeIsIncluded = this.options.phase !== "expand";
           if (!isPg && typeChangeIsIncluded) {
             throw new UnsupportedSqlMigrationError(
@@ -734,7 +735,7 @@ export class DBMigrationDiffer {
   }
 
   private formatColumnDefinition(colName: string, field: FieldDefinition): string {
-    const typeSql = this.mapTypeOnly(field);
+    const typeSql = sqlColumnType(this.newKir, field, this.options.dialect);
     const constraints: string[] = [];
 
     if (field.required) {
@@ -754,40 +755,6 @@ export class DBMigrationDiffer {
     if (defaultSql !== undefined) constraints.push(`DEFAULT ${defaultSql}`);
 
     return `${quoteIdentifier(colName)} ${typeSql}${constraints.length > 0 ? " " + constraints.join(" ") : ""}`;
-  }
-
-  private mapTypeOnly(field: FieldDefinition): string {
-    const isPg = this.options.dialect === "postgres";
-    switch (field.type) {
-      case "string":
-      case "email":
-        return "TEXT";
-      case "int":
-      case "integer":
-        return "INTEGER";
-      case "decimal":
-        return isPg ? `NUMERIC(${field.precision ?? 14}, ${field.scale ?? 2})` : "NUMERIC";
-      case "boolean":
-      case "bool":
-        return isPg ? "BOOLEAN" : "INTEGER";
-      case "date":
-        return isPg ? "DATE" : "TEXT";
-      case "datetime":
-      case "timestamp":
-      case "instant":
-        return isPg ? "TIMESTAMPTZ" : "TEXT";
-      case "time":
-        return isPg ? "TIME" : "TEXT";
-      case "uuid":
-        return isPg ? "UUID" : "TEXT";
-      case "enum":
-      case "ref":
-        return isPg ? "VARCHAR(64)" : "TEXT";
-      case "list":
-        return isPg ? "JSONB" : "TEXT";
-      default:
-        return "TEXT";
-    }
   }
 
   private formatMigrationScript(

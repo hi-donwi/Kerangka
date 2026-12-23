@@ -61,3 +61,4 @@ This directory records all significant architectural, semantic, and structural d
 | [0055](0055-read-filters-are-checked-in-process-after-advisory-pushdown.md) | Read Filters Are Checked in Process After Advisory Store Pushdown | Accepted | 2026-12-11 |
 | [0056](0056-a-caller-sets-only-the-fields-that-are-its-to-set.md) | A Caller Sets Only the Fields That Are Its to Set | Accepted | 2026-12-22 |
 | [0057](0057-decimals-are-exact-in-every-engine.md) | Decimals Are Exact in Every Engine | Accepted | 2026-12-22 |
+| [0058](0058-a-store-keeps-concurrent-work-apart-and-says-when-a-page-is-exact.md) | A Store Keeps Concurrent Work Apart, and Says When a Page Is Exact | Accepted | 2026-12-23 |

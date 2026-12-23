@@ -409,4 +409,28 @@ describe("SQLite database introspection", () => {
     expect(kir.entities["Invoice"]!.fields["total"]!.default).toBe(0);
     expect(kir.entities["Line"]!.fields["invoiceId"]!.type).toBe("uuid");
   });
+
+  it("creates added tables with keys, types and order that hold in the whole new model", () => {
+    const base = { Slot: { key: "no", fields: { no: "int!" } } };
+    const added = {
+      Person: { fields: { id: "string!", team: "ref(Team)", slot: "ref(Slot)" } },
+      Team: { fields: { id: "uuid!", lead: "ref(Person)" } },
+    };
+    const model = (entities: unknown) => compile({ kerangka: "0.1", app: "added", entities } as never);
+    const { steps } = DBMigrationDiffer.diff(model(base), model({ ...base, ...added }), { dialect: "postgres", schema: "crm" });
+    const [person, team] = steps.filter((step) => step.type === "create_table").map((step) => step.sql);
+    expect(person).toContain('SET search_path TO "crm", public;');
+    expect(person).toContain('"team" UUID');
+    expect(person).toContain('FOREIGN KEY ("slot") REFERENCES "slot" ("no")');
+    expect(person).not.toContain("fk_person_team");
+    expect(team).toContain('ALTER TABLE "person" ADD CONSTRAINT "fk_person_team"');
+  });
+
+  it("adds a float column as a number, as a new table has it", () => {
+    const model = (fields: unknown) => compile({ kerangka: "0.1", app: "float", entities: { Item: { fields } } } as never);
+    for (const [dialect, type] of [["postgres", "DOUBLE PRECISION"], ["sqlite", "REAL"]] as const) {
+      const { steps } = DBMigrationDiffer.diff(model({ id: "string!" }), model({ id: "string!", ratio: "float" }), { dialect });
+      expect(steps[0]!.sql).toContain(`"ratio" ${type}`);
+    }
+  });
 });

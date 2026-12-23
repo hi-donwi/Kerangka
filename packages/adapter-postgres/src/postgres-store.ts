@@ -5,7 +5,9 @@
  * License: Apache-2.0
  */
 
-import { generateDDL, KIRDocument, tenantColumn, toSnakeCase } from "@kerangka/compiler";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { randomUUID } from "node:crypto";
+import { generateDDL, KIRDocument, sqlColumnType, tenantColumn, toSnakeCase } from "@kerangka/compiler";
 import {
   OutboxMessage,
   QueryFilter,
@@ -15,6 +17,8 @@ import {
   type ReferenceConstraintKind,
   StorePort,
   TimerEntry,
+  TransactionGate,
+  type TransactionScope,
   UniqueConstraintError,
   UnknownFieldError,
   VersionConflictError,
@@ -22,9 +26,55 @@ import {
 import { calendarDate } from "./calendar-date.js";
 import { PostgresQueryBuilder } from "./query-builder.js";
 
+/**
+ * What the store sends its statements through: a `pg` `Pool`, a `pg` `Client`, or an object of the
+ * caller's own.
+ *
+ * A transaction needs one connection for all of its statements. The store takes one out of a `Pool`
+ * by itself. An executor of the caller's own that has more than one connection behind it must offer
+ * `transaction`; one that offers only `query` is taken to be a single connection.
+ */
 export interface PostgresExecutor {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   query<R = any>(sql: string, params?: any[]): Promise<{ rows: R[] }>;
+
+  /**
+   * Runs `fn` on one connection inside a transaction, committed when it resolves and rolled back
+   * when it rejects.
+   */
+  transaction?<R>(fn: (tx: PostgresExecutor) => Promise<R>): Promise<R>;
+}
+
+/** The part of a `pg` `Pool` the store uses. A `Client` has a `connect` too, and nothing to count. */
+interface PostgresPool extends PostgresExecutor {
+  connect(): Promise<PostgresExecutor & { release(destroy?: boolean): void }>;
+  readonly totalCount: number;
+}
+
+function isPool(executor: PostgresExecutor): executor is PostgresPool {
+  const pool = executor as Partial<PostgresPool>;
+  return typeof pool.connect === "function" && typeof pool.totalCount === "number";
+}
+
+/** One connection, and the gate that keeps its open transaction to itself. */
+interface Connection {
+  readonly executor: PostgresExecutor;
+  readonly gate: TransactionGate;
+  readonly scope?: TransactionScope;
+}
+
+/** An instant as the ports give it. The driver reads a timestamp as a `Date`. */
+function instant(value: unknown): string | undefined {
+  return value instanceof Date ? value.toISOString() : ((value ?? undefined) as string | undefined);
+}
+
+/** One gate for each connection, because stores that share a connection share its transaction. */
+const gates = new WeakMap<PostgresExecutor, TransactionGate>();
+
+function gateOf(executor: PostgresExecutor): TransactionGate {
+  let gate = gates.get(executor);
+  if (!gate) gates.set(executor, (gate = new TransactionGate()));
+  return gate;
 }
 
 /** The SQLSTATE PostgreSQL reports for a foreign key violation (`foreign_key_violation`). */
@@ -33,6 +83,13 @@ const PG_FOREIGN_KEY_VIOLATION = "23503";
 const PG_UNIQUE_VIOLATION = "23505";
 /** The SQLSTATE PostgreSQL reports for a column the table does not have (`undefined_column`). */
 const PG_UNDEFINED_COLUMN = "42703";
+/** What PostgreSQL reports for a value the type of its column cannot hold: `abc` for a UUID or a number, 30 February. */
+const PG_UNHOLDABLE = new Set(["22P02", "22003", "22007", "22008"]);
+
+/** Whether a statement failed because it asked for a value no record can have. */
+function asksForNothing(err: unknown): boolean {
+  return PG_UNHOLDABLE.has((err as { code?: string } | null)?.code ?? "");
+}
 
 /** An `UnknownFieldError` for a statement that named a column the table does not have. */
 function unknownField(entityName: string, err: unknown): UnknownFieldError | undefined {
@@ -50,6 +107,11 @@ export class PostgresStore implements StorePort {
   readonly executor: PostgresExecutor;
   readonly kir?: KIRDocument;
   readonly builder: PostgresQueryBuilder;
+  /** The connection of the transaction the caller is in, for a store that has more than one. */
+  private readonly current = new AsyncLocalStorage<Connection>();
+  /** Set on the store a transaction hands out. */
+  private readonly pinned?: Connection;
+  private readonly properties = new Map<string, Map<string, string>>();
 
   constructor(options: PostgresStoreOptions) {
     this.executor = options.executor;
@@ -65,7 +127,7 @@ export class PostgresStore implements StorePort {
       throw new Error("Cannot initialize schema: No KIR document was provided to PostgresStore");
     }
     const ddl = generateDDL(this.kir, { dialect: "postgres", schema: options?.schema });
-    await this.executor.query(ddl);
+    await this.send(ddl);
     await this.initInternalTables();
   }
 
@@ -92,7 +154,7 @@ export class PostgresStore implements StorePort {
         dispatched_at TIMESTAMPTZ
       );
     `;
-    await this.executor.query(sql);
+    await this.send(sql);
   }
 
   async get<T = Record<string, unknown>>(
@@ -101,8 +163,11 @@ export class PostgresStore implements StorePort {
     options?: { tenantId?: string; includeSoftDeleted?: boolean }
   ): Promise<T | null> {
     const q = this.builder.buildGet(entityName, id, options);
-    const res = await this.executor.query<Record<string, unknown>>(q.sql, q.values);
-    const row = res.rows[0];
+    const res = await this.send<Record<string, unknown>>(q.sql, q.values).catch((err: unknown) => {
+      if (asksForNothing(err)) return undefined;
+      throw err;
+    });
+    const row = res?.rows[0];
     if (!row) return null;
     return this.deserializeRow(entityName, row) as T;
   }
@@ -112,23 +177,28 @@ export class PostgresStore implements StorePort {
     filter?: QueryFilter,
     options?: QueryOptions
   ): Promise<QueryResult<T>> {
-    const { dataQuery, countQuery } = this.builder.buildFind(entityName, filter, options);
+    const { dataQuery, countQuery, exact } = this.builder.buildFind(entityName, filter, options);
+    const page = exact ? options?.exactPage : options;
+    const { limit, offset } = page ?? {};
 
-    const [dataRes, countRes] = await Promise.all([
-      this.executor.query<Record<string, unknown>>(dataQuery.sql, dataQuery.values),
-      this.executor.query<{ count: string | number }>(countQuery.sql, countQuery.values),
+    // Without a limit the rows are all there is. With one, only the database knows the rest.
+    const answer = await Promise.all([
+      this.send<Record<string, unknown>>(dataQuery.sql, dataQuery.values),
+      limit === undefined ? undefined : this.send<{ count: string | number }>(countQuery.sql, countQuery.values),
     ]).catch((err: unknown) => {
+      if (filter && asksForNothing(err)) return undefined;
       throw unknownField(entityName, err) ?? err;
     });
+    if (!answer) return { items: [], total: 0, limit, offset, ...(exact ? { exact } : {}) };
+    const [dataRes, countRes] = answer;
 
-    const total = parseInt(String(countRes.rows[0]?.count ?? "0"), 10);
-    const items = dataRes.rows.map((r) => this.deserializeRow(entityName, r) as T);
-
+    const properties = this.propertiesByColumn(entityName);
     return {
-      items,
-      total,
-      limit: options?.limit,
-      offset: options?.offset,
+      items: dataRes.rows.map((row) => this.deserializeRow(entityName, row, properties) as T),
+      total: countRes ? parseInt(String(countRes.rows[0]?.count ?? "0"), 10) : dataRes.rows.length,
+      limit,
+      offset,
+      ...(exact ? { exact } : {}),
     };
   }
 
@@ -153,8 +223,19 @@ export class PostgresStore implements StorePort {
       if (code === PG_UNIQUE_VIOLATION) {
         throw new UniqueConstraintError(entityName, this.violatedProperty(entityName, err));
       }
+      if (asksForNothing(err) && this.isAboutReference(entityName, err)) {
+        throw new ReferenceConstraintError("missing-target", entityName, recordId === undefined ? undefined : String(recordId));
+      }
       throw unknownField(entityName, err) ?? err;
     }
+  }
+
+  /** Whether the value PostgreSQL refused can only be a reference: every other field of its type is checked before. */
+  private isAboutReference(entityName: string, err: unknown): boolean {
+    const type = /for type ([a-z]+)/.exec(err instanceof Error ? err.message : "")?.[1]?.toUpperCase();
+    return Object.values(this.kir?.entities[entityName]?.fields ?? {}).some(
+      (field) => field.type === "ref" && type !== undefined && sqlColumnType(this.kir!, field, "postgres") === type
+    );
   }
 
   /**
@@ -175,9 +256,12 @@ export class PostgresStore implements StorePort {
     record: Record<string, unknown>,
     options?: { tenantId?: string; actor?: { id?: string } }
   ): Promise<T> {
+    const key = this.kir?.entities[entityName]?.key ?? "id";
+    const absent = [key, toSnakeCase(key), "id"].every((name) => record[name] === undefined || record[name] === null);
+    if (absent) record = { ...record, [key]: randomUUID() };
     const q = this.builder.buildInsert(entityName, record, options);
     const res = await this.guardWrite("missing-target", entityName, record.id as string | number | undefined, () =>
-      this.executor.query<Record<string, unknown>>(q.sql, q.values)
+      this.send<Record<string, unknown>>(q.sql, q.values)
     );
     const row = res.rows[0];
     return this.deserializeRow(entityName, row!) as T;
@@ -191,7 +275,7 @@ export class PostgresStore implements StorePort {
   ): Promise<T> {
     const q = this.builder.buildUpdate(entityName, id, patch, options);
     const res = await this.guardWrite("missing-target", entityName, id, () =>
-      this.executor.query<Record<string, unknown>>(q.sql, q.values)
+      this.send<Record<string, unknown>>(q.sql, q.values)
     );
     const row = res.rows[0];
 
@@ -219,20 +303,95 @@ export class PostgresStore implements StorePort {
   ): Promise<boolean> {
     const q = this.builder.buildDelete(entityName, id, options);
     // Nothing returned is an answer of its own: no such record, or not this tenant's.
-    const removed = await this.guardWrite("in-use", entityName, id, () => this.executor.query(q.sql, q.values));
-    return removed.rows.length > 0;
+    const removed = await this.guardWrite("in-use", entityName, id, () =>
+      this.send(q.sql, q.values).catch((err: unknown) => {
+        if (asksForNothing(err)) return undefined;
+        throw err;
+      })
+    );
+    return removed !== undefined && removed.rows.length > 0;
   }
 
   async transaction<R>(fn: (txStore: StorePort) => Promise<R>): Promise<R> {
-    await this.executor.query("BEGIN;");
-    try {
-      const res = await fn(this);
-      await this.executor.query("COMMIT;");
-      return res;
-    } catch (err) {
-      await this.executor.query("ROLLBACK;");
-      throw err;
+    const open = this.connection();
+    if (open) return this.within(open, fn);
+    const { executor } = this;
+
+    if (executor.transaction) {
+      return executor.transaction((tx) => this.within({ executor: tx, gate: new TransactionGate() }, fn, true));
     }
+    if (!isPool(executor)) return this.within({ executor, gate: gateOf(executor) }, fn);
+
+    const client = await executor.connect();
+    let broken = true;
+    try {
+      const result = await this.within({ executor: client, gate: new TransactionGate() }, fn, false, () => { broken = false; });
+      broken = false;
+      return result;
+    } finally {
+      // A connection whose rollback failed may still be in the transaction, so no one gets it next.
+      client.release(broken);
+    }
+  }
+
+  /**
+   * Runs `fn` as a transaction on one connection, or as a savepoint when one is open there.
+   *
+   * @param begun The executor begins, commits and rolls back the transaction itself.
+   * @param undone Called when a rollback went through.
+   */
+  private within<R>(
+    { executor, gate, scope: outer }: Connection,
+    fn: (txStore: StorePort) => Promise<R>,
+    begun = false,
+    undone: () => void = () => undefined
+  ): Promise<R> {
+    return gate.transaction(async (scope) => {
+      const connection: Connection = { executor, gate, scope };
+      const tx = Object.create(this, { pinned: { value: connection } }) as PostgresStore;
+      const savepoint = scope.depth > 0 ? `nested_${scope.depth}` : undefined;
+      const work = () => this.current.run(connection, () => fn(tx));
+      if (begun && !savepoint) return work();
+
+      await executor.query(savepoint ? `SAVEPOINT ${savepoint}` : "BEGIN");
+      try {
+        const result = await work();
+        const ended = await executor.query(savepoint ? `RELEASE SAVEPOINT ${savepoint}` : "COMMIT");
+        // A statement that failed ends a transaction for PostgreSQL even when `fn` caught the
+        // error. It answers the COMMIT with a rollback, and without a word about it.
+        if ((ended as { command?: string } | undefined)?.command === "ROLLBACK") {
+          throw new Error("The transaction was rolled back: a statement in it had failed.");
+        }
+        return result;
+      } catch (err) {
+        try {
+          await executor.query(savepoint ? `ROLLBACK TO SAVEPOINT ${savepoint}` : "ROLLBACK");
+          undone();
+        } catch {
+          // The error that ended the transaction says more than the one from cleaning up after it.
+        }
+        throw err;
+      }
+    }, outer);
+  }
+
+  /** The connection of the open transaction the caller is in, if it is in one. */
+  private connection(): Connection | undefined {
+    if (this.pinned) return this.pinned;
+    const current = this.current.getStore();
+    return current?.scope?.over ? undefined : current;
+  }
+
+  /** Sends one statement, on the transaction's connection when the caller is in one. */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  private send<R = Record<string, unknown>>(sql: string, values?: any[]): Promise<{ rows: R[] }> {
+    const { executor } = this;
+    const at = this.connection();
+    if (at) return at.gate.enter(() => at.executor.query<R>(sql, values), at.scope);
+    // Statements outside a transaction wait for one only where they share its connection.
+    return executor.transaction || isPool(executor)
+      ? executor.query<R>(sql, values)
+      : gateOf(executor).enter(() => executor.query<R>(sql, values));
   }
 
   // ---------------------------------------------------------------------------
@@ -241,12 +400,12 @@ export class PostgresStore implements StorePort {
 
   async enqueueOutbox(message: OutboxMessage): Promise<void> {
     const q = this.builder.buildEnqueueOutbox(message);
-    await this.executor.query(q.sql, q.values);
+    await this.send(q.sql, q.values);
   }
 
   async fetchPendingOutbox(limit = 100): Promise<OutboxMessage[]> {
     const q = this.builder.buildFetchPendingOutbox(limit);
-    const res = await this.executor.query<Record<string, unknown>>(q.sql, q.values);
+    const res = await this.send<Record<string, unknown>>(q.sql, q.values);
     return res.rows.map((r) => ({
       id: r.id as string,
       eventType: (r.event_type ?? r.eventType) as string,
@@ -261,7 +420,7 @@ export class PostgresStore implements StorePort {
 
   async markOutboxDispatched(id: string): Promise<void> {
     const q = this.builder.buildMarkOutboxDispatched(id);
-    await this.executor.query(q.sql, q.values);
+    await this.send(q.sql, q.values);
   }
 
   // ---------------------------------------------------------------------------
@@ -270,42 +429,61 @@ export class PostgresStore implements StorePort {
 
   async enqueueTimer(entry: TimerEntry): Promise<void> {
     const q = this.builder.buildEnqueueTimer(entry);
-    await this.executor.query(q.sql, q.values);
+    await this.send(q.sql, q.values);
   }
 
-  async fetchDueTimers(now: string, limit = 100): Promise<TimerEntry[]> {
-    const q = this.builder.buildFetchDueTimers(now, limit);
-    const res = await this.executor.query<Record<string, unknown>>(q.sql, q.values);
+  async fetchDueTimers(now?: string | Date, limit = 100): Promise<TimerEntry[]> {
+    const q = this.builder.buildFetchDueTimers(new Date(now ?? Date.now()).toISOString(), limit);
+    const res = await this.send<Record<string, unknown>>(q.sql, q.values);
     return res.rows.map((r) => ({
       id: r.id as string,
       target: r.target as string,
       payload: r.payload ? (typeof r.payload === "string" ? JSON.parse(r.payload) : r.payload) : undefined,
-      triggerAt: (r.trigger_at ?? r.triggerAt) as string,
-      dispatchedAt: (r.dispatched_at ?? r.dispatchedAt) as string | undefined,
+      triggerAt: instant(r.trigger_at ?? r.triggerAt) as string,
+      dispatchedAt: instant(r.dispatched_at ?? r.dispatchedAt),
     }));
   }
 
   async markTimerDispatched(id: string): Promise<void> {
     const q = this.builder.buildMarkTimerDispatched(id);
-    await this.executor.query(q.sql, q.values);
+    await this.send(q.sql, q.values);
   }
 
-  private deserializeRow(entityName: string, row: Record<string, unknown>): Record<string, unknown> {
-    const entity = this.kir?.entities[entityName];
-    const tenantField = (tenantColumn(this.kir) ? this.kir?.multitenancy?.field : undefined) ?? "tenantId";
-    const result: Record<string, unknown> = {};
+  /** Whether a field holds a record of its own, which its column keeps as JSON text. */
+  private isEmbedded(field: { type: string; target?: string } | undefined): boolean {
+    const type = field?.type === "ref" ? field.target : field?.type;
+    if (type === undefined) return false;
+    return this.kir?.entities[type]?.embedded === true || this.kir?.types?.[type] !== undefined;
+  }
 
-    for (const [colName, val] of Object.entries(row)) {
-      const fieldProp = entity?.fields
-        ? Object.keys(entity.fields).find((p) => toSnakeCase(p) === colName) ??
-          (toSnakeCase(tenantField) === colName ? tenantField : colName)
-        : toSnakeCase(tenantField) === colName
-          ? tenantField
-          : colName;
-
-      result[fieldProp] = decodeColumn(entity?.fields?.[fieldProp]?.type, val);
+  /** The property each column is read back as. The tenant's is what the engine's read filter looks for. */
+  private propertiesByColumn(entityName: string): ReadonlyMap<string, string> {
+    let known = this.properties.get(entityName);
+    if (!known) {
+      known = new Map();
+      for (const property of Object.keys(this.kir?.entities[entityName]?.fields ?? {})) {
+        if (!known.has(toSnakeCase(property))) known.set(toSnakeCase(property), property);
+      }
+      const tenantField = (tenantColumn(this.kir) ? this.kir?.multitenancy?.field : undefined) ?? "tenantId";
+      if (!known.has(toSnakeCase(tenantField))) known.set(toSnakeCase(tenantField), tenantField);
+      this.properties.set(entityName, known);
     }
+    return known;
+  }
 
+  private deserializeRow(
+    entityName: string,
+    row: Record<string, unknown>,
+    properties = this.propertiesByColumn(entityName)
+  ): Record<string, unknown> {
+    const fields = this.kir?.entities[entityName]?.fields;
+    const result: Record<string, unknown> = {};
+    for (const [column, value] of Object.entries(row)) {
+      const property = properties.get(column) ?? column;
+      const field = fields?.[property];
+      result[property] =
+        typeof value === "string" && this.isEmbedded(field) ? JSON.parse(value) : decodeColumn(field?.type, value);
+    }
     return result;
   }
 }

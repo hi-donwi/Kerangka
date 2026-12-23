@@ -6,7 +6,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
 import {
   columnOf,
   generateDDL,
@@ -27,6 +27,11 @@ import {
   TimerEntry,
   UniqueConstraintError,
   DecimalPrecisionError,
+  planPredicate,
+  type PredicatePlan,
+  predicateSql,
+  TransactionGate,
+  type TransactionScope,
   UnknownFieldError,
   VersionConflictError,
 } from "@kerangka/ports";
@@ -55,6 +60,42 @@ export interface SqliteStoreOptions {
   kir?: KIRDocument;
 }
 
+/** How many statements a store keeps prepared. A caller chooses filters and sorts, so there is no end to them. */
+const MAX_STATEMENTS = 256;
+/** How long a store waits for another process that is writing to the same file. */
+const BUSY_TIMEOUT_MS = 5000;
+
+interface TableColumn {
+  readonly numeric: boolean;
+  readonly notNull: boolean;
+}
+
+/** How a column is read back: the property it is, and what its text may stand for. */
+interface ColumnReading {
+  readonly property: string;
+  readonly as: "json" | "boolean" | "text" | "undeclared";
+}
+
+/** What a store knows of its database, for as long as the database's schema stays the same. */
+interface SchemaCache {
+  readonly version: number;
+  readonly tables: Map<string, ReadonlyMap<string, TableColumn>>;
+  readonly readings: Map<string, Map<string, ColumnReading>>;
+  readonly statements: Map<string, StatementSync>;
+}
+
+/** The types whose value is the text in the column. One that looks like JSON is still a text. */
+const TEXT_TYPES = new Set(["string", "text", "email", "enum", "ref", "uuid", "date", "datetime", "instant", "time"]);
+
+/** One gate for each database, because stores that share a connection share its transaction. */
+const gates = new WeakMap<DatabaseSync, TransactionGate>();
+
+function gateOf(db: DatabaseSync): TransactionGate {
+  let gate = gates.get(db);
+  if (!gate) gates.set(db, (gate = new TransactionGate()));
+  return gate;
+}
+
 /** The type of a column built from a value rather than from the model. */
 function columnType(value: unknown): string {
   if (typeof value === "number") return Number.isInteger(value) ? "INTEGER" : "REAL";
@@ -64,12 +105,20 @@ function columnType(value: unknown): string {
 export class SqliteStore implements StorePort {
   readonly db: DatabaseSync;
   readonly kir?: KIRDocument;
-  private inTransaction = false;
+  private readonly gate: TransactionGate;
+  /** Set on the store a transaction hands out. */
+  private readonly scope?: TransactionScope;
+  // Held in an object because the store a transaction hands out shares this one's fields.
+  private readonly known: { schema?: SchemaCache } = {};
+  private readonly schemaVersion: StatementSync;
 
   constructor(options: SqliteStoreOptions = {}) {
     this.kir = options.kir;
     this.db = options.database ?? new DatabaseSync(options.dbPath ?? ":memory:");
+    this.gate = gateOf(this.db);
     this.db.exec("PRAGMA foreign_keys = ON;");
+    if (!options.database) this.db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS};`);
+    this.schemaVersion = this.db.prepare("PRAGMA schema_version");
     this.initInternalTables();
   }
 
@@ -129,6 +178,14 @@ export class SqliteStore implements StorePort {
     id: string | number,
     options?: { tenantId?: string; includeSoftDeleted?: boolean }
   ): Promise<T | null> {
+    return this.gate.enter(() => this.read<T>(entityName, id, options), this.scope);
+  }
+
+  private read<T>(
+    entityName: string,
+    id: string | number,
+    options?: { tenantId?: string; includeSoftDeleted?: boolean }
+  ): T | null {
     const tableName = toSnakeCase(entityName);
     if (!this.tableExists(tableName)) return null;
 
@@ -148,8 +205,7 @@ export class SqliteStore implements StorePort {
       sql += ` AND ("deleted" = 0 OR "deleted" IS NULL)`;
     }
 
-    const stmt = this.db.prepare(sql);
-    const row = stmt.get(...params) as Record<string, unknown> | undefined;
+    const row = this.statement(sql).get(...params) as Record<string, unknown> | undefined;
 
     if (!row) return null;
     return this.deserializeRow(entityName, row) as T;
@@ -160,6 +216,10 @@ export class SqliteStore implements StorePort {
     filter?: QueryFilter,
     options?: QueryOptions
   ): Promise<QueryResult<T>> {
+    return this.gate.enter(() => this.list<T>(entityName, filter, options), this.scope);
+  }
+
+  private list<T>(entityName: string, filter?: QueryFilter, options?: QueryOptions): QueryResult<T> {
     const tableName = toSnakeCase(entityName);
     if (!this.tableExists(tableName)) {
       return { items: [], total: 0, limit: options?.limit, offset: options?.offset };
@@ -192,8 +252,9 @@ export class SqliteStore implements StorePort {
       }
     }
 
-    const predicateSql = this.buildPredicate(entityName, options?.where, tableName, params);
-    if (predicateSql) whereClauses.push(predicateSql);
+    const { exact, clauses } = this.pushdown(entityName, options?.where, tableName, params);
+    whereClauses.push(...clauses);
+    const page = exact && options?.exactPage ? options.exactPage : options;
 
     const search = options?.search?.trim();
     if (search) {
@@ -203,115 +264,99 @@ export class SqliteStore implements StorePort {
         .map(([field]) => field);
       if (entity?.key && !searchableFields.includes(entity.key)) searchableFields.push(entity.key);
       if (searchableFields.length > 0) {
-        params.push(`%${search}%`);
-        whereClauses.push(`(${searchableFields.map((field) => `LOWER(CAST(${quoteIdentifier(toSnakeCase(field))} AS TEXT)) LIKE LOWER(?)`).join(" OR ")})`);
+        // `LIKE` takes no notice of case by itself, for the letters `LOWER` knows.
+        params.push(...searchableFields.map(() => `%${search}%`));
+        whereClauses.push(`(${searchableFields.map((field) => `${quoteIdentifier(toSnakeCase(field))} LIKE ?`).join(" OR ")})`);
       }
     }
 
     const whereSql = whereClauses.length > 0 ? ` WHERE ${whereClauses.join(" AND ")}` : "";
 
-    // Count total
-    const countStmt = this.db.prepare(`SELECT COUNT(*) as count FROM ${quoteIdentifier(tableName)}${whereSql}`);
-    const countRow = countStmt.get(...params) as { count: number };
-    const total = countRow?.count ?? 0;
-
-    // Fetch items
     let querySql = `SELECT * FROM ${quoteIdentifier(tableName)}${whereSql}`;
+    // Records that sort the same are in the order they were stored in, on every page.
+    const orderClauses: string[] = [];
 
     if (options?.sort) {
       const columns = this.columnNames(tableName);
-      const orderClauses: string[] = [];
       for (const [k, dir] of Object.entries(options.sort)) {
         const direction = SORT_DIRECTIONS[String(dir).toLowerCase()];
         if (!direction) throw new RangeError("A sort direction must be asc or desc.");
         const column = this.readColumn(entityName, k, columns);
         if (column !== undefined) orderClauses.push(`${column} ${direction}`);
       }
-      if (orderClauses.length > 0) querySql += ` ORDER BY ${orderClauses.join(", ")}`;
+    }
+    querySql += ` ORDER BY ${[...orderClauses, "rowid"].join(", ")}`;
+
+    const limit = page?.limit === undefined ? undefined : wholeNumber(page.limit, "limit");
+    const offset = limit === undefined || page?.offset === undefined ? 0 : wholeNumber(page.offset, "offset");
+    if (limit !== undefined) querySql += ` LIMIT ? OFFSET ?`;
+
+    const rows = this.statement(querySql).all(...params, ...(limit === undefined ? [] : [limit, offset])) as Record<string, unknown>[];
+
+    // A page that is not full is the last one, and says how many there are. Any other needs a count.
+    let total = offset + rows.length;
+    if (limit !== undefined && (rows.length >= limit || (rows.length === 0 && offset > 0))) {
+      const counted = this.statement(`SELECT COUNT(*) as count FROM ${quoteIdentifier(tableName)}${whereSql}`).get(...params);
+      total = (counted as { count: number } | undefined)?.count ?? 0;
     }
 
-    if (options?.limit !== undefined) {
-      querySql += ` LIMIT ${wholeNumber(options.limit, "limit")}`;
-      if (options.offset !== undefined) {
-        querySql += ` OFFSET ${wholeNumber(options.offset, "offset")}`;
-      }
-    }
-
-    const fetchStmt = this.db.prepare(querySql);
-    const rows = fetchStmt.all(...params) as Record<string, unknown>[];
-
-    const items = rows.map((r) => this.deserializeRow(entityName, r) as T);
-
+    const readings = this.readings(entityName);
     return {
-      items,
+      items: rows.map((row) => this.deserializeRow(entityName, row, readings) as T),
       total,
-      limit: options?.limit,
-      offset: options?.offset,
+      limit: page?.limit,
+      offset: page?.offset,
+      ...(exact && options?.exactPage ? { exact } : {}),
     };
   }
 
-  private buildPredicate(
+  /**
+   * The clauses for the part of a predicate SQLite answers as the engine does (ADR-0058), and
+   * whether that is all of it. `like` and `between` are for callers of the store itself: the
+   * engine has neither, so a predicate that holds one is never exact.
+   */
+  private pushdown(
     entityName: string,
-    node: unknown,
+    where: unknown,
     tableName: string,
-    params: unknown[],
-  ): string | undefined {
-    if (!Array.isArray(node) || node.length === 0) return undefined;
-    const [operator, ...args] = node;
-    if (operator === "and") {
-      const clauses: string[] = [];
-      for (const branch of args) {
-        const branchParams = [...params];
-        const clause = this.buildPredicate(entityName, branch, tableName, branchParams);
-        if (clause) {
-          params.splice(0, params.length, ...branchParams);
-          clauses.push(clause);
-        }
+    params: unknown[]
+  ): { exact: boolean; clauses: string[] } {
+    const columns = this.tableColumns(tableName);
+    const fields = this.kir?.entities?.[entityName]?.fields ?? {};
+    const columnOfField = (field: string) => quoteIdentifier(toSnakeCase(field));
+
+    const clauses: string[] = [];
+    const conjuncts = Array.isArray(where) && where[0] === "and" ? where.slice(1) : [where];
+    for (const node of conjuncts) {
+      if (!Array.isArray(node) || (node[0] !== "like" && node[0] !== "between")) continue;
+      const [operator, left, value] = node as [string, unknown, unknown];
+      const field = Array.isArray(left) && left[0] === "get" ? String(left[1]) : "";
+      if (!Object.hasOwn(fields, field) || !columns?.has(toSnakeCase(field))) continue;
+      if (operator === "like" && value !== null && value !== undefined && typeof value !== "object") {
+        params.push(`%${String(value)}%`);
+        clauses.push(`LOWER(CAST(${columnOfField(field)} AS TEXT)) LIKE LOWER(?)`);
+      } else if (operator === "between" && Array.isArray(value) && value.length === 2) {
+        params.push(...value.map((bound) => this.serializeValue(bound)));
+        clauses.push(`${columnOfField(field)} BETWEEN ? AND ?`);
       }
-      return clauses.length > 0 ? `(${clauses.join(" AND ")})` : undefined;
-    }
-    if (operator === "or") {
-      const candidateParams = [...params];
-      const clauses = args.map((branch) => this.buildPredicate(entityName, branch, tableName, candidateParams));
-      if (clauses.some((clause) => !clause)) return undefined;
-      params.splice(0, params.length, ...candidateParams);
-      return clauses.length > 0 ? `(${clauses.join(" OR ")})` : undefined;
-    }
-    if (operator === "not") {
-      const candidateParams = [...params];
-      const clause = this.buildPredicate(entityName, args[0], tableName, candidateParams);
-      if (clause) params.splice(0, params.length, ...candidateParams);
-      return clause ? `(NOT ${clause})` : undefined;
     }
 
-    const left = args[0];
-    if (!Array.isArray(left) || left[0] !== "get" || typeof left[1] !== "string") return undefined;
-    const field = left[1];
-    const entity = this.kir?.entities?.[entityName];
-    if (!entity || (field !== entity.key && !(field in entity.fields)) || !this.hasColumn(tableName, toSnakeCase(field))) {
-      return undefined;
-    }
-    const column = quoteIdentifier(toSnakeCase(field));
-    const value = args[1];
-    if (Array.isArray(value) && operator === "in") {
-      if (value.length === 0) return "1 = 0";
-      params.push(...value);
-      return `${column} IN (${value.map(() => "?").join(", ")})`;
-    }
-    if (operator === "between" && Array.isArray(value) && value.length === 2) {
-      params.push(value[0], value[1]);
-      return `${column} BETWEEN ? AND ?`;
-    }
-    if (value === null || value === undefined || Array.isArray(value)) return undefined;
-    if (operator === "like") {
-      params.push(`%${String(value)}%`);
-      return `LOWER(CAST(${column} AS TEXT)) LIKE LOWER(?)`;
-    }
-    const sqlOperator: Record<string, string> = { "==": "=", "!=": "<>", "<": "<", "<=": "<=", ">": ">", ">=": ">=" };
-    const comparison = sqlOperator[String(operator)];
-    if (!comparison) return undefined;
-    params.push(value);
-    return `${column} ${comparison} ?`;
+    // A table that was built from data can hold numbers in a text column, where they compare as text.
+    const { predicate, exact }: PredicatePlan = planPredicate(this.kir?.entities?.[entityName], where, (field) => {
+      const { type, target = "" } = fields[field]!;
+      if (type === "ref" && this.kir?.entities[target]?.embedded) return false;
+      return columns?.get(toSnakeCase(field))?.numeric === !TEXT_TYPES.has(type);
+    });
+    const sql = predicateSql(predicate, {
+      column: columnOfField,
+      parameter: (value) => {
+        params.push(this.serializeValue(value));
+        return "?";
+      },
+      neverNull: (field) => columns?.get(toSnakeCase(field))?.notNull ?? false,
+    });
+    if (sql !== undefined) clauses.push(sql);
+    return { exact, clauses };
   }
 
   /**
@@ -374,10 +419,10 @@ export class SqliteStore implements StorePort {
       const bound = this.serializeValue(value) as SQLInputValue;
       const taken =
         selfId === undefined
-          ? this.db.prepare(`SELECT 1 FROM ${quoteIdentifier(tableName)} WHERE ${quoteIdentifier(col)} = ? LIMIT 1`).get(bound)
-          : this.db
-              .prepare(`SELECT 1 FROM ${quoteIdentifier(tableName)} WHERE ${quoteIdentifier(col)} = ? AND ${quoteIdentifier(pkCol)} != ? LIMIT 1`)
-              .get(bound, selfId);
+          ? this.statement(`SELECT 1 FROM ${quoteIdentifier(tableName)} WHERE ${quoteIdentifier(col)} = ? LIMIT 1`).get(bound)
+          : this.statement(
+              `SELECT 1 FROM ${quoteIdentifier(tableName)} WHERE ${quoteIdentifier(col)} = ? AND ${quoteIdentifier(pkCol)} != ? LIMIT 1`
+            ).get(bound, selfId);
       if (taken) throw new UniqueConstraintError(entityName, field);
     }
   }
@@ -387,6 +432,14 @@ export class SqliteStore implements StorePort {
     record: Record<string, unknown>,
     options?: { tenantId?: string; actor?: { id?: string } }
   ): Promise<T> {
+    return this.gate.enter(() => this.insert<T>(entityName, record, options), this.scope);
+  }
+
+  private insert<T>(
+    entityName: string,
+    record: Record<string, unknown>,
+    options?: { tenantId?: string; actor?: { id?: string } }
+  ): T {
     const pkCol = this.getPkColumn(entityName);
     const pkProp = this.kir?.entities[entityName]?.key ?? "id";
 
@@ -431,11 +484,11 @@ export class SqliteStore implements StorePort {
 
     const sql = `INSERT INTO ${quoteIdentifier(tableName)} (${cols.join(", ")}) VALUES (${placeholders.join(", ")})`;
     const id = (data[pkProp] ?? data[pkCol] ?? data.id) as string | number;
-    const stmt = this.db.prepare(sql);
+    const stmt = this.statement(sql);
     this.assertUnique(entityName, data);
     this.guardWrite("missing-target", entityName, id, () => stmt.run(...values));
 
-    const created = await this.get<T>(entityName, id, {
+    const created = this.read<T>(entityName, id, {
       tenantId: options?.tenantId,
       includeSoftDeleted: true,
     });
@@ -448,11 +501,20 @@ export class SqliteStore implements StorePort {
     patch: Record<string, unknown>,
     options?: { tenantId?: string; actor?: { id?: string }; expectedVersion?: number }
   ): Promise<T> {
+    return this.gate.enter(() => this.change<T>(entityName, id, patch, options), this.scope);
+  }
+
+  private change<T>(
+    entityName: string,
+    id: string | number,
+    patch: Record<string, unknown>,
+    options?: { tenantId?: string; actor?: { id?: string }; expectedVersion?: number }
+  ): T {
     const tableName = toSnakeCase(entityName);
     const pkCol = this.getPkColumn(entityName);
     const tenantCol = this.getTenantColumn();
 
-    const existing = await this.get<Record<string, unknown>>(entityName, id, {
+    const existing = this.read<Record<string, unknown>>(entityName, id, {
       tenantId: options?.tenantId,
       includeSoftDeleted: true,
     });
@@ -477,26 +539,26 @@ export class SqliteStore implements StorePort {
 
     this.addMissingColumns(entityName, tableName, changes);
 
+    // The store counts versions itself, unless the model has a `version` of another kind.
+    const counted = this.tableColumns(tableName)?.get("version")?.numeric ?? false;
+    // The columns this statement sets itself, whatever the caller sends for them.
+    const assigned = new Set(counted ? ["version"] : []);
+    if (this.hasColumn(tableName, "updated_at")) assigned.add("updated_at");
+    if (options?.actor?.id && this.hasColumn(tableName, "updated_by")) assigned.add("updated_by");
+
     for (const [k, v] of Object.entries(changes)) {
       const colName = this.writeColumn(entityName, k);
-      if (colName === pkCol) continue;
+      if (colName === pkCol || assigned.has(colName)) continue;
       sets.push(`${quoteIdentifier(colName)} = ?`);
       values.push(this.serializeField(entityName, k, v));
     }
 
-    if (this.hasColumn(tableName, "updated_at")) {
-      sets.push(`"updated_at" = datetime('now')`);
-    }
-    if (options?.actor?.id && this.hasColumn(tableName, "updated_by")) {
+    if (assigned.has("updated_at")) sets.push(`"updated_at" = datetime('now')`);
+    if (options?.actor?.id && assigned.has("updated_by")) {
       sets.push(`"updated_by" = ?`);
       values.push(options.actor.id);
     }
-
-    if (this.hasColumn(tableName, "version")) {
-      const nextVersion = ((existing.version as number | undefined) ?? 1) + 1;
-      sets.push(`"version" = ?`);
-      values.push(nextVersion);
-    }
+    if (counted) sets.push(`"version" = COALESCE("version", 1) + 1`);
 
     let sql = `UPDATE ${quoteIdentifier(tableName)} SET ${sets.join(", ")} WHERE ${quoteIdentifier(pkCol)} = ?`;
     values.push(id);
@@ -505,12 +567,20 @@ export class SqliteStore implements StorePort {
       sql += ` AND ${quoteIdentifier(tenantCol)} = ?`;
       values.push(options.tenantId);
     }
+    // Another process can write between the read above and this statement.
+    if (counted && options?.expectedVersion !== undefined) {
+      sql += ` AND COALESCE("version", 1) = ?`;
+      values.push(options.expectedVersion);
+    }
 
-    const stmt = this.db.prepare(sql);
+    const stmt = this.statement(sql);
     this.assertUnique(entityName, patch, id);
-    this.guardWrite("missing-target", entityName, id, () => stmt.run(...values));
+    const written = this.guardWrite("missing-target", entityName, id, () => stmt.run(...values));
+    if (Number(written.changes) === 0 && options?.expectedVersion !== undefined) {
+      throw new VersionConflictError(entityName, String(id), options.expectedVersion);
+    }
 
-    const updated = await this.get<T>(entityName, id, {
+    const updated = this.read<T>(entityName, id, {
       tenantId: options?.tenantId,
       includeSoftDeleted: true,
     });
@@ -522,6 +592,14 @@ export class SqliteStore implements StorePort {
     id: string | number,
     options?: { tenantId?: string; soft?: boolean; actor?: { id?: string } }
   ): Promise<boolean> {
+    return this.gate.enter(() => this.remove(entityName, id, options), this.scope);
+  }
+
+  private remove(
+    entityName: string,
+    id: string | number,
+    options?: { tenantId?: string; soft?: boolean; actor?: { id?: string } }
+  ): boolean {
     const tableName = toSnakeCase(entityName);
     if (!this.tableExists(tableName)) return false;
 
@@ -551,7 +629,7 @@ export class SqliteStore implements StorePort {
         params.push(options.tenantId);
       }
 
-      return this.db.prepare(sql).run(...params).changes > 0;
+      return this.statement(sql).run(...params).changes > 0;
     }
 
     let sql = `DELETE FROM ${quoteIdentifier(tableName)} WHERE ${quoteIdentifier(pkCol)} = ?`;
@@ -564,7 +642,7 @@ export class SqliteStore implements StorePort {
     }
 
     // Nothing removed is an answer of its own: no such record, or not this tenant's.
-    const stmt = this.db.prepare(sql);
+    const stmt = this.statement(sql);
     let removed = 0;
     this.guardWrite("in-use", entityName, id, () => {
       removed = Number(stmt.run(...params).changes);
@@ -573,21 +651,22 @@ export class SqliteStore implements StorePort {
   }
 
   async transaction<R>(fn: (txStore: StorePort) => Promise<R>): Promise<R> {
-    if (this.inTransaction) {
-      return fn(this);
-    }
-    this.inTransaction = true;
-    this.db.exec("BEGIN TRANSACTION;");
-    try {
-      const res = await fn(this);
-      this.db.exec("COMMIT;");
-      return res;
-    } catch (err) {
-      this.db.exec("ROLLBACK;");
-      throw err;
-    } finally {
-      this.inTransaction = false;
-    }
+    return this.gate.transaction(async (scope) => {
+      const nested = scope.depth > 0;
+      const savepoint = `nested_${scope.depth}`;
+      this.db.exec(nested ? `SAVEPOINT ${savepoint};` : "BEGIN;");
+      try {
+        const result = await fn(Object.create(this, { scope: { value: scope } }) as SqliteStore);
+        this.db.exec(nested ? `RELEASE ${savepoint};` : "COMMIT;");
+        return result;
+      } catch (err) {
+        // SQLite ends the transaction itself on some errors, such as a full disk.
+        if (this.db.isTransaction) this.db.exec(nested ? `ROLLBACK TO ${savepoint}; RELEASE ${savepoint};` : "ROLLBACK;");
+        // A schema that is rolled back gets its old version back, and the next change the same number.
+        this.known.schema = undefined;
+        throw err;
+      }
+    }, this.scope);
   }
 
   // ---------------------------------------------------------------------------
@@ -595,16 +674,14 @@ export class SqliteStore implements StorePort {
   // ---------------------------------------------------------------------------
 
   async enqueueOutbox(message: OutboxMessage): Promise<void> {
-    const stmt = this.db.prepare(
-      `INSERT INTO _outbox (id, event_type, payload, aggregate_id, aggregate_type, tenant_id, created_at, dispatched_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-    );
     const createdAt = message.createdAt ?? new Date().toISOString();
-    const payloadStr = typeof message.payload === "string" ? message.payload : JSON.stringify(message.payload);
-    stmt.run(
+    const payload = typeof message.payload === "string" ? message.payload : JSON.stringify(message.payload);
+    await this.send(
+      `INSERT INTO _outbox (id, event_type, payload, aggregate_id, aggregate_type, tenant_id, created_at, dispatched_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       message.id,
       message.eventType,
-      payloadStr,
+      payload,
       message.aggregateId ?? null,
       message.aggregateType ?? null,
       message.tenantId ?? null,
@@ -614,10 +691,10 @@ export class SqliteStore implements StorePort {
   }
 
   async fetchPendingOutbox(limit = 100): Promise<OutboxMessage[]> {
-    const stmt = this.db.prepare(
-      `SELECT * FROM _outbox WHERE dispatched_at IS NULL ORDER BY created_at ASC LIMIT ?`
+    const rows = await this.fetch(
+      `SELECT * FROM _outbox WHERE dispatched_at IS NULL ORDER BY created_at ASC LIMIT ?`,
+      limit
     );
-    const rows = stmt.all(limit) as Record<string, unknown>[];
     return rows.map((r) => ({
       id: r.id as string,
       eventType: r.event_type as string,
@@ -631,8 +708,7 @@ export class SqliteStore implements StorePort {
   }
 
   async markOutboxDispatched(id: string): Promise<void> {
-    const stmt = this.db.prepare(`UPDATE _outbox SET dispatched_at = datetime('now') WHERE id = ?`);
-    stmt.run(id);
+    await this.send(`UPDATE _outbox SET dispatched_at = datetime('now') WHERE id = ?`, id);
   }
 
   // ---------------------------------------------------------------------------
@@ -640,23 +716,28 @@ export class SqliteStore implements StorePort {
   // ---------------------------------------------------------------------------
 
   async enqueueTimer(entry: TimerEntry): Promise<void> {
-    const stmt = this.db.prepare(
-      `INSERT INTO _timers (id, target, payload, trigger_at, dispatched_at)
-       VALUES (?, ?, ?, ?, ?)`
-    );
-    const payloadStr = entry.payload
+    const payload = entry.payload
       ? typeof entry.payload === "string"
         ? entry.payload
         : JSON.stringify(entry.payload)
       : null;
-    stmt.run(entry.id, entry.target, payloadStr, entry.triggerAt, entry.dispatchedAt ?? null);
+    await this.send(
+      `INSERT INTO _timers (id, target, payload, trigger_at, dispatched_at)
+       VALUES (?, ?, ?, ?, ?)`,
+      entry.id,
+      entry.target,
+      payload,
+      entry.triggerAt,
+      entry.dispatchedAt ?? null
+    );
   }
 
-  async fetchDueTimers(now: string, limit = 100): Promise<TimerEntry[]> {
-    const stmt = this.db.prepare(
-      `SELECT * FROM _timers WHERE dispatched_at IS NULL AND trigger_at <= ? ORDER BY trigger_at ASC LIMIT ?`
+  async fetchDueTimers(now?: string | Date, limit = 100): Promise<TimerEntry[]> {
+    const rows = await this.fetch(
+      `SELECT * FROM _timers WHERE dispatched_at IS NULL AND trigger_at <= ? ORDER BY trigger_at ASC LIMIT ?`,
+      new Date(now ?? Date.now()).toISOString(),
+      limit
     );
-    const rows = stmt.all(now, limit) as Record<string, unknown>[];
     return rows.map((r) => ({
       id: r.id as string,
       target: r.target as string,
@@ -667,28 +748,96 @@ export class SqliteStore implements StorePort {
   }
 
   async markTimerDispatched(id: string): Promise<void> {
-    const stmt = this.db.prepare(`UPDATE _timers SET dispatched_at = datetime('now') WHERE id = ?`);
-    stmt.run(id);
+    await this.send(`UPDATE _timers SET dispatched_at = datetime('now') WHERE id = ?`, id);
   }
 
   // ---------------------------------------------------------------------------
   // Internal Helpers
   // ---------------------------------------------------------------------------
 
+  private send(sql: string, ...params: SQLInputValue[]): Promise<unknown> {
+    return this.gate.enter(() => this.statement(sql).run(...params), this.scope);
+  }
+
+  private fetch(sql: string, ...params: SQLInputValue[]): Promise<Record<string, unknown>[]> {
+    return this.gate.enter(() => this.statement(sql).all(...params) as Record<string, unknown>[], this.scope);
+  }
+
+  /**
+   * What is known of the schema, asked for again when the schema changed. SQLite counts the
+   * changes, whoever makes them: this store, another one on the connection, or another process.
+   */
+  private schema(): SchemaCache {
+    const { schema_version: version } = this.schemaVersion.get() as { schema_version: number };
+    if (this.known.schema?.version !== version) {
+      this.known.schema = { version, tables: new Map(), readings: new Map(), statements: new Map() };
+    }
+    return this.known.schema!;
+  }
+
+  /** A prepared statement, kept for the next call. The one that was not used for longest goes first. */
+  private statement(sql: string): StatementSync {
+    const { statements } = this.schema();
+    const kept = statements.get(sql);
+    if (kept) statements.delete(sql);
+    else if (statements.size >= MAX_STATEMENTS) statements.delete(statements.keys().next().value!);
+    const statement = kept ?? this.db.prepare(sql);
+    statements.set(sql, statement);
+    return statement;
+  }
+
+  /** The columns of a table, or undefined when there is no such table. */
+  private tableColumns(tableName: string): ReadonlyMap<string, TableColumn> | undefined {
+    const { tables } = this.schema();
+    let columns = tables.get(tableName);
+    if (!columns) {
+      const rows = this.db.prepare(`PRAGMA table_info(${quoteIdentifier(tableName)})`).all() as {
+        name: string;
+        type: string;
+        notnull: number;
+      }[];
+      columns = new Map(
+        rows.map(({ name, type, notnull }) => [name, { numeric: /INT|REAL|FLOA|DOUB|NUMERIC/i.test(type), notNull: notnull === 1 }])
+      );
+      tables.set(tableName, columns);
+    }
+    return columns.size > 0 ? columns : undefined;
+  }
+
   private tableExists(tableName: string): boolean {
-    const row = this.db
-      .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name = ?`)
-      .get(tableName);
-    return Boolean(row);
+    return this.tableColumns(tableName) !== undefined;
   }
 
   private hasColumn(tableName: string, colName: string): boolean {
-    return this.columnNames(tableName).has(colName);
+    return this.tableColumns(tableName)?.has(colName) ?? false;
   }
 
   private columnNames(tableName: string): Set<string> {
-    const rows = this.db.prepare(`PRAGMA table_info(${quoteIdentifier(tableName)})`).all() as { name: string }[];
-    return new Set(rows.map((c) => c.name));
+    return new Set(this.tableColumns(tableName)?.keys());
+  }
+
+  /** How each column of an entity's table is read back, filled in as columns are met. */
+  private readings(entityName: string): Map<string, ColumnReading> {
+    const { readings } = this.schema();
+    let known = readings.get(entityName);
+    if (!known) {
+      known = new Map();
+      for (const [property, field] of Object.entries(this.kir?.entities[entityName]?.fields ?? {})) {
+        const as = field.type === "list" ? "json"
+          : field.type === "boolean" || field.type === "bool" ? "boolean"
+          : TEXT_TYPES.has(field.type) ? "text"
+          : "undeclared";
+        const column = toSnakeCase(property);
+        if (!known.has(column)) known.set(column, { property, as });
+      }
+      // The tenant is read back under the name the engine's read filter looks for. Left as its
+      // column, every record of a multitenant model was refused to the tenant that owns it.
+      const tenantField = (tenantColumn(this.kir) ? this.kir?.multitenancy?.field : undefined) ?? "tenantId";
+      const tenantCol = this.getTenantColumn();
+      if (!known.has(tenantCol)) known.set(tenantCol, { property: tenantField, as: "undeclared" });
+      readings.set(entityName, known);
+    }
+    return known;
   }
 
   /**
@@ -811,43 +960,30 @@ export class SqliteStore implements StorePort {
     return val;
   }
 
-  private deserializeRow(entityName: string, row: Record<string, unknown>): Record<string, unknown> {
-    const entity = this.kir?.entities[entityName];
-    const tenantField = (tenantColumn(this.kir) ? this.kir?.multitenancy?.field : undefined) ?? "tenantId";
-    const tenantCol = this.getTenantColumn();
+  private deserializeRow(
+    entityName: string,
+    row: Record<string, unknown>,
+    readings = this.readings(entityName)
+  ): Record<string, unknown> {
     const result: Record<string, unknown> = {};
-
-    for (const [colName, val] of Object.entries(row)) {
-      // The tenant is read back under the name the engine's read filter looks for. Left as its
-      // column, every record of a multitenant model was refused to the tenant that owns it.
-      const fieldProp =
-        Object.keys(entity?.fields ?? {}).find((p) => toSnakeCase(p) === colName) ??
-        (colName === tenantCol ? tenantField : colName);
-
-      const fieldDef = entity?.fields?.[fieldProp];
-
-      if (val === null || val === undefined) {
-        result[fieldProp] = null;
-        continue;
-      }
-
-      if (fieldDef?.type === "list" || (typeof val === "string" && (val.startsWith("[") || val.startsWith("{")))) {
-        try {
-          result[fieldProp] = JSON.parse(val as string);
-          continue;
-        } catch {
-          // not valid json, fall through
-        }
-      }
-
-      if (fieldDef?.type === "boolean" || fieldDef?.type === "bool") {
-        result[fieldProp] = Boolean(val);
-        continue;
-      }
-
-      result[fieldProp] = val;
+    for (const [column, value] of Object.entries(row)) {
+      const { property, as } = readings.get(column) ?? { property: column, as: "undeclared" };
+      result[property] = readColumnValue(as, value);
     }
-
     return result;
   }
+}
+
+function readColumnValue(as: ColumnReading["as"], value: unknown): unknown {
+  if (value === null || value === undefined) return null;
+  if (as === "boolean") return Boolean(value);
+  // Nothing says what an undeclared column holds, so there the text itself has to.
+  if (as === "json" || (as === "undeclared" && typeof value === "string" && /^[[{]/.test(value))) {
+    try {
+      return JSON.parse(value as string);
+    } catch {
+      return value;
+    }
+  }
+  return value;
 }

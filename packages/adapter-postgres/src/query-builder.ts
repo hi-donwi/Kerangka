@@ -5,13 +5,14 @@
  * License: Apache-2.0
  */
 
-import { columnOf, KIRDocument, sqlIdentifier, tenantColumn, toSnakeCase } from "@kerangka/compiler";
+import { columnOf, KIRDocument, sqlColumnType, sqlIdentifier, tenantColumn, toSnakeCase } from "@kerangka/compiler";
 import { calendarDate } from "./calendar-date.js";
 import {
   OutboxMessage,
+  planPredicate,
+  predicateSql,
   QueryFilter,
   QueryOptions,
-  QueryPredicate,
   TimerEntry,
   UnknownFieldError
 } from "@kerangka/ports";
@@ -22,57 +23,10 @@ export interface ParameterizedQuery {
   values: any[];
 }
 
-/**
- * Pushdown uses per-type and per-operator gates. The adapter must return a superset of the
- * engine's answer, so each emitted SQL comparison has to use the same value domain as the
- * evaluator. A decimal column is compared as the `numeric` it is, because the engine compares
- * decimals exactly (ADR-0057): the driver sends a number as the decimal it prints as. Text equality uses C collation so only exact strings compare equal.
- */
-const MAX_EXPANDED_MEMBERS = 1000;
-
-const COMPARISON_OPERATORS: Readonly<Record<string, string>> = {
-  "<": "<",
-  "<=": "<=",
-  ">": ">",
-  ">=": ">=",
-  "==": "=",
-  "!=": "<>",
-  "<>": "<>"
-};
-
-const NUMERIC_TYPES = new Set(["int", "integer", "decimal", "float", "number", "double"]);
-const BOOLEAN_TYPES = new Set(["bool", "boolean"]);
-const EXACT_TEXT_TYPES = new Set(["string", "text"]);
-const EQUALITY_OPERATORS = new Set(["!=", "<>", "in"]);
-const EXPRESSION_TAGS = new Set(["get", "actor", "literal", "now", "and", "or", "not", "==", "!=", "<>", "<", "<=", ">", ">=", "in", "is_null"]);
-
-function unwrappedLiteral(value: unknown): { literal: boolean; value: unknown } {
-  if (Array.isArray(value)) {
-    if (value.length === 2 && value[0] === "literal") return { literal: true, value: value[1] };
-    return { literal: false, value: undefined };
-  }
-  return { literal: true, value };
-}
-
-function literalList(value: unknown): unknown[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  if (value.length === 2 && value[0] === "literal" && Array.isArray(value[1])) return value[1] as unknown[];
-  if (value.length > 0 && typeof value[0] === "string" && EXPRESSION_TAGS.has(value[0])) return undefined;
-  return value;
-}
-
-function comparableValueMatches(type: string, operator: string, value: unknown): boolean {
-  if (NUMERIC_TYPES.has(type)) {
-    if (typeof value !== "number" || !Number.isFinite(value)) return false;
-    return (type !== "int" && type !== "integer") || Number.isSafeInteger(value);
-  }
-  if (BOOLEAN_TYPES.has(type)) return typeof value === "boolean";
-  return (EQUALITY_OPERATORS.has(operator) || operator === "==")
-    && EXACT_TEXT_TYPES.has(type)
-    && typeof value === "string";
-}
-
 const SORT_DIRECTIONS: Readonly<Record<string, string>> = { asc: "ASC", desc: "DESC" };
+
+const WHOLE_TYPES = new Set(["int", "integer"]);
+const TEXT_TYPES = new Set(["string", "text", "email", "enum", "ref"]);
 
 /** A page size or an offset. PostgreSQL would refuse anything else, with an error of its own. */
 function wholeNumber(value: number, name: string): number {
@@ -80,13 +34,8 @@ function wholeNumber(value: number, name: string): number {
   return value;
 }
 
-function sqlColumn(field: string, type: string, operator: string): string {
-  const column = sqlIdentifier(toSnakeCase(field));
-  if (EXACT_TEXT_TYPES.has(type) && (EQUALITY_OPERATORS.has(operator) || operator === "==")) {
-    return `${column} COLLATE "C"`;
-  }
-  return column;
-}
+/** The largest number an `INTEGER` parameter holds. A larger one is refused, not compared. */
+const MAX_INTEGER = 2147483647;
 
 export class PostgresQueryBuilder {
   private readonly kir?: KIRDocument;
@@ -102,7 +51,7 @@ export class PostgresQueryBuilder {
   ): ParameterizedQuery {
     const tableName = sqlIdentifier(toSnakeCase(entityName));
     const pkCol = sqlIdentifier(this.getPkColumn(entityName));
-    const tenantCol = this.getTenantColumn();
+    const tenantCol = this.getTenantColumn(entityName);
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const values: any[] = [id];
@@ -125,10 +74,10 @@ export class PostgresQueryBuilder {
     entityName: string,
     filter?: QueryFilter,
     options?: QueryOptions
-  ): { dataQuery: ParameterizedQuery; countQuery: ParameterizedQuery } {
+  ): { dataQuery: ParameterizedQuery; countQuery: ParameterizedQuery; exact: boolean } {
     const tableName = sqlIdentifier(toSnakeCase(entityName));
     const pkCol = sqlIdentifier(this.getPkColumn(entityName));
-    const tenantCol = this.getTenantColumn();
+    const tenantCol = this.getTenantColumn(entityName);
     const entity = this.kir?.entities[entityName];
 
     const whereClauses: string[] = [];
@@ -152,21 +101,38 @@ export class PostgresQueryBuilder {
       }
     }
 
-    // The comparisons from `options.where`, which `filter` cannot carry. See ADR-0039 and
-    // ADR-0041 for what may push, and why everything else must not.
-    for (const clause of this.pushableComparisons(entityName, options?.where, () => `$${paramIndex++}`)) {
-      whereClauses.push(clause.text);
-      values.push(...clause.values);
-    }
+    // The part of `options.where` that PostgreSQL answers as the engine does. See ADR-0039 for
+    // why nothing else may be asked for, and ADR-0058 for how that is decided.
+    const { predicate, exact } = planPredicate(entity, options?.where, (field) => {
+      const { type } = entity!.fields[field]!;
+      return !TEXT_TYPES.has(type) || this.isText(entityName, field);
+    });
+    const pushed = predicateSql(predicate, {
+      // Only equal bytes are equal in the "C" collation. A column can be given a looser one, which
+      // could make `<>` drop a record the engine keeps. For the others it could only add one, and
+      // naming a collation there would keep PostgreSQL from using the column's index.
+      column: (field, operator) => {
+        const strict = (operator === "<>" || operator === "not in") && TEXT_TYPES.has(entity!.fields[field]!.type);
+        return `${sqlIdentifier(toSnakeCase(field))}${strict ? ' COLLATE "C"' : ""}`;
+      },
+      parameter: (value, field) => {
+        values.push(value);
+        const wide = WHOLE_TYPES.has(entity!.fields[field]!.type) && Math.abs(value as number) > MAX_INTEGER;
+        return `$${paramIndex++}${wide ? "::numeric" : ""}`;
+      },
+      neverNull: (field) => entity?.fields[field]?.required === true,
+    });
+    if (pushed !== undefined) whereClauses.push(pushed);
+    const page = exact && options?.exactPage ? options.exactPage : options;
 
     const search = options?.search?.trim();
     if (search) {
       const searchableFields = Object.entries(entity?.fields ?? {})
         .filter(([, field]) => ["string", "text", "enum", "ref"].includes(String((field as { type?: unknown }).type)))
-        .map(([field]) => sqlIdentifier(toSnakeCase(field)));
-      if (entity?.key && !searchableFields.includes(pkCol)) searchableFields.push(pkCol);
+        .map(([field]) => field);
+      if (entity?.key && !searchableFields.includes(entity.key)) searchableFields.push(entity.key);
       if (searchableFields.length > 0) {
-        whereClauses.push(`(${searchableFields.map((field) => `${field} ILIKE $${paramIndex}`).join(" OR ")})`);
+        whereClauses.push(`(${searchableFields.map((field) => `${sqlIdentifier(toSnakeCase(field))}${this.isText(entityName, field) ? "" : "::text"} ILIKE $${paramIndex}`).join(" OR ")})`);
         values.push(`%${search}%`);
         paramIndex += 1;
       }
@@ -178,27 +144,31 @@ export class PostgresQueryBuilder {
 
     let sql = `SELECT * FROM ${tableName}${whereSql}`;
 
-    if (options?.sort) {
-      const orderClauses = Object.entries(options.sort).map(([col, dir]) => {
-        const direction = SORT_DIRECTIONS[String(dir).toLowerCase()];
-        if (!direction) throw new RangeError("A sort direction must be asc or desc.");
-        return `${this.column(entityName, col)} ${direction}`;
-      });
-      if (orderClauses.length > 0) sql += ` ORDER BY ${orderClauses.join(", ")}`;
+    // Records that sort the same come in the order of their keys, on every page.
+    const order = Object.entries(options?.sort ?? {}).map(([col, dir]) => {
+      const direction = SORT_DIRECTIONS[String(dir).toLowerCase()];
+      if (!direction) throw new RangeError("A sort direction must be asc or desc.");
+      return { column: this.column(entityName, col), direction };
+    });
+    // The key is unique within a tenant, so a list of every tenant needs the tenant too.
+    for (const column of tenantCol && !options?.tenantId ? [pkCol, tenantCol] : [pkCol]) {
+      if (!order.some((by) => by.column === column)) order.push({ column, direction: "ASC" });
     }
+    sql += ` ORDER BY ${order.map(({ column, direction }) => `${column} ${direction}`).join(", ")}`;
 
-    if (options?.limit !== undefined) {
+    if (page?.limit !== undefined) {
       sql += ` LIMIT $${paramIndex++}`;
-      values.push(wholeNumber(options.limit, "limit"));
-      if (options.offset !== undefined) {
+      values.push(wholeNumber(page.limit, "limit"));
+      if (page.offset !== undefined) {
         sql += ` OFFSET $${paramIndex++}`;
-        values.push(wholeNumber(options.offset, "offset"));
+        values.push(wholeNumber(page.offset, "offset"));
       }
     }
 
     return {
       dataQuery: { sql, values },
       countQuery: { sql: countSql, values: countValues },
+      exact: exact && options?.exactPage !== undefined,
     };
   }
 
@@ -208,7 +178,7 @@ export class PostgresQueryBuilder {
     options?: { tenantId?: string; actor?: { id?: string } }
   ): ParameterizedQuery {
     const tableName = sqlIdentifier(toSnakeCase(entityName));
-    const tenantCol = this.getTenantColumn();
+    const tenantCol = this.getTenantColumn(entityName);
 
     const data: Record<string, unknown> = { ...record };
     // A write made inside a tenant stays inside it, whatever the record says.
@@ -246,7 +216,7 @@ export class PostgresQueryBuilder {
   ): ParameterizedQuery {
     const tableName = sqlIdentifier(toSnakeCase(entityName));
     const pkCol = sqlIdentifier(this.getPkColumn(entityName));
-    const tenantCol = this.getTenantColumn();
+    const tenantCol = this.getTenantColumn(entityName);
 
     const sets: string[] = [];
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -258,7 +228,8 @@ export class PostgresQueryBuilder {
     // refuses a statement that assigns one column twice.
     const assigned = new Set(["updated_at"]);
     if (options?.actor?.id) assigned.add("updated_by");
-    if (options?.expectedVersion !== undefined) assigned.add("version");
+    const counted = this.countsVersions(entityName);
+    if (counted) assigned.add("version");
 
     const changes: Record<string, unknown> = { ...patch };
     if (tenantCol && options?.tenantId) this.dropTenant(changes);
@@ -276,9 +247,8 @@ export class PostgresQueryBuilder {
       values.push(options.actor.id);
     }
 
-    if (options?.expectedVersion !== undefined) {
-      sets.push(`version = version + 1`);
-    }
+    // Every change counts, whether or not this caller checks: the next one that does must see it.
+    if (counted) sets.push(`version = version + 1`);
 
     const idParam = `$${paramIndex++}`;
     values.push(id);
@@ -291,7 +261,7 @@ export class PostgresQueryBuilder {
       sql += ` AND ${tenantCol} = ${tenantParam}`;
     }
 
-    if (options?.expectedVersion !== undefined) {
+    if (counted && options?.expectedVersion !== undefined) {
       const versionParam = `$${paramIndex++}`;
       values.push(options.expectedVersion);
       sql += ` AND version = ${versionParam}`;
@@ -308,7 +278,7 @@ export class PostgresQueryBuilder {
   ): ParameterizedQuery {
     const tableName = sqlIdentifier(toSnakeCase(entityName));
     const pkCol = sqlIdentifier(this.getPkColumn(entityName));
-    const tenantCol = this.getTenantColumn();
+    const tenantCol = this.getTenantColumn(entityName);
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const values: any[] = [];
@@ -409,84 +379,18 @@ export class PostgresQueryBuilder {
     };
   }
 
-  // ---------------------------------------------------------------------------
-  // Internal Helpers
-  // ---------------------------------------------------------------------------
-
-  /**
-   * The conjuncts of `where` that may become SQL comparisons, and nothing else.
-   *
-   * `or` is a disjunction, so neither of its operands is a necessary condition and neither may
-   * be pushed. A supported equality stays in the AST until this typed gate checks the KIR field
-   * and its literal; it is never lifted into an untyped QueryFilter. Anything whose right side
-   * is itself an expression is skipped, because the value is not known here — and so is a NULL
-   * or missing right side, which can differ from SQL's three-valued logic (ADR-0041).
-   *
-   * Returns a superset-only contribution by construction: a conjunct is either provably implied
-   * by the predicate or it is not emitted at all. `nextParam` allocates `$n` placeholders so
-   * numbering stays in order alongside ordinary QueryFilter constraints.
-   */
-  private pushableComparisons(
-    entityName: string,
-    where: QueryPredicate,
-    nextParam: () => string
-  ): Array<{ text: string; values: unknown[] }> {
-    const clauses: Array<{ text: string; values: unknown[] }> = [];
-    if (!Array.isArray(where)) return clauses;
-
-    const [op, left, right] = where as [string, ...unknown[]];
-    if (op === "and") {
-      for (const branch of where.slice(1)) {
-        clauses.push(...this.pushableComparisons(entityName, branch, nextParam));
-      }
-      return clauses;
-    }
-
-    const operator = COMPARISON_OPERATORS[op];
-    if (operator) {
-      if (!Array.isArray(left) || left[0] !== "get" || typeof left[1] !== "string" || left.length !== 2) return clauses;
-      const literal = unwrappedLiteral(right);
-      if (!literal.literal || literal.value === null || literal.value === undefined) return clauses;
-
-      const field = left[1];
-      const definition = this.kir?.entities[entityName]?.fields?.[field];
-      if (!definition?.required || !comparableValueMatches(definition.type, op, literal.value)) return clauses;
-
-      clauses.push({
-        text: `${sqlColumn(field, definition.type, op)} ${operator} ${nextParam()}`,
-        values: [literal.value]
-      });
-      return clauses;
-    }
-
-    if (op === "in") clauses.push(...this.pushableMembership(entityName, left, right, nextParam));
-    return clauses;
+  /** Whether a field is in a text column. A reference has the type of the key it holds; an embedded record is JSON. */
+  private isText(entityName: string, field: string): boolean {
+    const definition = this.kir?.entities[entityName]?.fields[field];
+    if (!this.kir || !definition) return true;
+    if (definition.type === "ref" && this.kir.entities[definition.target ?? ""]?.embedded) return false;
+    return /^(TEXT|VARCHAR)/.test(sqlColumnType(this.kir, definition, "postgres"));
   }
 
-  /** Push a literal membership list only when the database and typed evaluator agree per value. */
-  private pushableMembership(
-    entityName: string,
-    left: unknown,
-    right: unknown,
-    nextParam: () => string
-  ): Array<{ text: string; values: unknown[] }> {
-    const clauses: Array<{ text: string; values: unknown[] }> = [];
-    if (!Array.isArray(left) || left[0] !== "get" || typeof left[1] !== "string" || left.length !== 2) return clauses;
-    const values = literalList(right);
-    if (!values || values.length > MAX_EXPANDED_MEMBERS) return clauses;
-
-    const field = left[1];
-    const definition = this.kir?.entities[entityName]?.fields?.[field];
-    if (!definition?.required) return clauses;
-    if (values.length === 0) {
-      clauses.push({ text: "FALSE", values: [] });
-      return clauses;
-    }
-    if (!values.every((value) => comparableValueMatches(definition.type, "in", value))) return clauses;
-
-    const placeholders = values.map(() => nextParam()).join(", ");
-    clauses.push({ text: `${sqlColumn(field, definition.type, "in")} IN (${placeholders})`, values: [...values] });
-    return clauses;
+  /** The store counts versions itself, unless the model has a `version` of another kind. */
+  private countsVersions(entityName: string): boolean {
+    const declared = this.kir?.entities[entityName]?.fields.version?.type;
+    return declared === undefined || declared === "int" || declared === "integer";
   }
 
   private getPkColumn(entityName: string): string {
@@ -494,9 +398,16 @@ export class PostgresQueryBuilder {
     return toSnakeCase(prop);
   }
 
-  private getTenantColumn(): string | null {
-    const column = tenantColumn(this.kir);
-    return column === null ? null : sqlIdentifier(column);
+  /**
+   * The column that says whose record a row is. A model that declares no tenancy may still have a
+   * field for it, and without a model the table has to: scoping by a column that is not there is an
+   * error, and leaving the scope out would answer with every tenant's records.
+   */
+  private getTenantColumn(entityName: string): string | null {
+    const declared = tenantColumn(this.kir);
+    if (declared !== null) return sqlIdentifier(declared);
+    const fields = this.kir?.entities[entityName]?.fields;
+    return !this.kir || Object.keys(fields ?? {}).some((field) => toSnakeCase(field) === "tenant_id") ? "tenant_id" : null;
   }
 
   /**
@@ -511,7 +422,7 @@ export class PostgresQueryBuilder {
   }
 
   private dropTenant(values: Record<string, unknown>): void {
-    const tenantCol = tenantColumn(this.kir);
+    const tenantCol = tenantColumn(this.kir) ?? "tenant_id";
     for (const key of Object.keys(values)) {
       if (key === "tenantId" || toSnakeCase(key) === tenantCol) delete values[key];
     }
