@@ -28,13 +28,21 @@ interface ProblemBody {
   invalidParams?: Array<{ name?: string; reason?: string }>;
 }
 
+/**
+ * The codes `HttpAdapter` of UIDL-Runtime gives the same statuses. A server of Kerangka sends no 401,
+ * 412 or 429 itself: they come from what a host puts in front of it, such as a sign-in check, a
+ * proxy or a rate limiter.
+ */
 const STATUS_TO_CODE: Record<number, DataErrorCode> = {
   400: "validation",
+  401: "unauthorized",
   403: "forbidden",
   404: "not_found",
   408: "timeout",
   409: "conflict",
+  412: "conflict",
   422: "validation",
+  429: "rate_limited",
 };
 
 /** Kerangka error codes that refine the HTTP status into a UIDL error code. */
