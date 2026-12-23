@@ -8,7 +8,7 @@
 import { DeclaredReference, declaredReferences } from "./references.js";
 import { KIRDocument } from "./types.js";
 
-/** One `unique` field: no two records of `entity` hold the same value in `field`. */
+/** One `unique` field: no two records of `entity`, or of one tenant's, hold the same value in `field`. */
 export interface DeclaredUnique {
   readonly entity: string;
   readonly field: string;
@@ -38,11 +38,12 @@ export function declaredKeys(kir: KIRDocument): Record<string, string> {
   return keys;
 }
 
-/** What a store without a database enforces for a model: its references, unique fields and keys. */
+/** What a store without a database enforces for a model: its references, unique fields and keys, within each tenant. */
 export interface DeclaredStoreRules {
   readonly references: DeclaredReference[];
   readonly uniques: DeclaredUnique[];
   readonly keys: Record<string, string>;
+  readonly multitenant: boolean;
 }
 
 /**
@@ -50,5 +51,10 @@ export interface DeclaredStoreRules {
  * store's options.
  */
 export function declaredStoreRules(kir: KIRDocument): DeclaredStoreRules {
-  return { references: declaredReferences(kir), uniques: declaredUniques(kir), keys: declaredKeys(kir) };
+  return {
+    references: declaredReferences(kir),
+    uniques: declaredUniques(kir),
+    keys: declaredKeys(kir),
+    multitenant: kir.multitenancy !== undefined,
+  };
 }

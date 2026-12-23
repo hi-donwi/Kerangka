@@ -23,6 +23,10 @@ Attached directly to field declarations or in shorthand syntax:
 }
 ```
 
+No two records of an entity hold the same value in a `unique` field. In a model with `multitenancy` that
+applies within each tenant, as it does to the key: two tenants may hold the same value. Any number of
+records may have no value. The store enforces it and answers `NOT_UNIQUE`.
+
 ### 2.2 Entity Business Rules
 Declared under the entity's `rules` list:
 ```json

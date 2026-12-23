@@ -20,8 +20,31 @@ All notable changes to this project are documented here. The format follows
 - `kerangka serve` and `kerangka dev` take `--host`, and `--port 0` for a free port. `KerangkaServer.port` says which
   one it became.
 
+### Changed
+
+- **In a model with `multitenancy`, a `unique` value is unique within its tenant** (ADR-0062), as a key is. It was unique
+  across all tenants, so a second tenant could not have an invoice `INV-1`, and heard that someone else had it.
+  A PostgreSQL database changes when `initSchema` or the output of `kerangka ddl` runs again; an SQLite table has to be
+  built again. A `StorePort` of your own has to do the same, in Go too. If you relied on a value that is unique
+  across tenants, add an index for it by hand.
+
 ### Fixed
 
+- **`kerangka db diff` writes what a column accepts.** An enum value that is added or removed, a `min` or `max`, a
+  field that becomes `unique` or stops being it, another target of a reference and, on PostgreSQL, a default gave no
+  step at all, so the database refused what the model allowed. A reference that is added gets its foreign key now. One
+  that an earlier migration added has none: `ALTER TABLE "item" ADD CONSTRAINT "fk_item_customer" FOREIGN KEY
+  ("customer") REFERENCES "customer" ("id")` adds it, with the tenant column first on both sides where there is one.
+- `kerangka db diff` refuses a change of the tenant column or of a key. It said that nothing had changed.
+- A migration for SQLite can add a `unique` column. SQLite refused the statement.
+- `MemoryStore` refuses a reference to a record of another tenant, as a database does.
+- A duplicate key in a model with tenants names the key as its field. It named the columns `org_id, id`.
+- A transaction of `SqliteStore` takes the write lock when it starts. One that read before it wrote failed at once
+  with `database is locked` when another process had written in between.
+- `PostgresStore.initSchema({ schema })` refuses a pool whose connections do not look in that schema. The tables
+  were created, and then most queries did not find them.
+- A default that only the engine can work out, such as `actor.id`, is no longer the default of the column. A row
+  written without the engine got the text `actor.id` as its author.
 - **Several servers on one store do each event and each timer once** (ADR-0059). Every server that polled
   delivered every pending event and ran every due timer: with three servers, 100 events were delivered 297
   times. A server now claims its work first, for 60 seconds unless `leaseMs` says otherwise, and the work

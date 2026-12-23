@@ -461,12 +461,14 @@ export class SqliteStore implements StorePort {
 
   /**
    * The property a unique violation is about. SQLite words it `UNIQUE constraint failed:
-   * table.column`; when that cannot be read the key is the best answer, since a second record
-   * with the same key is the violation every table has.
+   * table.column`, with the tenant's column before it when values are unique within a tenant. When
+   * that cannot be read the key is the best answer, since a second record with the same key is the
+   * violation every table has.
    */
   private violatedProperty(entityName: string, err: unknown): string {
     const key = this.kir?.entities[entityName]?.key ?? "id";
-    const column = /constraint failed: [^.\s,]+\.([^\s,]+)/.exec(err instanceof Error ? err.message : "")?.[1];
+    const named = /constraint failed: (.+)$/.exec(err instanceof Error ? err.message : "")?.[1]?.split(", ") ?? [];
+    const column = named.at(-1)?.split(".").at(-1);
     if (!column || column === toSnakeCase(key)) return key;
     const fields = Object.keys(this.kir?.entities[entityName]?.fields ?? {});
     return fields.find((field) => toSnakeCase(field) === column) ?? column;
@@ -474,16 +476,26 @@ export class SqliteStore implements StorePort {
 
   /**
    * Refuses a record that gives a field the model declares `unique` a value another record
-   * holds. A table that was built from data has no `UNIQUE` column to refuse it, so the store
+   * of its tenant holds. A table that was built from data has no `UNIQUE` column to refuse it, so the store
    * asks; with nothing awaited between the question and the write, no other write in this
    * process can slip in. Missing and null values are absent; an empty string is a value. A soft deleted
    * record still counts, as its row does.
    */
-  private assertUnique(entityName: string, values: Record<string, unknown>, selfId?: string | number): void {
+  private assertUnique(
+    entityName: string,
+    values: Record<string, unknown>,
+    record: { id?: string | number; tenant: unknown }
+  ): void {
     const entity = this.kir?.entities[entityName];
     if (!entity) return;
     const tableName = toSnakeCase(entityName);
-    const pkCol = this.getPkColumn(entityName);
+    const tenantCol = tenantColumn(this.kir);
+    const others: Array<[string, SQLInputValue]> = [];
+    if (record.id !== undefined) others.push([`${quoteIdentifier(this.getPkColumn(entityName))} != ?`, record.id]);
+    if (tenantCol && this.hasColumn(tableName, tenantCol)) {
+      others.push([`${quoteIdentifier(tenantCol)} IS ?`, this.serializeValue(record.tenant ?? null) as SQLInputValue]);
+    }
+    const among = others.map(([condition]) => ` AND ${condition}`).join("");
     for (const [field, def] of Object.entries(entity.fields ?? {})) {
       if (!def.unique || field === entity.key) continue;
       const value = values[field];
@@ -491,12 +503,9 @@ export class SqliteStore implements StorePort {
       const col = toSnakeCase(field);
       if (!this.hasColumn(tableName, col)) continue;
       const bound = this.serializeValue(value) as SQLInputValue;
-      const taken =
-        selfId === undefined
-          ? this.statement(`SELECT 1 FROM ${quoteIdentifier(tableName)} WHERE ${quoteIdentifier(col)} = ? LIMIT 1`).get(bound)
-          : this.statement(
-              `SELECT 1 FROM ${quoteIdentifier(tableName)} WHERE ${quoteIdentifier(col)} = ? AND ${quoteIdentifier(pkCol)} != ? LIMIT 1`
-            ).get(bound, selfId);
+      const taken = this.statement(
+        `SELECT 1 FROM ${quoteIdentifier(tableName)} WHERE ${quoteIdentifier(col)} = ?${among} LIMIT 1`
+      ).get(bound, ...others.map(([, value]) => value));
       if (taken) throw new UniqueConstraintError(entityName, field);
     }
   }
@@ -559,7 +568,7 @@ export class SqliteStore implements StorePort {
     const sql = `INSERT INTO ${quoteIdentifier(tableName)} (${cols.join(", ")}) VALUES (${placeholders.join(", ")})`;
     const id = (data[pkProp] ?? data[pkCol] ?? data.id) as string | number;
     const stmt = this.statement(sql);
-    this.assertUnique(entityName, data);
+    this.assertUnique(entityName, data, { tenant: this.tenantOf(data) });
     this.guardWrite("missing-target", entityName, id, () => stmt.run(...values));
 
     const created = this.read<T>(entityName, id, {
@@ -648,7 +657,7 @@ export class SqliteStore implements StorePort {
     }
 
     const stmt = this.statement(sql);
-    this.assertUnique(entityName, patch, id);
+    this.assertUnique(entityName, patch, { id, tenant: options?.tenantId ?? this.tenantOf({ ...existing, ...patch }) });
     const written = this.guardWrite("missing-target", entityName, id, () => stmt.run(...values));
     if (Number(written.changes) === 0 && options?.expectedVersion !== undefined) {
       throw new VersionConflictError(entityName, String(id), options.expectedVersion);
@@ -728,7 +737,9 @@ export class SqliteStore implements StorePort {
     return this.commits.transaction(() => this.gate.transaction(async (scope) => {
       const nested = scope.depth > 0;
       const savepoint = `nested_${scope.depth}`;
-      this.db.exec(nested ? `SAVEPOINT ${savepoint};` : "BEGIN;");
+      // A transaction that reads before it writes would take the lock halfway, and SQLite does not let it
+      // wait there: what it has read could change. It waits for the other writers here, before it reads.
+      this.db.exec(nested ? `SAVEPOINT ${savepoint};` : "BEGIN IMMEDIATE;");
       try {
         const result = await fn(Object.create(this, { scope: { value: scope } }) as SqliteStore);
         this.db.exec(nested ? `RELEASE ${savepoint};` : "COMMIT;");
@@ -988,6 +999,11 @@ export class SqliteStore implements StorePort {
     const column = columnOf(this.kir, entityName, property);
     if (column === undefined) throw new UnknownFieldError(entityName, property);
     return column;
+  }
+
+  private tenantOf(values: Record<string, unknown>): unknown {
+    const tenantCol = this.getTenantColumn();
+    return Object.entries(values).find(([key]) => key === "tenantId" || toSnakeCase(key) === tenantCol)?.[1];
   }
 
   private dropTenant(values: Record<string, unknown>): void {

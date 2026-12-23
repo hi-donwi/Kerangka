@@ -65,3 +65,4 @@ This directory records all significant architectural, semantic, and structural d
 | [0059](0059-work-that-servers-share-is-claimed-before-it-is-done.md) | Work That Servers Share Is Claimed before It Is Done | Accepted | 2026-12-23 |
 | [0060](0060-a-model-declares-the-indexes-of-its-lists.md) | A Model Declares the Indexes of Its Lists | Accepted | 2026-12-23 |
 | [0061](0061-every-server-plans-the-schedules-of-its-model.md) | Every Server Plans the Schedules of Its Model | Accepted | 2026-12-23 |
+| [0062](0062-a-value-is-unique-within-its-tenant.md) | A Value Is Unique within Its Tenant | Accepted | 2026-12-23 |

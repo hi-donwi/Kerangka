@@ -141,6 +141,11 @@ export interface MemoryStoreOptions {
    * database whose primary key is that column. Without it the key is `id`.
    */
   keys?: Readonly<Record<string, string>>;
+  /**
+   * Whether records belong to tenants. Then a value is unique within a tenant, and a reference points
+   * at a record of the same one. Without it `tenantId` is a field like any other.
+   */
+  multitenant?: boolean;
 }
 
 /** A blank is how a form, or a record read back, says "no reference". */
@@ -175,6 +180,7 @@ export class MemoryStore implements StorePort {
   private readonly incoming = new Map<string, MemoryStoreReference[]>();
   private readonly uniqueFields = new Map<string, string[]>();
   private readonly keyFields = new Map<string, string>();
+  private readonly multitenant: boolean;
   /** The last number handed out as a generated id, by entity, so a deleted id is not handed out again. */
   private readonly generated = new Map<string, number>();
 
@@ -190,6 +196,7 @@ export class MemoryStore implements StorePort {
       this.uniqueFields.set(rule.entity, [...(this.uniqueFields.get(rule.entity) ?? []), rule.field]);
     }
     for (const [entity, key] of Object.entries(options?.keys ?? {})) this.keyFields.set(entity, key);
+    this.multitenant = options?.multitenant ?? false;
     this.data = initialData ?? new Map();
     for (const [entityName, table] of this.data) {
       for (const [id, record] of table) this.index(entityName, id, undefined, record);
@@ -340,12 +347,12 @@ export class MemoryStore implements StorePort {
     const id = isBlank(given) ? this.generateId(entityName, table) : String(given);
     if (table.has(id)) throw new UniqueConstraintError(entityName, keyField ?? "id");
     data.id = id;
-    this.assertUnique(entityName, id, data);
-    this.assertTargetsExist(entityName, id, data);
-
     if (options?.tenantId) {
       data.tenantId = options.tenantId;
     }
+    this.assertUnique(entityName, id, data);
+    this.assertTargetsExist(entityName, id, data);
+
     data.createdAt = new Date().toISOString();
     data.updatedAt = new Date().toISOString();
     if (options?.actor?.id) {
@@ -504,6 +511,11 @@ export class MemoryStore implements StorePort {
     return String(next);
   }
 
+  /** Whether two records can be of one tenant. One without a tenant, such as a seeded one, is seen by all of them. */
+  private sameTenant(a: Record<string, unknown>, b: Record<string, unknown> | undefined): boolean {
+    return !this.multitenant || !a.tenantId || !b?.tenantId || a.tenantId === b.tenantId;
+  }
+
   /**
    * Refuses a record that gives a `unique` field a value another record holds. On an update only
    * a field that changed is checked, as a database checks a constraint only when its column is
@@ -519,8 +531,9 @@ export class MemoryStore implements StorePort {
       const value = record[field];
       if (value === undefined || value === null || typeof value === "object") continue;
       if (before && before[field] === value) continue;
-      const holders = this.indexes.get(entityName)?.get(field)?.get(indexKey(value));
-      if (holders && [...holders].some((holder) => String(holder) !== recordId)) {
+      const holders = this.indexes.get(entityName)?.get(field)?.get(indexKey(value)) ?? [];
+      const table = this.data.get(entityName);
+      if ([...holders].some((holder) => String(holder) !== recordId && this.sameTenant(record, table?.get(holder)))) {
         throw new UniqueConstraintError(entityName, field);
       }
     }
@@ -541,8 +554,8 @@ export class MemoryStore implements StorePort {
       const value = record[rule.field];
       if (isBlank(value)) continue;
       if (before && before[rule.field] === value) continue;
-      const found = typeof value !== "object" && this.data.get(rule.target)?.has(String(value));
-      if (!found) throw new ReferenceConstraintError("missing-target", entityName, recordId);
+      const target = typeof value === "object" ? undefined : this.data.get(rule.target)?.get(String(value));
+      if (!target || !this.sameTenant(record, target)) throw new ReferenceConstraintError("missing-target", entityName, recordId);
     }
   }
 

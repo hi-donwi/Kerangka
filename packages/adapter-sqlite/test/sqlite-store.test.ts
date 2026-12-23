@@ -434,4 +434,19 @@ describe("SQLite Store Adapter: work that several processes share (ADR-0059)", (
     expect(await store.claimDueTimers(claim)).toMatchObject([{ id: "old", payload: { a: 1 } }]);
     store.db.close();
   }));
+
+  it.each(["delete", "wal"])("lets no other process write between what a transaction reads and writes (journal: %s)", (journal) => inFile(async (file) => {
+    const [one, two] = [new SqliteStore({ dbPath: file }), new SqliteStore({ dbPath: file })];
+    one.db.exec(`PRAGMA journal_mode = ${journal}`);
+    two.db.exec("PRAGMA busy_timeout = 0");
+    await one.create("Stock", { id: "s", qty: 5 });
+    await one.transaction(async (tx) => {
+      const stock = await tx.get<{ qty: number }>("Stock", "s");
+      await expect(two.update("Stock", "s", { qty: 100 })).rejects.toThrow(/locked/);
+      await tx.update("Stock", "s", { qty: stock!.qty - 1 });
+    });
+    expect(await two.get("Stock", "s")).toMatchObject({ qty: 4 });
+    one.db.close();
+    two.db.close();
+  }));
 });

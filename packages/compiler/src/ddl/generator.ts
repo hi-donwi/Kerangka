@@ -6,6 +6,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { compileExpression, K1_FUNCTIONS } from "@kerangka/k1";
 import { FieldDefinition, KIRDocument } from "../types.js";
 
 export type SQLDialect = "postgres" | "sqlite";
@@ -41,6 +42,18 @@ export function isSqlExpressionDefault(field: FieldDefinition): boolean {
   );
 }
 
+/** Whether the engine works a default out for each record: `actor.id` and `uuid()`, but not `draft` or `o-7`. */
+function isComputedDefault(value: string): boolean {
+  try {
+    const node = compileExpression(value);
+    if ("$bind" in node) return /^(event|eventMetadata|record|state|data|user|actor|input)\./.test(node.$bind);
+    return "$expr" in node && /^\w/.test(node.$expr) && K1_FUNCTIONS.includes(node.$expr);
+  } catch {
+    return false;
+  }
+}
+
+/** The default of a field's column, or undefined when it has none or only the engine can work it out. */
 export function formatSqlDefault(field: FieldDefinition, dialect: SQLDialect): string | undefined {
   if (field.default === undefined) return undefined;
 
@@ -56,7 +69,7 @@ export function formatSqlDefault(field: FieldDefinition, dialect: SQLDialect): s
       }
       return dialect === "postgres" ? "CURRENT_TIMESTAMP" : "(datetime('now'))";
     }
-    return quoteSqlString(field.default);
+    return isComputedDefault(field.default) ? undefined : quoteSqlString(field.default);
   }
 
   if (typeof field.default === "boolean") {
@@ -126,7 +139,7 @@ function keyOfReference(kir: KIRDocument, field: FieldDefinition): FieldDefiniti
 }
 
 /** Whether the column of a field can have a foreign key: an embedded record is stored in the row itself. */
-function isForeignKey(kir: KIRDocument, field: FieldDefinition): field is FieldDefinition & { target: string } {
+export function isForeignKey(kir: KIRDocument, field: FieldDefinition): field is FieldDefinition & { target: string } {
   return field.type === "ref" && field.target !== undefined && !kir.entities[field.target]?.embedded;
 }
 
@@ -136,7 +149,7 @@ export function schemaStatements(schema: string): string {
   return `CREATE SCHEMA IF NOT EXISTS ${name};\nSET search_path TO ${name}, public;`;
 }
 
-function tenantColumnOf(kir: KIRDocument): string | undefined {
+export function tenantColumnOf(kir: KIRDocument): string | undefined {
   return kir.multitenancy?.strategy === "discriminator" ? toSnakeCase(kir.multitenancy.field ?? "tenantId") : undefined;
 }
 
@@ -144,6 +157,86 @@ function tenantColumnOf(kir: KIRDocument): string | undefined {
 export function referenceColumns(kir: KIRDocument, column: string): string {
   const tenant = tenantColumnOf(kir);
   return (tenant === undefined || tenant === column ? [column] : [tenant, column]).map(quoteIdentifier).join(", ");
+}
+
+/** The foreign key of a reference, as a table constraint. */
+export function foreignKeyConstraint(
+  kir: KIRDocument,
+  table: string,
+  column: string,
+  field: FieldDefinition & { target: string }
+): string {
+  const targetKey = toSnakeCase(kir.entities[field.target]?.key ?? "id");
+  return (
+    `CONSTRAINT ${quoteIdentifier(`fk_${table}_${column}`)} FOREIGN KEY (${referenceColumns(kir, column)}) ` +
+    `REFERENCES ${quoteIdentifier(toSnakeCase(field.target))} (${referenceColumns(kir, targetKey)})`
+  );
+}
+
+/** What a column accepts, besides its type: the values of an enum, or the bounds of a number. */
+export interface ColumnLimits {
+  values?: readonly string[];
+  min?: number;
+  max?: number;
+}
+
+export function columnLimits(field: FieldDefinition): ColumnLimits {
+  const { type, values, min, max } = field;
+  if (type === "enum") return values && values.length > 0 ? { values } : {};
+  return type === "int" || type === "decimal" ? { min, max } : {};
+}
+
+/** The check that holds a column to its limits, or undefined when it has none. */
+export function limitCheck(column: string, { values, min, max }: ColumnLimits): string | undefined {
+  const name = quoteIdentifier(column);
+  const conditions = [
+    ...(values ? [`${name} IN (${values.map(quoteSqlString).join(", ")})`] : []),
+    ...(min !== undefined ? [`${name} >= ${min}`] : []),
+    ...(max !== undefined ? [`${name} <= ${max}`] : []),
+  ];
+  return conditions.length > 0 ? `CHECK (${conditions.join(" AND ")})` : undefined;
+}
+
+/** The name PostgreSQL gives a constraint that is written without one: both parts are cut until it fits in 63 bytes. */
+export function impliedConstraintName(table: string, column: string, label: string): string {
+  let [first, second] = [table, column];
+  while (first.length + second.length + label.length + 2 > 63) {
+    if (first.length > second.length) first = first.slice(0, -1);
+    else second = second.slice(0, -1);
+  }
+  return `${first}_${second}_${label}`;
+}
+
+/**
+ * The index that keeps the values of a `unique` field apart: within a tenant, when the model has tenants.
+ * A name that PostgreSQL would cut ends in a hash, because `IF NOT EXISTS` looks at nothing but the name.
+ */
+export function uniqueIndex(kir: KIRDocument, table: string, column: string): { name: string; sql: string } {
+  const on = `${quoteIdentifier(table)} (${referenceColumns(kir, column)})`;
+  const full = `uq_${table}_${column}`;
+  const name =
+    full.length <= 63 ? full : `${full.slice(0, 54)}_${createHash("sha256").update(on).digest("hex").slice(0, 8)}`;
+  return { name, sql: `CREATE UNIQUE INDEX IF NOT EXISTS ${quoteIdentifier(name)} ON ${on};` };
+}
+
+/** A column with its type, constraints and default, as `CREATE TABLE` and `ADD COLUMN` write it. */
+export function columnDefinition(
+  kir: KIRDocument,
+  column: string,
+  field: FieldDefinition,
+  dialect: SQLDialect,
+  { required = field.required, unique = false }: { required?: boolean; unique?: boolean } = {}
+): string {
+  const check = limitCheck(column, columnLimits(field));
+  const defaultSql = formatSqlDefault(field, dialect);
+  return [
+    quoteIdentifier(column),
+    sqlColumnType(kir, field, dialect),
+    ...(required ? ["NOT NULL"] : []),
+    ...(unique ? ["UNIQUE"] : []),
+    ...(check !== undefined ? [check] : []),
+    ...(defaultSql !== undefined ? [`DEFAULT ${defaultSql}`] : []),
+  ].join(" ");
 }
 
 /**
@@ -244,7 +337,7 @@ export class DDLGenerator {
       const colDefs: string[] = [];
       const constraints: string[] = [];
       const indexStatements: string[] = [];
-      const systemColumnUpgrades: string[] = [];
+      const upgrades: string[] = [];
       const declaredColumns = new Set(Object.keys(entity.fields).map(toSnakeCase));
 
       // 1. Tenant column if multitenant discriminator, unless the model declares it as a field
@@ -262,17 +355,26 @@ export class DDLGenerator {
       for (const [fieldName, field] of Object.entries(entity.fields)) {
         const colName = toSnakeCase(fieldName);
         const isPk = fieldName === pkField || colName === tenantColName;
-        const colSql = this.mapColumnType(colName, field, isPk);
+        const unique = Boolean(field.unique) && !isPk;
+        const colSql = columnDefinition(this.kir, colName, field, this.options.dialect, {
+          required: field.required || isPk,
+          unique: unique && !tenantColName,
+        });
         colDefs.push(`  ${colSql}`);
+
+        // A value is unique within its tenant, as the key is. Up to 0.2.0 a table kept it unique across all of them.
+        if (unique && tenantColName) {
+          indexStatements.push(uniqueIndex(this.kir, tableName, colName).sql);
+          if (isPg) {
+            const across = quoteIdentifier(impliedConstraintName(tableName, colName, "key"));
+            indexStatements.push(`ALTER TABLE ${quoteIdentifier(tableName)} DROP CONSTRAINT IF EXISTS ${across};`);
+          }
+        }
 
         // Track foreign key indexes
         if (isForeignKey(this.kir, field)) {
-          const targetTable = toSnakeCase(field.target);
-          const targetPk = toSnakeCase(this.kir.entities[field.target]?.key ?? "id");
           const columns = referenceColumns(this.kir, colName);
-          const constraint =
-            `CONSTRAINT ${quoteIdentifier(`fk_${tableName}_${colName}`)} FOREIGN KEY (${columns}) ` +
-            `REFERENCES ${quoteIdentifier(targetTable)} (${referenceColumns(this.kir, targetPk)})`;
+          const constraint = foreignKeyConstraint(this.kir, tableName, colName, field);
           if (isPg && missing.has(field.target)) {
             const add = `ALTER TABLE ${quoteIdentifier(tableName)} ADD ${constraint};`;
             waiting.push({
@@ -332,7 +434,7 @@ export class DDLGenerator {
         if (declaredColumns.has(columnName)) continue;
         colDefs.push("  " + quoteIdentifier(columnName) + " " + definition);
         if (isPg) {
-          systemColumnUpgrades.push(
+          upgrades.push(
             "ALTER TABLE " + quoteIdentifier(tableName) + " ADD COLUMN IF NOT EXISTS " +
               quoteIdentifier(columnName) + " " + definition + ";"
           );
@@ -354,8 +456,8 @@ export class DDLGenerator {
       const allTableElements = [...colDefs, ...constraints];
       lines.push(allTableElements.join(",\n"));
       lines.push(`);\n`);
-      if (systemColumnUpgrades.length > 0) {
-        lines.push(...systemColumnUpgrades, "");
+      if (upgrades.length > 0) {
+        lines.push(...upgrades, "");
       }
 
       // Add tenant index if applicable
@@ -379,35 +481,5 @@ export class DDLGenerator {
     }
 
     return tables;
-  }
-
-  private mapColumnType(colName: string, field: FieldDefinition, isPk: boolean): string {
-    const typeSql = sqlColumnType(this.kir, field, this.options.dialect);
-    const constraints: string[] = [];
-    if (field.type === "enum" && field.values && field.values.length > 0) {
-      const valList = field.values.map(quoteSqlString).join(", ");
-      constraints.push(`CHECK (${quoteIdentifier(colName)} IN (${valList}))`);
-    }
-
-    if (field.required || isPk) {
-      constraints.push("NOT NULL");
-    }
-
-    if (field.unique && !isPk) {
-      constraints.push("UNIQUE");
-    }
-
-    if (field.min !== undefined && ["int", "decimal"].includes(field.type)) {
-      constraints.push(`CHECK (${quoteIdentifier(colName)} >= ${field.min})`);
-    }
-
-    if (field.max !== undefined && ["int", "decimal"].includes(field.type)) {
-      constraints.push(`CHECK (${quoteIdentifier(colName)} <= ${field.max})`);
-    }
-
-    const defaultSql = formatSqlDefault(field, this.options.dialect);
-    if (defaultSql !== undefined) constraints.push(`DEFAULT ${defaultSql}`);
-
-    return `${quoteIdentifier(colName)} ${typeSql}${constraints.length > 0 ? " " + constraints.join(" ") : ""}`;
   }
 }

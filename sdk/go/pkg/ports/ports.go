@@ -10,12 +10,12 @@ import (
 // belongs to another tenant than the one of the call. Get may also return a nil record.
 var ErrNotFound = errors.New("record not found")
 
-// ErrNotUnique is what Create returns for a key that a record already has, of any tenant. For the
-// value of another field that the model declares `unique`, return a NotUniqueError.
+// ErrNotUnique is what Create returns for a key that a record already has. For the value of another
+// field that the model declares `unique`, return a NotUniqueError.
 var ErrNotUnique = errors.New("record already exists")
 
-// NotUniqueError is the ErrNotUnique of a `unique` field: another record, of any tenant, has its
-// value. Create, Update and a transition answer it with the field that is at fault.
+// NotUniqueError is the ErrNotUnique of a `unique` field: another record, of the same tenant when the
+// model has multitenancy, has its value. Create, Update and a transition answer it with the field that is at fault.
 type NotUniqueError struct {
 	// Field is the name the model gives the field.
 	Field string
@@ -58,9 +58,11 @@ type QueryResult[T any] struct {
 // has the key of the one it is given, and generates a key for one that has none, of the type that
 // the model declares for it.
 //
-// A field that the model declares `unique` has no value twice, whatever the tenant, but any number
-// of records may have none. Create and Update return a NotUniqueError for one that would. The server
-// does not look for it: only the store can check and write without another request in between.
+// A field that the model declares `unique` has no value twice, but any number of records may have
+// none. In a model with multitenancy that is so within each tenant: two tenants may have the same
+// value, and neither learns that of the other (ADR-0062). Create and Update return a NotUniqueError
+// for one that would. The server does not look for it: only the store can check and write without
+// another request in between.
 //
 // Records hold what JSON holds: text, numbers, booleans, null, []any and map[string]any. The engine
 // also reads what a SQL driver hands back in place of text or a number: an integer of any size, a

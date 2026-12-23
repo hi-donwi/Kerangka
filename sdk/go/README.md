@@ -52,9 +52,9 @@ answered as `500` without its text.
 
 A custom store also keeps the `unique` fields of the model, because only the store can check and
 write without another request in between. Return `&ports.NotUniqueError{Field: "email"}` from
-`Create` and `Update` when another record, of any tenant, has the value; the server answers it with
-`409 NOT_UNIQUE` and the field. Any number of records may have no value. In a SQL store that is a
-unique index and its violation.
+`Create` and `Update` when another record has the value, of the same tenant in a model with
+`multitenancy`; the server answers it with `409 NOT_UNIQUE` and the field. Any number of records may have
+no value. In a SQL store that is a unique index, over the tenant and the field, and its violation.
 
 ## Keys
 

@@ -36,6 +36,8 @@ describe("declaredStoreRules", () => {
         { entity: "Note", field: "title" },
       ],
       keys: { Contact: "code", Note: "id", Tag: "id" },
+      multitenant: false,
     });
+    expect(declaredStoreRules({ ...kir, multitenancy: { strategy: "discriminator" } }).multitenant).toBe(true);
   });
 });

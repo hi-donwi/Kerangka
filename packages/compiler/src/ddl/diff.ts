@@ -12,17 +12,25 @@
 
 import { FieldDefinition, KIRDocument } from "../types.js";
 import {
+  columnDefinition,
+  ColumnLimits,
+  columnLimits,
   DDLGenerator,
   declaredIndexes,
+  foreignKeyConstraint,
   formatSqlDefault,
+  impliedConstraintName,
+  isForeignKey,
   isSqlExpressionDefault,
+  limitCheck,
   quoteIdentifier,
-  quoteSqlString,
   referenceColumns,
   schemaStatements,
   sqlColumnType,
   SQLDialect,
+  tenantColumnOf,
   toSnakeCase,
+  uniqueIndex,
 } from "./generator.js";
 
 export type MigrationPhase = "all" | "expand" | "contract";
@@ -42,6 +50,10 @@ export type DBMigrationStepType =
   | "rename_column"
   | "alter_column_type"
   | "alter_column_nullability"
+  | "alter_column_check"
+  | "alter_column_default"
+  | "add_foreign_key"
+  | "drop_foreign_key"
   | "create_index"
   | "drop_index";
 
@@ -82,6 +94,29 @@ export class UnsupportedSqlMigrationError extends Error {
     super(message);
     this.name = "UnsupportedSqlMigrationError";
   }
+}
+
+/**
+ * The documents that were drafted from tables. A table's columns say their type, whether they may be null
+ * and their default. What else a model states is not in such a document, which does not mean that it is not
+ * in the database.
+ */
+const draftedFromTables = new WeakSet<KIRDocument>();
+
+/** What a column accepts while the old and the new version of an application both write to it. */
+function either(before: ColumnLimits, after: ColumnLimits): ColumnLimits {
+  const both = (pick: (a: number, b: number) => number, a?: number, b?: number): number | undefined =>
+    a === undefined || b === undefined ? undefined : pick(a, b);
+  return {
+    values: before.values && after.values ? [...new Set([...before.values, ...after.values])] : undefined,
+    min: both(Math.min, before.min, after.min),
+    max: both(Math.max, before.max, after.max),
+  };
+}
+
+function sameLimits(a: ColumnLimits, b: ColumnLimits): boolean {
+  const values = (limits: ColumnLimits): string => JSON.stringify([...(limits.values ?? [])].sort());
+  return a.min === b.min && a.max === b.max && values(a) === values(b);
 }
 
 /** Infers a Kerangka field definition from a SQL column type declaration. */
@@ -335,17 +370,18 @@ function entitiesFromParsedTables(tables: ParsedSqlTable[]): KIRDocument["entiti
  * Drafts a KIR document from a SQL DDL script (one entity per CREATE TABLE).
  */
 export function loadSqlSchemaSource(sql: string): KIRDocument {
-  return {
+  return draftFromTables("Imported from SQL schema", parseSqlSchema(sql));
+}
+
+function draftFromTables(title: string, tables: ParsedSqlTable[]): KIRDocument {
+  const draft: KIRDocument = {
     kir: "0.1",
     app: "imported",
-    meta: {
-      title: "Imported from SQL schema",
-      timezone: "UTC",
-      compiledAt: new Date().toISOString(),
-      compilerVersion: "0.1.0",
-    },
-    entities: entitiesFromParsedTables(parseSqlSchema(sql)),
+    meta: { title, timezone: "UTC", compiledAt: new Date().toISOString(), compilerVersion: "0.1.0" },
+    entities: entitiesFromParsedTables(tables),
   };
+  draftedFromTables.add(draft);
+  return draft;
 }
 
 /**
@@ -395,17 +431,7 @@ export async function loadSqliteSchema(dbPath: string): Promise<KIRDocument> {
       });
     }
 
-    return {
-      kir: "0.1",
-      app: "imported",
-      meta: {
-        title: "Imported from SQLite database",
-        timezone: "UTC",
-        compiledAt: new Date().toISOString(),
-        compilerVersion: "0.1.0",
-      },
-      entities: entitiesFromParsedTables(parsed),
-    };
+    return draftFromTables("Imported from SQLite database", parsed);
   } finally {
     db.close();
   }
@@ -442,6 +468,8 @@ export class DBMigrationDiffer {
 
     const oldEntities = this.oldKir.entities || {};
     const newEntities = this.newKir.entities || {};
+    const knowsConstraints = !draftedFromTables.has(this.oldKir) && !draftedFromTables.has(this.newKir);
+    if (knowsConstraints) this.assertSameIdentity();
 
     // 1. Added Tables (Expand phase)
     const addedEntities = Object.keys(newEntities).filter((entityName) => !oldEntities[entityName]);
@@ -499,7 +527,7 @@ export class DBMigrationDiffer {
       const oldFields = oldEntity.fields || {};
       const newFields = newEntity.fields || {};
 
-      const handledOldFields = new Set<string>();
+      const renamedFields = new Map<string, string>();
       const handledNewFields = new Set<string>();
 
       // A. Column renames via 'renamedFrom' (Expand phase)
@@ -515,11 +543,14 @@ export class DBMigrationDiffer {
           column: newCol,
           destructive: false,
           phase: "expand",
-          sql: `ALTER TABLE ${quoteIdentifier(tableName)} RENAME COLUMN ${quoteIdentifier(oldCol)} TO ${quoteIdentifier(newCol)};`,
+          sql: [
+            `ALTER TABLE ${quoteIdentifier(tableName)} RENAME COLUMN ${quoteIdentifier(oldCol)} TO ${quoteIdentifier(newCol)};`,
+            ...this.renamedConstraints(tableName, oldCol, newCol, oldFields[renameSource]!),
+          ].join("\n"),
           description: `Rename column '${oldCol}' to '${newCol}' via renamedFrom on '${tableName}'`,
         });
 
-        handledOldFields.add(renameSource);
+        renamedFields.set(renameSource, newFieldName);
         handledNewFields.add(newFieldName);
       }
 
@@ -528,7 +559,10 @@ export class DBMigrationDiffer {
         if (handledNewFields.has(newFieldName) || oldFields[newFieldName]) continue;
 
         const colName = toSnakeCase(newFieldName);
-        const colDef = this.formatColumnDefinition(colName, newField);
+        const defaultSql = formatSqlDefault(newField, this.options.dialect);
+        const colDef = columnDefinition(this.newKir, colName, newField, this.options.dialect, {
+          unique: Boolean(newField.unique) && isPg && !tenantColumnOf(this.newKir),
+        });
         const sqliteDynamicDefault = !isPg && isSqlExpressionDefault(newField);
         if (sqliteDynamicDefault && this.options.phase !== "contract") {
           throw new UnsupportedSqlMigrationError(
@@ -538,17 +572,28 @@ export class DBMigrationDiffer {
         if (
           !isPg &&
           newField.required &&
-          newField.default === undefined &&
+          defaultSql === undefined &&
           this.options.phase !== "contract"
         ) {
           throw new UnsupportedSqlMigrationError(
             `SQLite cannot add required column ${quoteIdentifier(colName)} to ${quoteIdentifier(tableName)} without a default to an existing table; add it nullable, backfill rows, then enforce the constraint in a separate table-rebuild migration.`
           );
         }
-        const addColumnSql = `ALTER TABLE ${quoteIdentifier(tableName)} ADD COLUMN ${colDef};`;
+        // SQLite takes a foreign key with a new column only when it is over that column alone, and starts out empty.
+        const refers = isForeignKey(this.newKir, newField);
+        const isKept = isPg || (!tenantColumnOf(this.newKir) && defaultSql === undefined);
+        let foreignKey = "";
+        if (refers && isKept) {
+          const constraint = foreignKeyConstraint(this.newKir, tableName, colName, newField);
+          foreignKey = isPg ? `, ADD ${constraint}` : ` ${constraint.slice(constraint.indexOf("REFERENCES"))}`;
+        }
+        const addColumnSql =
+          (refers && !isKept
+            ? `-- SQLite cannot add this foreign key to a table that exists. Rebuild '${tableName}' to have references checked.\n`
+            : "") + `ALTER TABLE ${quoteIdentifier(tableName)} ADD COLUMN ${colDef}${foreignKey};`;
 
         // Required field added without default is destructive in-place
-        const isDestructive = Boolean(newField.required && newField.default === undefined);
+        const isDestructive = Boolean(newField.required && defaultSql === undefined);
 
         allSteps.push({
           type: "add_column",
@@ -557,20 +602,14 @@ export class DBMigrationDiffer {
           destructive: isDestructive,
           phase: "expand",
           sql: addColumnSql,
-          description: `Add column '${colName}' to '${tableName}'${isDestructive ? " [NOT NULL without default]" : ""}`,
+          description:
+            `Add column '${colName}' to '${tableName}'${isDestructive ? " [NOT NULL without default]" : ""}` +
+            (refers && !isKept ? " [without its foreign key]" : ""),
         });
 
-        if (newField.type === "ref" && newField.target) {
-          const idxName = `idx_${tableName}_${colName}`;
-          allSteps.push({
-            type: "create_index",
-            table: tableName,
-            column: colName,
-            destructive: false,
-            phase: "expand",
-            sql: `CREATE INDEX IF NOT EXISTS ${quoteIdentifier(idxName)} ON ${quoteIdentifier(tableName)} (${referenceColumns(this.newKir, colName)});`,
-            description: `Create index '${idxName}' for reference field '${colName}' on '${tableName}'`,
-          });
+        if (refers) allSteps.push(this.referenceIndexStep(tableName, colName));
+        if (newField.unique && !(isPg && !tenantColumnOf(this.newKir))) {
+          allSteps.push(this.uniqueIndexStep(tableName, colName, "expand"));
         }
       }
 
@@ -604,15 +643,21 @@ export class DBMigrationDiffer {
 
       // D. Dropped Columns (Contract phase - Destructive)
       for (const [oldFieldName, oldField] of Object.entries(oldFields)) {
-        if (handledOldFields.has(oldFieldName) || newFields[oldFieldName]) continue;
+        if (renamedFields.has(oldFieldName) || newFields[oldFieldName]) continue;
 
         const colName = toSnakeCase(oldFieldName);
+        const refers = isForeignKey(this.oldKir, oldField);
+        const reason = refers ? "refers to another table" : oldField.unique ? "is unique" : undefined;
+        const caution =
+          reason && !isPg
+            ? `-- SQLite refuses this when '${tableName}' was created with the column, because it ${reason}. Rebuild the table then.\n`
+            : "";
         const dropColSql = isPg
           ? `ALTER TABLE ${quoteIdentifier(tableName)} DROP COLUMN IF EXISTS ${quoteIdentifier(colName)} CASCADE;`
-          : `ALTER TABLE ${quoteIdentifier(tableName)} DROP COLUMN ${quoteIdentifier(colName)};`;
+          : `${caution}ALTER TABLE ${quoteIdentifier(tableName)} DROP COLUMN ${quoteIdentifier(colName)};`;
 
         // The foreign-key index on a dropped reference column goes before it: SQLite keeps a column that is indexed.
-        if (oldField.type === "ref" && oldField.target) {
+        if (refers) {
           const idxName = `idx_${tableName}_${colName}`;
           allSteps.push({
             type: "drop_index",
@@ -622,6 +667,18 @@ export class DBMigrationDiffer {
             phase: "contract",
             sql: `DROP INDEX IF EXISTS ${quoteIdentifier(idxName)};`,
             description: `Drop index '${idxName}' for removed reference column '${colName}' on '${tableName}'`,
+          });
+        }
+        if (oldField.unique) {
+          const { name } = uniqueIndex(this.oldKir, tableName, colName);
+          allSteps.push({
+            type: "drop_index",
+            table: tableName,
+            column: colName,
+            destructive: false,
+            phase: "contract",
+            sql: `DROP INDEX IF EXISTS ${quoteIdentifier(name)};`,
+            description: `Drop index '${name}' for removed unique column '${colName}' on '${tableName}'`,
           });
         }
         allSteps.push({
@@ -637,10 +694,11 @@ export class DBMigrationDiffer {
 
       // E. Modified Columns
       for (const [fieldName, oldField] of Object.entries(oldFields)) {
-        const newField = newFields[fieldName];
-        if (!newField || handledOldFields.has(fieldName)) continue;
+        const newFieldName = renamedFields.get(fieldName) ?? fieldName;
+        const newField = newFields[newFieldName];
+        if (!newField) continue;
 
-        const colName = toSnakeCase(fieldName);
+        const colName = toSnakeCase(newFieldName);
 
         // Type modification (Contract phase - Destructive)
         if (
@@ -655,8 +713,13 @@ export class DBMigrationDiffer {
               `SQLite table recreation is required to change the type of column ${quoteIdentifier(colName)} on ${quoteIdentifier(tableName)}; the generated migration was not written.`
             );
           }
+          const [oldDefault, newDefault] = [oldField, newField].map((field) => formatSqlDefault(field, this.options.dialect));
+          const alterColumn = `ALTER TABLE ${quoteIdentifier(tableName)} ALTER COLUMN ${quoteIdentifier(colName)}`;
           const alterTypeSql = isPg
-            ? `ALTER TABLE ${quoteIdentifier(tableName)} ALTER COLUMN ${quoteIdentifier(colName)} TYPE ${typeSql} USING ${quoteIdentifier(colName)}::${typeSql};`
+            ? // PostgreSQL would have to convert the default as well, and refuses the change when it cannot.
+              (oldDefault !== undefined ? `${alterColumn} DROP DEFAULT;\n` : "") +
+              `ALTER TABLE ${quoteIdentifier(tableName)} ALTER COLUMN ${quoteIdentifier(colName)} TYPE ${typeSql} USING ${quoteIdentifier(colName)}::${typeSql};` +
+              (newDefault !== undefined ? `\n${alterColumn} SET DEFAULT ${newDefault};` : "")
             : `-- SQLite requires table recreation to alter column type for '${tableName}.${colName}' to ${typeSql};`;
 
           allSteps.push({
@@ -718,6 +781,8 @@ export class DBMigrationDiffer {
             });
           }
         }
+
+        if (knowsConstraints) allSteps.push(...this.constraintSteps(entityName, newFieldName, oldField, newField));
       }
     }
 
@@ -744,7 +809,7 @@ export class DBMigrationDiffer {
       columnsDropped: filteredSteps.filter((s) => s.type === "drop_column").length,
       columnsRenamed: filteredSteps.filter((s) => s.type === "rename_column").length,
       columnsModified: filteredSteps.filter(
-        (s) => s.type === "alter_column_type" || s.type === "alter_column_nullability"
+        (s) => s.type.startsWith("alter_column_") || s.type === "add_foreign_key" || s.type === "drop_foreign_key"
       ).length,
       indexesCreated: filteredSteps.filter((s) => s.type === "create_index").length,
       indexesDropped: filteredSteps.filter((s) => s.type === "drop_index").length,
@@ -762,27 +827,191 @@ export class DBMigrationDiffer {
     };
   }
 
-  private formatColumnDefinition(colName: string, field: FieldDefinition): string {
-    const typeSql = sqlColumnType(this.newKir, field, this.options.dialect);
-    const constraints: string[] = [];
+  /**
+   * Refuses two models that tell the records of an entity apart in different ways. Every table and every
+   * reference has the tenant and the key in it, and which tenant a row belongs to is not in the model.
+   */
+  private assertSameIdentity(): void {
+    const tenants = [this.oldKir, this.newKir].map((kir) => tenantColumnOf(kir) ?? "none");
+    for (const [entityName, before] of Object.entries(this.oldKir.entities ?? {})) {
+      const after = this.newKir.entities?.[entityName];
+      if (!after) continue;
+      const [oldKey, newKey] = [before.key || "id", after.key || "id"];
+      const change =
+        tenants[0] !== tenants[1]
+          ? `the tenant column from ${tenants[0]} to ${tenants[1]}`
+          : oldKey !== newKey && after.fields?.[newKey]?.renamedFrom !== oldKey
+            ? `the key from ${oldKey} to ${newKey}`
+            : undefined;
+      if (change) {
+        throw new UnsupportedSqlMigrationError(
+          `Changing ${change} on ${quoteIdentifier(toSnakeCase(entityName))} needs a migration written by hand: it changes the primary key and every reference to it, and the model does not say what existing rows get.`
+        );
+      }
+    }
+  }
 
-    if (field.required) {
-      constraints.push("NOT NULL");
+  /** Whether the steps of a phase are part of the migration that was asked for. */
+  private includes(phase: "expand" | "contract"): boolean {
+    return this.options.phase === "all" || this.options.phase === phase;
+  }
+
+  private referenceIndexStep(table: string, column: string): DBMigrationStep {
+    const name = `idx_${table}_${column}`;
+    return {
+      type: "create_index",
+      table,
+      column,
+      destructive: false,
+      phase: "expand",
+      sql: `CREATE INDEX IF NOT EXISTS ${quoteIdentifier(name)} ON ${quoteIdentifier(table)} (${referenceColumns(this.newKir, column)});`,
+      description: `Create index '${name}' for reference field '${column}' on '${table}'`,
+    };
+  }
+
+  /** In the contract phase the column has values already, and two of them can be the same. */
+  private uniqueIndexStep(table: string, column: string, phase: "expand" | "contract"): DBMigrationStep {
+    const { name, sql } = uniqueIndex(this.newKir, table, column);
+    return {
+      type: "create_index",
+      table,
+      column,
+      destructive: phase === "contract",
+      phase,
+      sql,
+      description:
+        `Create index '${name}' for unique field '${column}' on '${table}'` +
+        (phase === "contract" ? " [fails while two rows hold the same value]" : ""),
+    };
+  }
+
+  /** Has PostgreSQL hold a column to other limits than before. Up to 0.2.0 a minimum and a maximum were two checks. */
+  private limitSql(table: string, before: string, column: string, limits: ColumnLimits): string {
+    const check = limitCheck(column, limits);
+    return `ALTER TABLE ${quoteIdentifier(table)} ${[
+      ...["check", "check1"].map(
+        (label) => `DROP CONSTRAINT IF EXISTS ${quoteIdentifier(impliedConstraintName(table, before, label))}`
+      ),
+      ...(check ? [`ADD CONSTRAINT ${quoteIdentifier(impliedConstraintName(table, column, "check"))} ${check}`] : []),
+    ].join(", ")};`;
+  }
+
+  /**
+   * Gives what belongs to a renamed column the names it would have had under the new one. A database keeps
+   * the old names, and a later migration looks for the constraints and indexes of a column by its name.
+   */
+  private renamedConstraints(table: string, from: string, to: string, field: FieldDefinition): string[] {
+    const isPg = this.options.dialect === "postgres";
+    const refers = isForeignKey(this.oldKir, field);
+    const renames: Array<[string, string]> = refers ? [[`idx_${table}_${from}`, `idx_${table}_${to}`]] : [];
+    if (field.unique && (isPg || tenantColumnOf(this.oldKir))) {
+      renames.push([uniqueIndex(this.oldKir, table, from).name, uniqueIndex(this.oldKir, table, to).name]);
+    }
+    if (!isPg) {
+      const columns = referenceColumns(this.oldKir, to);
+      return renames.map(([before, after]) => {
+        const unique = after.startsWith("uq_") ? "UNIQUE " : "";
+        return `DROP INDEX IF EXISTS ${quoteIdentifier(before)};\nCREATE ${unique}INDEX IF NOT EXISTS ${quoteIdentifier(after)} ON ${quoteIdentifier(table)} (${columns});`;
+      });
+    }
+    // The name of a constraint is the name of its index.
+    if (field.unique) renames.push([impliedConstraintName(table, from, "key"), impliedConstraintName(table, to, "key")]);
+    const limits = columnLimits(field);
+    return [
+      ...renames.map(([before, after]) => `ALTER INDEX IF EXISTS ${quoteIdentifier(before)} RENAME TO ${quoteIdentifier(after)};`),
+      ...(limitCheck(from, limits) ? [this.limitSql(table, from, to, limits)] : []),
+      ...(refers
+        ? [
+            `ALTER TABLE ${quoteIdentifier(table)} DROP CONSTRAINT IF EXISTS ${quoteIdentifier(`fk_${table}_${from}`)}, ` +
+              `ADD ${foreignKeyConstraint(this.oldKir, table, to, field)};`,
+          ]
+        : []),
+    ];
+  }
+
+  /**
+   * The steps for what a column of an existing table accepts, besides its type: its limits, whether it is
+   * unique, and what it refers to. Whatever lets more in comes before the new version of the application,
+   * and whatever lets less in comes after the old one has gone.
+   */
+  private constraintSteps(
+    entityName: string,
+    fieldName: string,
+    oldField: FieldDefinition,
+    newField: FieldDefinition
+  ): DBMigrationStep[] {
+    const isPg = this.options.dialect === "postgres";
+    const table = toSnakeCase(entityName);
+    const column = toSnakeCase(fieldName);
+    const on = `'${column}' on '${table}'`;
+    const alterTable = `ALTER TABLE ${quoteIdentifier(table)}`;
+    const steps: DBMigrationStep[] = [];
+    const step = (
+      type: DBMigrationStepType,
+      phase: "expand" | "contract",
+      sql: string,
+      description: string
+    ): void => {
+      steps.push({ type, table, column, destructive: phase === "contract", phase, sql, description });
+    };
+    const needsRebuild = (phase: "expand" | "contract", what: string): boolean => {
+      if (isPg) return false;
+      if (!this.includes(phase)) return true;
+      throw new UnsupportedSqlMigrationError(
+        `SQLite table recreation is required to change ${what} column ${quoteIdentifier(column)} on ${quoteIdentifier(table)}; the generated migration was not written.`
+      );
+    };
+
+    const [before, after] = [columnLimits(oldField), columnLimits(newField)];
+    const during = either(before, after);
+    if (!sameLimits(before, during) && !needsRebuild("expand", "the values allowed in")) {
+      step("alter_column_check", "expand", this.limitSql(table, column, column, during), `Allow more values in column ${on}`);
+    }
+    if (!sameLimits(during, after) && !needsRebuild("contract", "the values allowed in")) {
+      step("alter_column_check", "contract", this.limitSql(table, column, column, after), `Allow fewer values in column ${on}`);
     }
 
-    if (field.unique) {
-      constraints.push("UNIQUE");
+    const tenant = tenantColumnOf(this.newKir);
+    const isIdentity = fieldName === (this.newKir.entities[entityName]?.key || "id") || column === tenant;
+    if (!isIdentity && oldField.unique && !newField.unique && (tenant || !needsRebuild("expand", "the uniqueness of"))) {
+      const { name } = uniqueIndex(this.oldKir, table, column);
+      const constraint = `${alterTable} DROP CONSTRAINT IF EXISTS ${quoteIdentifier(impliedConstraintName(table, column, "key"))};\n`;
+      step(
+        "drop_index",
+        "expand",
+        (isPg ? constraint : "") + `DROP INDEX IF EXISTS ${quoteIdentifier(name)};`,
+        `Allow the same value twice in column ${on}`
+      );
+    }
+    if (!isIdentity && !oldField.unique && newField.unique) steps.push(this.uniqueIndexStep(table, column, "contract"));
+
+    const refersTo = (kir: KIRDocument, field: FieldDefinition): string | undefined =>
+      isForeignKey(kir, field) ? field.target : undefined;
+    const [oldTarget, newTarget] = [refersTo(this.oldKir, oldField), refersTo(this.newKir, newField)];
+    if (oldTarget !== newTarget) {
+      const foreignKey = quoteIdentifier(`fk_${table}_${column}`);
+      if (oldTarget && !needsRebuild("expand", "the reference in")) {
+        const drop = `${alterTable} DROP CONSTRAINT IF EXISTS ${foreignKey};`;
+        step("drop_foreign_key", "expand", drop, `Stop checking that column ${on} refers to '${toSnakeCase(oldTarget)}'`);
+      }
+      if (oldTarget && !newTarget) {
+        const index = `idx_${table}_${column}`;
+        step("drop_index", "expand", `DROP INDEX IF EXISTS ${quoteIdentifier(index)};`, `Drop index '${index}' on '${table}'`);
+      }
+      if (newTarget && !oldTarget) steps.push(this.referenceIndexStep(table, column));
+      if (isForeignKey(this.newKir, newField) && !needsRebuild("contract", "the reference in")) {
+        const add = `${alterTable} ADD ${foreignKeyConstraint(this.newKir, table, column, newField)};`;
+        step("add_foreign_key", "contract", add, `Check that column ${on} refers to '${toSnakeCase(newField.target)}'`);
+      }
     }
 
-    if (field.type === "enum" && field.values && field.values.length > 0) {
-      const valList = field.values.map(quoteSqlString).join(", ");
-      constraints.push(`CHECK (${quoteIdentifier(colName)} IN (${valList}))`);
+    // The engine writes a default itself, so a default SQLite cannot change is only missed by other writers.
+    const [oldDefault, newDefault] = [oldField, newField].map((field) => formatSqlDefault(field, this.options.dialect));
+    if (isPg && oldField.type === newField.type && oldDefault !== newDefault) {
+      const set = newDefault === undefined ? "DROP DEFAULT" : `SET DEFAULT ${newDefault}`;
+      step("alter_column_default", "expand", `${alterTable} ALTER COLUMN ${quoteIdentifier(column)} ${set};`, `Change the default of column ${on}`);
     }
-
-    const defaultSql = formatSqlDefault(field, this.options.dialect);
-    if (defaultSql !== undefined) constraints.push(`DEFAULT ${defaultSql}`);
-
-    return `${quoteIdentifier(colName)} ${typeSql}${constraints.length > 0 ? " " + constraints.join(" ") : ""}`;
+    return steps;
   }
 
   private formatMigrationScript(
