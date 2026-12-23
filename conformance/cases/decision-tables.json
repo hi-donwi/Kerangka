@@ -1,0 +1,965 @@
+{
+  "suite": "decision-tables",
+  "description": "Which rows of a decision table a set of values matches, and what the table answers",
+  "cases": [
+    {
+      "id": "decision-range-inside",
+      "description": "A value inside a closed range matches",
+      "input": {
+        "table": {
+          "inputs": [
+            {
+              "name": "amount",
+              "type": "decimal"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "route",
+              "type": "string"
+            }
+          ],
+          "hitPolicy": "first",
+          "rows": [
+            {
+              "amount": "[0..100]",
+              "route": "auto"
+            },
+            {
+              "amount": "-",
+              "route": "manual"
+            }
+          ]
+        },
+        "values": {
+          "amount": 100
+        }
+      },
+      "expect": {
+        "matched": true,
+        "outputs": {
+          "route": "auto"
+        }
+      }
+    },
+    {
+      "id": "decision-range-open-end",
+      "description": "The end of a half-open range is outside it",
+      "input": {
+        "table": {
+          "inputs": [
+            {
+              "name": "amount",
+              "type": "decimal"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "route",
+              "type": "string"
+            }
+          ],
+          "hitPolicy": "first",
+          "rows": [
+            {
+              "amount": "[0..100)",
+              "route": "auto"
+            },
+            {
+              "amount": "-",
+              "route": "manual"
+            }
+          ]
+        },
+        "values": {
+          "amount": 100
+        }
+      },
+      "expect": {
+        "matched": true,
+        "outputs": {
+          "route": "manual"
+        }
+      }
+    },
+    {
+      "id": "decision-range-open-start",
+      "description": "The start of a half-open range is outside it",
+      "input": {
+        "table": {
+          "inputs": [
+            {
+              "name": "amount",
+              "type": "decimal"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "route",
+              "type": "string"
+            }
+          ],
+          "hitPolicy": "first",
+          "rows": [
+            {
+              "amount": "(0..100]",
+              "route": "auto"
+            },
+            {
+              "amount": "-",
+              "route": "manual"
+            }
+          ]
+        },
+        "values": {
+          "amount": 0
+        }
+      },
+      "expect": {
+        "matched": true,
+        "outputs": {
+          "route": "manual"
+        }
+      }
+    },
+    {
+      "id": "decision-range-null",
+      "description": "A null is inside no range",
+      "input": {
+        "table": {
+          "inputs": [
+            {
+              "name": "amount",
+              "type": "decimal"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "route",
+              "type": "string"
+            }
+          ],
+          "hitPolicy": "first",
+          "rows": [
+            {
+              "amount": "[0..100]",
+              "route": "auto"
+            },
+            {
+              "amount": "-",
+              "route": "manual"
+            }
+          ]
+        },
+        "values": {
+          "amount": null
+        }
+      },
+      "expect": {
+        "matched": true,
+        "outputs": {
+          "route": "manual"
+        }
+      }
+    },
+    {
+      "id": "decision-range-missing",
+      "description": "A missing value is inside no range",
+      "input": {
+        "table": {
+          "inputs": [
+            {
+              "name": "amount",
+              "type": "decimal"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "route",
+              "type": "string"
+            }
+          ],
+          "hitPolicy": "first",
+          "rows": [
+            {
+              "amount": "[0..100]",
+              "route": "auto"
+            },
+            {
+              "amount": "-",
+              "route": "manual"
+            }
+          ]
+        },
+        "values": {}
+      },
+      "expect": {
+        "matched": true,
+        "outputs": {
+          "route": "manual"
+        }
+      }
+    },
+    {
+      "id": "decision-range-text",
+      "description": "A text is inside no range",
+      "input": {
+        "table": {
+          "inputs": [
+            {
+              "name": "amount",
+              "type": "decimal"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "route",
+              "type": "string"
+            }
+          ],
+          "hitPolicy": "first",
+          "rows": [
+            {
+              "amount": "[0..100]",
+              "route": "auto"
+            },
+            {
+              "amount": "-",
+              "route": "manual"
+            }
+          ]
+        },
+        "values": {
+          "amount": "abc"
+        }
+      },
+      "expect": {
+        "matched": true,
+        "outputs": {
+          "route": "manual"
+        }
+      }
+    },
+    {
+      "id": "decision-range-negative-inside",
+      "description": "A range may start below zero",
+      "input": {
+        "table": {
+          "inputs": [
+            {
+              "name": "amount",
+              "type": "decimal"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "route",
+              "type": "string"
+            }
+          ],
+          "hitPolicy": "first",
+          "rows": [
+            {
+              "amount": "[-5..5]",
+              "route": "auto"
+            },
+            {
+              "amount": "-",
+              "route": "manual"
+            }
+          ]
+        },
+        "values": {
+          "amount": -3
+        }
+      },
+      "expect": {
+        "matched": true,
+        "outputs": {
+          "route": "auto"
+        }
+      }
+    },
+    {
+      "id": "decision-range-negative-outside",
+      "description": "A value below a negative start is outside",
+      "input": {
+        "table": {
+          "inputs": [
+            {
+              "name": "amount",
+              "type": "decimal"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "route",
+              "type": "string"
+            }
+          ],
+          "hitPolicy": "first",
+          "rows": [
+            {
+              "amount": "[-5..5]",
+              "route": "auto"
+            },
+            {
+              "amount": "-",
+              "route": "manual"
+            }
+          ]
+        },
+        "values": {
+          "amount": -6
+        }
+      },
+      "expect": {
+        "matched": true,
+        "outputs": {
+          "route": "manual"
+        }
+      }
+    },
+    {
+      "id": "decision-range-negative-both",
+      "description": "Both ends may be below zero",
+      "input": {
+        "table": {
+          "inputs": [
+            {
+              "name": "amount",
+              "type": "decimal"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "route",
+              "type": "string"
+            }
+          ],
+          "hitPolicy": "first",
+          "rows": [
+            {
+              "amount": "[-10 .. -5)",
+              "route": "auto"
+            },
+            {
+              "amount": "-",
+              "route": "manual"
+            }
+          ]
+        },
+        "values": {
+          "amount": -5
+        }
+      },
+      "expect": {
+        "matched": true,
+        "outputs": {
+          "route": "manual"
+        }
+      }
+    },
+    {
+      "id": "decision-range-malformed",
+      "description": "A cell that is no range is a text, not a match for everything",
+      "input": {
+        "table": {
+          "inputs": [
+            {
+              "name": "amount",
+              "type": "decimal"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "route",
+              "type": "string"
+            }
+          ],
+          "hitPolicy": "first",
+          "rows": [
+            {
+              "amount": "[a..b]",
+              "route": "auto"
+            },
+            {
+              "amount": "-",
+              "route": "manual"
+            }
+          ]
+        },
+        "values": {
+          "amount": 50
+        }
+      },
+      "expect": {
+        "matched": true,
+        "outputs": {
+          "route": "manual"
+        }
+      }
+    },
+    {
+      "id": "decision-range-second-point",
+      "description": "A bound that is no number matches nothing",
+      "input": {
+        "table": {
+          "inputs": [
+            {
+              "name": "amount",
+              "type": "decimal"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "route",
+              "type": "string"
+            }
+          ],
+          "hitPolicy": "first",
+          "rows": [
+            {
+              "amount": "[0..1.2.3]",
+              "route": "auto"
+            },
+            {
+              "amount": "-",
+              "route": "manual"
+            }
+          ]
+        },
+        "values": {
+          "amount": 0
+        }
+      },
+      "expect": {
+        "matched": true,
+        "outputs": {
+          "route": "manual"
+        }
+      }
+    },
+    {
+      "id": "decision-text-in-parentheses",
+      "description": "A text in parentheses is that text only",
+      "input": {
+        "table": {
+          "inputs": [
+            {
+              "name": "amount",
+              "type": "string"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "route",
+              "type": "string"
+            }
+          ],
+          "hitPolicy": "first",
+          "rows": [
+            {
+              "amount": "(none)",
+              "route": "auto"
+            },
+            {
+              "amount": "-",
+              "route": "manual"
+            }
+          ]
+        },
+        "values": {
+          "amount": "gold"
+        }
+      },
+      "expect": {
+        "matched": true,
+        "outputs": {
+          "route": "manual"
+        }
+      }
+    },
+    {
+      "id": "decision-text-in-parentheses-equal",
+      "description": "A text in parentheses matches itself",
+      "input": {
+        "table": {
+          "inputs": [
+            {
+              "name": "amount",
+              "type": "string"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "route",
+              "type": "string"
+            }
+          ],
+          "hitPolicy": "first",
+          "rows": [
+            {
+              "amount": "(none)",
+              "route": "auto"
+            },
+            {
+              "amount": "-",
+              "route": "manual"
+            }
+          ]
+        },
+        "values": {
+          "amount": "(none)"
+        }
+      },
+      "expect": {
+        "matched": true,
+        "outputs": {
+          "route": "auto"
+        }
+      }
+    },
+    {
+      "id": "decision-compare-null",
+      "description": "A null is not less than a bound",
+      "input": {
+        "table": {
+          "inputs": [
+            {
+              "name": "amount",
+              "type": "decimal"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "route",
+              "type": "string"
+            }
+          ],
+          "hitPolicy": "first",
+          "rows": [
+            {
+              "amount": "<= 100",
+              "route": "auto"
+            },
+            {
+              "amount": "-",
+              "route": "manual"
+            }
+          ]
+        },
+        "values": {
+          "amount": null
+        }
+      },
+      "expect": {
+        "matched": true,
+        "outputs": {
+          "route": "manual"
+        }
+      }
+    },
+    {
+      "id": "decision-compare-negative",
+      "description": "A comparison may name a negative bound",
+      "input": {
+        "table": {
+          "inputs": [
+            {
+              "name": "amount",
+              "type": "decimal"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "route",
+              "type": "string"
+            }
+          ],
+          "hitPolicy": "first",
+          "rows": [
+            {
+              "amount": "> -5",
+              "route": "auto"
+            },
+            {
+              "amount": "-",
+              "route": "manual"
+            }
+          ]
+        },
+        "values": {
+          "amount": -4
+        }
+      },
+      "expect": {
+        "matched": true,
+        "outputs": {
+          "route": "auto"
+        }
+      }
+    },
+    {
+      "id": "decision-compare-exact",
+      "description": "A bound is compared exactly",
+      "input": {
+        "table": {
+          "inputs": [
+            {
+              "name": "amount",
+              "type": "decimal"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "route",
+              "type": "string"
+            }
+          ],
+          "hitPolicy": "first",
+          "rows": [
+            {
+              "amount": "<= 0.3",
+              "route": "auto"
+            },
+            {
+              "amount": "-",
+              "route": "manual"
+            }
+          ]
+        },
+        "values": {
+          "amount": 0.3
+        }
+      },
+      "expect": {
+        "matched": true,
+        "outputs": {
+          "route": "auto"
+        }
+      }
+    },
+    {
+      "id": "decision-list-number",
+      "description": "A number is found in a list of values",
+      "input": {
+        "table": {
+          "inputs": [
+            {
+              "name": "amount",
+              "type": "int"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "route",
+              "type": "string"
+            }
+          ],
+          "hitPolicy": "first",
+          "rows": [
+            {
+              "amount": "5, 1000000",
+              "route": "auto"
+            },
+            {
+              "amount": "-",
+              "route": "manual"
+            }
+          ]
+        },
+        "values": {
+          "amount": 1000000
+        }
+      },
+      "expect": {
+        "matched": true,
+        "outputs": {
+          "route": "auto"
+        }
+      }
+    },
+    {
+      "id": "decision-list-text",
+      "description": "A text is found in a list of quoted values",
+      "input": {
+        "table": {
+          "inputs": [
+            {
+              "name": "amount",
+              "type": "string"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "route",
+              "type": "string"
+            }
+          ],
+          "hitPolicy": "first",
+          "rows": [
+            {
+              "amount": "'gold', 'silver'",
+              "route": "auto"
+            },
+            {
+              "amount": "-",
+              "route": "manual"
+            }
+          ]
+        },
+        "values": {
+          "amount": "silver"
+        }
+      },
+      "expect": {
+        "matched": true,
+        "outputs": {
+          "route": "auto"
+        }
+      }
+    },
+    {
+      "id": "decision-list-null",
+      "description": "A null is in no list",
+      "input": {
+        "table": {
+          "inputs": [
+            {
+              "name": "amount",
+              "type": "string"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "route",
+              "type": "string"
+            }
+          ],
+          "hitPolicy": "first",
+          "rows": [
+            {
+              "amount": "gold, silver",
+              "route": "auto"
+            },
+            {
+              "amount": "-",
+              "route": "manual"
+            }
+          ]
+        },
+        "values": {
+          "amount": null
+        }
+      },
+      "expect": {
+        "matched": true,
+        "outputs": {
+          "route": "manual"
+        }
+      }
+    },
+    {
+      "id": "decision-text-boolean",
+      "description": "A boolean matches the word that names it",
+      "input": {
+        "table": {
+          "inputs": [
+            {
+              "name": "amount",
+              "type": "boolean"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "route",
+              "type": "string"
+            }
+          ],
+          "hitPolicy": "first",
+          "rows": [
+            {
+              "amount": "true",
+              "route": "auto"
+            },
+            {
+              "amount": "-",
+              "route": "manual"
+            }
+          ]
+        },
+        "values": {
+          "amount": true
+        }
+      },
+      "expect": {
+        "matched": true,
+        "outputs": {
+          "route": "auto"
+        }
+      }
+    },
+    {
+      "id": "decision-blank-cell",
+      "description": "A blank cell asks nothing, as a dash does",
+      "input": {
+        "table": {
+          "inputs": [
+            {
+              "name": "amount",
+              "type": "decimal"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "route",
+              "type": "string"
+            }
+          ],
+          "hitPolicy": "first",
+          "rows": [
+            {
+              "amount": "",
+              "route": "auto"
+            },
+            {
+              "amount": "-",
+              "route": "manual"
+            }
+          ]
+        },
+        "values": {
+          "amount": 7
+        }
+      },
+      "expect": {
+        "matched": true,
+        "outputs": {
+          "route": "auto"
+        }
+      }
+    },
+    {
+      "id": "decision-no-match",
+      "description": "A table that matches no row says so and decides nothing",
+      "input": {
+        "table": {
+          "inputs": [
+            {
+              "name": "amount",
+              "type": "decimal"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "route",
+              "type": "string"
+            }
+          ],
+          "hitPolicy": "first",
+          "rows": [
+            {
+              "amount": "[0..100]",
+              "route": "auto"
+            }
+          ]
+        },
+        "values": {
+          "amount": null
+        }
+      },
+      "expect": {
+        "matched": false,
+        "code": "DECISION_NO_MATCH"
+      }
+    },
+    {
+      "id": "decision-unique-violation",
+      "description": "Two rows that match under the unique policy are refused",
+      "input": {
+        "table": {
+          "inputs": [
+            {
+              "name": "amount",
+              "type": "decimal"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "route",
+              "type": "string"
+            }
+          ],
+          "hitPolicy": "unique",
+          "rows": [
+            {
+              "amount": "[0..100]",
+              "route": "a"
+            },
+            {
+              "amount": "[100..200]",
+              "route": "b"
+            }
+          ]
+        },
+        "values": {
+          "amount": 100
+        }
+      },
+      "expect": {
+        "matched": false,
+        "code": "UNIQUE_VIOLATION"
+      }
+    },
+    {
+      "id": "decision-collect",
+      "description": "The collect policy returns the outputs of every row that matches, in order",
+      "input": {
+        "table": {
+          "inputs": [
+            {
+              "name": "amount",
+              "type": "decimal"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "route",
+              "type": "string"
+            }
+          ],
+          "hitPolicy": "collect",
+          "rows": [
+            {
+              "amount": "[0..100]",
+              "route": "a"
+            },
+            {
+              "amount": "[-1..0)",
+              "route": "b"
+            },
+            {
+              "amount": ">= 100",
+              "route": "c"
+            }
+          ]
+        },
+        "values": {
+          "amount": 100
+        }
+      },
+      "expect": {
+        "matched": true,
+        "outputs": [
+          {
+            "route": "a"
+          },
+          {
+            "route": "c"
+          }
+        ]
+      }
+    }
+  ]
+}

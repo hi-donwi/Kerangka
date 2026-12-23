@@ -20,6 +20,7 @@ conformance/
 │   ├── shorthand-expansion.json       # Field shorthand to canonical definition
 │   ├── workflow-transitions.json      # State machines, roles, and guards
 │   ├── validation-rules.json          # Field validation, rules, and invariants
+│   ├── decision-tables.json           # Which rows match, and what the table answers
 │   ├── decimal-output.json            # Decimals written as wire strings at the declared scale
 │   └── modules.json                   # Multi-file model composition
 └── conformance.test.ts                # TypeScript reference test runner

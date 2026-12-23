@@ -14,6 +14,13 @@ All notable changes to this project are documented here. The format follows
   two tenants have a record with the same key, the timer of one could move the record of the other,
   and a cancelled one could cancel both. `ScheduledJob` has a `tenantId`, and `cancelByTarget` takes
   one.
+- **A decision row with a range no longer matches a value that is missing.** In the TypeScript engine a
+  cell such as `[0..100]` let every value through that is no number, so a table that approves small
+  amounts approved a record without an amount. A range that starts below zero, and a text that starts
+  with a parenthesis such as `(none)`, matched every value. A missing value is now inside no range,
+  and a negative range is read as the range it names, which the Go and Python engines never matched.
+  **Check a table with ranges whose input can be missing**: it now falls to the next row, or answers
+  `DECISION_NO_MATCH`. The new `decision-tables` conformance suite runs on all three engines.
 - **A field name from a request can no longer change a statement.** The SQLite and PostgreSQL
   adapters wrote the names of filters, sorts and body keys into SQL as they came, so a crafted
   query parameter could read the records of another tenant and a crafted body key could run DDL.
@@ -219,7 +226,7 @@ All notable changes to this project are documented here. The format follows
   error, such as `MAX_CONSTRAINT`, `TYPE_MISMATCH` or `REQUIRED_FIELD`, and the servers answer `422`.
   The check covers the fields the operation changes, computed ones included. A stored record that
   breaks its model in another field still moves through its workflow
-  (`spec/semantics/cells.md`, section 5).
+  (`spec/semantics/cells.md`, section 6).
 - **Decimals are exact.** `123456789012345.67 * 3` is `370370367037037.01`, and
   `9007199254740993.01` keeps its last digits through a read, a guard, a computed field, a filter
   and a sort. The engine computed with binary floating point, which the specification forbids. A

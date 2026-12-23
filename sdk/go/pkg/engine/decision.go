@@ -7,7 +7,7 @@ import (
 )
 
 var (
-	rangeRegex       = regexp.MustCompile(`^([[(])\s*([0-9.]+)\s*\.\.\s*([0-9.]+)\s*([\])])$`)
+	rangeRegex       = regexp.MustCompile(`^([[(])\s*(-?[0-9.]+)\s*\.\.\s*(-?[0-9.]+)\s*([\])])$`)
 	decimalWireRegex = regexp.MustCompile(`^-?\d+(\.\d+)?$`)
 )
 
@@ -283,20 +283,18 @@ func matchDecisionCell(cell any, val any) bool {
 			}
 		}
 
+		written, named := textOf(val)
 		if strings.Contains(trimmed, ",") {
 			parts := strings.Split(trimmed, ",")
-			valStr := fmt.Sprintf("%v", val)
 			for _, p := range parts {
-				clean := strings.Trim(strings.TrimSpace(p), "'\"")
-				if clean == valStr {
+				if named && strings.Trim(strings.TrimSpace(p), "'\"") == written {
 					return true
 				}
 			}
 			return false
 		}
 
-		clean := strings.Trim(trimmed, "'\"")
-		return fmt.Sprintf("%v", val) == clean
+		return named && strings.Trim(trimmed, "'\"") == written
 
 	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64:
 		order, ok := compareNumeric(c, val)

@@ -4,7 +4,7 @@ import { loadEngine } from "../src/index.js";
 
 /**
  * "A wrong value is visible: the record fails validation and the action is refused"
- * (spec/semantics/cells.md section 5). A transition or an action stores only values its fields can
+ * (spec/semantics/cells.md section 6). A transition or an action stores only values its fields can
  * hold, and leaves alone what it does not change.
  */
 function engineWith(statements: unknown[]) {

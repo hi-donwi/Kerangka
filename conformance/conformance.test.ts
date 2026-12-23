@@ -92,6 +92,15 @@ describe("Kerangka Conformance Test Suite", () => {
               break;
             }
 
+            case "decision-tables": {
+              const engine = loadEngine({ entities: {} });
+              const res = engine.decide(tc.input.table, tc.input.values);
+              expect(res.matched).toBe(tc.expect.matched);
+              expect(res.code).toBe(tc.expect.code);
+              expect(res.outputs).toEqual(tc.expect.outputs);
+              break;
+            }
+
             case "modules": {
               let rootPath: string;
               let cleanupDir: string | undefined;
