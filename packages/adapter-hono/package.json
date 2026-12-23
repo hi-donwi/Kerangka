@@ -19,7 +19,7 @@
     "@kerangka/compiler": "0.1.11",
     "@kerangka/engine-ts": "0.1.11",
     "@kerangka/ports": "0.1.11",
-    "hono": "^4.13.23"
+    "hono": "^4.13.26"
   },
   "license": "Apache-2.0",
   "files": [
