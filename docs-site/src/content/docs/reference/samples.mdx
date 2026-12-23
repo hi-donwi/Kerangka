@@ -48,6 +48,6 @@ preview does not run engine operations and cannot persist or apply writes.
 
 ```bash
 node scripts/verify-samples.mjs  # validates manifest + expected outcomes
-npx vitest run conformance       # 200 passing
-npm run examples:verify          # 8/8 verified
+npx vitest run conformance       # runs the shared engine cases
+npm run examples:verify          # checks every example model
 ```

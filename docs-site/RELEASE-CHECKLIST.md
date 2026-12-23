@@ -51,7 +51,7 @@ The audit gates include development tools and reject high/critical findings and 
 errors. A passing threshold gate does not mean the complete audit has no findings.
 The 2026-10-18 upgrades removed the known critical/high findings: Astro 7.4.0,
 Starlight 0.42.6, and kitchen-sink Vite 6.4.4. See the package READMEs for migration
-requirements and the remaining moderate advisory.
+requirements and the latest audit result.
 
 ## Release steps
 
@@ -91,7 +91,7 @@ requirements and the remaining moderate advisory.
 | Item | Value |
 |---|---|
 | Release version | 0.2.0 |
-| Release commit | the commit of tag `v0.2.0`; C3 review pending |
+| Release commit | `c6eb3f5` (tag `v0.2.0`), with later corrections to the pages from `main`; C3 review pending |
 | CI run id | to be recorded with the publication |
 | Security audit | 2026-12-23: no finding in the root, the docs site or the kitchen sink |
 | Artifact path | `docs-site/dist/Kerangka/docs/v0.2.0/` |

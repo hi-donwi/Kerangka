@@ -37,9 +37,9 @@ or the execution architecture. It includes the maintained fixes for
 [Vite 6 migration guide](https://v6.vite.dev/guide/migration.html).
 
 `npm run audit:security` includes development dependencies and blocks high/critical
-findings and scanner errors. CI runs it before the production build. On 2026-12-22 the
-complete npm audit reported one moderate finding, in semver. This does not grant C2/C3
-acceptance or permission to publish.
+findings and scanner errors. CI runs it before the production build. On 2026-12-23 the
+complete npm audit reported no finding. This does not grant C2/C3 acceptance or
+permission to publish.
 
 ## Execution Boundary
 
