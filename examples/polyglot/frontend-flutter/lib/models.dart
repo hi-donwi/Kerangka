@@ -2,17 +2,21 @@
 // Specification Version: 0.1
 
 enum TaskPriority {
-  low,
-  medium,
-  high;
+  low('low'),
+  medium('medium'),
+  high('high');
 
-  String toJson() => name;
-  static TaskPriority fromJson(String value) {
-    return TaskPriority.values.firstWhere(
-      (e) => e.name == value,
-      orElse: () => TaskPriority.values.first,
-    );
-  }
+  const TaskPriority(this.value);
+
+  /// The value in JSON.
+  final String value;
+
+  String toJson() => value;
+
+  static TaskPriority fromJson(String value) => values.firstWhere(
+        (known) => known.value == value,
+        orElse: () => throw FormatException('No TaskPriority', value),
+      );
 }
 
 class Task {
@@ -36,25 +40,25 @@ class Task {
 
   factory Task.fromJson(Map<String, dynamic> json) {
     return Task(
-      id: json['id'] as String?,
-      title: json['title'] as String?,
-      description: json['description'] as String?,
-      priority: json['priority'] != null ? TaskPriority.fromJson(json['priority'] as String) : null,
-      completed: json['completed'] as bool?,
-      dueAt: json['dueAt'] != null ? DateTime.parse(json['dueAt'] as String) : null,
-      tags: (json['tags'] as List<dynamic>?)?.cast(),
+      id: json['id'] == null ? null : json['id'] as String,
+      title: json['title'] as String,
+      description: json['description'] == null ? null : json['description'] as String,
+      priority: json['priority'] == null ? null : TaskPriority.fromJson(json['priority'] as String),
+      completed: json['completed'] == null ? null : json['completed'] as bool,
+      dueAt: json['dueAt'] == null ? null : DateTime.parse(json['dueAt'] as String),
+      tags: json['tags'] == null ? null : [for (final item in json['tags'] as List<dynamic>) item as String],
     );
   }
 
   Map<String, dynamic> toJson() {
-    final data = <String, dynamic>{};
-    if (id != null) data['id'] = id;
-    data['title'] = title;
-    if (description != null) data['description'] = description;
-    if (priority != null) data['priority'] = priority?.toJson();
-    if (completed != null) data['completed'] = completed;
-    if (dueAt != null) data['dueAt'] = dueAt?.toIso8601String();
-    if (tags != null) data['tags'] = tags;
-    return data;
+    return {
+      if (id != null) 'id': id,
+      'title': title,
+      if (description != null) 'description': description,
+      if (priority != null) 'priority': priority!.toJson(),
+      if (completed != null) 'completed': completed,
+      if (dueAt != null) 'dueAt': dueAt!.toUtc().toIso8601String(),
+      if (tags != null) 'tags': tags,
+    };
   }
 }

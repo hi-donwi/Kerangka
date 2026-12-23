@@ -131,6 +131,21 @@ jobs:
           dart analyze
           dart test
 
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Compile Java SDK
+        run: mvn -q -B -f sdk/java/pom.xml compile
+
+      - name: Generated types read and write real records in every language
+        run: |
+          python3 -m venv "$RUNNER_TEMP/python"
+          "$RUNNER_TEMP/python/bin/pip" install --quiet "pydantic>=2,<3"
+          PATH="$RUNNER_TEMP/python/bin:$PATH" node scripts/check-generated-types.mjs --require
+
   docs:
     name: Docs site, kitchen sink, samples
     runs-on: ubuntu-latest

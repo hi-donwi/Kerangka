@@ -55,8 +55,8 @@ describe("Polyglot Showcase End-to-End Validation", () => {
     const ir = compile(model);
     const goCode = CodeGenerator.generate(ir, "go");
     expect(goCode).toContain("type Task struct");
-    expect(goCode).toContain("Title string `json:\"title\"`");
-    expect(goCode).toContain("Completed *bool `json:\"completed,omitempty\"`");
+    expect(goCode).toMatch(/Title +string +`json:"title"`/);
+    expect(goCode).toMatch(/Completed +\*bool +`json:"completed,omitempty"`/);
   });
 
   it("generates Python types matching domain dataclass and types", () => {

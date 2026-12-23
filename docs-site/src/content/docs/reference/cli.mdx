@@ -43,7 +43,7 @@ npx kerangka emit openapi app.kerangka.json -o build/openapi.json --include-oper
 | Command | Purpose |
 |---|---|
 | `ddl <file>` | Generate SQL DDL (PostgreSQL or SQLite) |
-| `codegen <file>` | Generate typed models (TypeScript, Java 21, Python, Go, Rust, Dart) |
+| `codegen <file>` | Generate the types of the records (TypeScript, Java 21, Python, Go, Rust, Dart). CI compiles them and has them read and write a real record |
 | `db diff <old> <new>` | Generate plain SQL migration |
 | `compose <file>` | Generate Docker Compose infrastructure |
 

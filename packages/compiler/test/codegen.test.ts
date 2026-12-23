@@ -50,14 +50,14 @@ describe("Multi-Language Code Generation", () => {
     expect(goCode).toContain("type Invoice struct {");
     expect(goCode).toContain("type Customer struct {");
     expect(goCode).toContain("type InvoiceStatus string");
-    expect(goCode).toContain("Lines []Line `json:\"lines,omitempty\"`");
+    expect(goCode).toMatch(/Lines +\[\]Line +`json:"lines,omitempty"`/);
     // A decimal is a JSON string on the wire (ADR-0004): the generated model
     // wraps decimal.Decimal so it marshals as a string, never a number.
     expect(goCode).toContain("type Decimal struct {");
     expect(goCode).toContain("func (d Decimal) MarshalJSON() ([]byte, error) {");
-    expect(goCode).toContain("json.Marshal(d.String())");
-    expect(goCode).toContain("UnitPrice Decimal `json:\"unitPrice\"`");
-    expect(goCode).toContain("Total *Decimal `json:\"total,omitempty\"`");
+    expect(goCode).toContain("json.Marshal(d.StringFixed(max(0, -d.Exponent())))");
+    expect(goCode).toMatch(/UnitPrice +Decimal +`json:"unitPrice"`/);
+    expect(goCode).toMatch(/Total +\*Decimal +`json:"total,omitempty"`/);
   });
 
   it("models a list of decimals as a wire string in Go and Java", () => {
@@ -74,9 +74,26 @@ describe("Multi-Language Code Generation", () => {
     } as unknown as Parameters<typeof generateCode>[0];
 
     const goCode = generateCode(kirList, "go", { packageName: "model" });
-    expect(goCode).toContain("Amounts []Decimal `json:\"amounts\"`");
+    expect(goCode).toMatch(/Amounts +\[\]Decimal +`json:"amounts"`/);
 
     const javaCode = generateCode(kirList, "java", { packageName: "com.example.order" });
     expect(javaCode).toContain("@JsonSerialize(contentUsing = ToStringSerializer.class) List<BigDecimal> amounts");
+  });
+
+  it("imports what a model needs, and gives the same text every time", () => {
+    const small = compile(JSON.stringify({ kerangka: "0.1", app: "small", entities: { Note: { fields: { done: "bool = false" } } } }));
+    expect(generateCode(small, "go")).not.toContain("import");
+    expect(generateCode(small, "python")).toContain("done: Optional[bool] = False");
+    expect(generateCode(small, "python")).not.toMatch(/datetime|Decimal|Enum/);
+    for (const target of ["ts", "java", "python", "go", "rust", "dart", "wasm"] as const) {
+      const code = generateCode(kir, target);
+      expect(code).toBe(generateCode(kir, target));
+      expect(code).not.toContain("Generated at");
+    }
+  });
+
+  it("names the class of the Java types after its file", () => {
+    expect(generateCode(kir, "java", { className: "Billing" })).toContain("public final class Billing {");
+    expect(generateCode(kir, "java")).toContain("public final class Models {");
   });
 });

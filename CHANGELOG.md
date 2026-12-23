@@ -176,9 +176,18 @@ All notable changes to this project are documented here. The format follows
 ### Fixed
 - **The items of a list are checked as fields are.** `list<decimal>`, `list<date>` and a list of enum
   values accepted any item of the right JSON kind, and the bounds of an item were ignored.
-- **`codegen --target rust` writes types that read real records.** A reference to a stored entity is its
-  key, not the entity, and names that Rust or its naming would change, such as `tenant_id`, `self` and
-  the enum value `1st`, keep their spelling in JSON.
+- **The types of `codegen` compile and read real records in every language.** CI now builds them and has
+  them read a record and write it back. Before, the Java and Dart types did not compile, the Python types
+  did not know `dueDate` and failed on a `false` default, and the Go types read no `date` and did not
+  compile for a model without a date or a decimal. In all of them:
+  - A reference to a stored entity is its key, and one to an embedded entity is that entity.
+  - Names and enum values such as `tenant_id`, `class`, `1st` and `on-hold` keep their spelling in JSON.
+  - Dart refuses an enum value that the model does not have. It took the first one.
+  - Java types are nested in one class with the name of the file, `Models` by default, and an integer is a
+    `Long`. In Go a `date` is a `Date`, and an optional reference is a pointer.
+  - The WebAssembly types lose `validate`, which was always true, and operations that did nothing.
+  - The output has no time of generation, so the same model gives the same file.
+- **A scaffolded Go backend compiles.** It had two packages in one folder.
 - **The specification names the error codes that engines use**, such as `PERMISSION_DENIED` and
   `INVALID_STATE_TRANSITION`, and lists those of expressions.
 - **`record.<field>` inside `sum` and `avg` reaches the outer record.** `sum(lines, qty * record.rate)`

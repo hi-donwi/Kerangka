@@ -26,7 +26,11 @@ export function codegenCommand(filePath: string, options: CodegenCommandOptions 
     const target = (options.target || "ts") as TargetLanguage;
     const source = fs.readFileSync(fullPath, "utf-8");
     const kir = compile(source, { sourceFile: filePath });
-    const code = generateCode(kir, target, { packageName: options.packageName });
+    const file = options.output && options.output !== "-" ? path.basename(options.output) : undefined;
+    const code = generateCode(kir, target, {
+      packageName: options.packageName,
+      className: file && /^[A-Za-z_]\w*\.java$/.test(file) ? path.basename(file, ".java") : undefined,
+    });
 
     if (options.output && options.output !== "-") {
       const outPath = path.resolve(process.cwd(), options.output);

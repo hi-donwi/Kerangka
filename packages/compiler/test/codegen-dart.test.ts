@@ -21,24 +21,30 @@ describe("Dart Code Generation", () => {
 
     // Enum generation
     expect(dartCode).toContain("enum InvoiceStatus {");
-    expect(dartCode).toContain("draft,");
-    expect(dartCode).toContain("sent,");
-    expect(dartCode).toContain("paid,");
-    expect(dartCode).toContain("void_;");
+    expect(dartCode).toContain("  paid('paid'),\n  void_('void');");
     expect(dartCode).toContain("static InvoiceStatus fromJson(String value)");
 
     // Fields
     expect(dartCode).toContain("final String number;");
-    expect(dartCode).toContain("final Customer customer;");
+    // The record holds the key of its customer, and its lines themselves.
+    expect(dartCode).toContain("final String customer;");
     expect(dartCode).toContain("final InvoiceStatus? status;");
     expect(dartCode).toContain("final List<Line>? lines;");
     // A decimal is a JSON string on the wire (ADR-0004), not a `double`.
     expect(dartCode).toContain("final String unitPrice;");
-    expect(dartCode).toContain("unitPrice: json['unitPrice'] as String?,");
+    expect(dartCode).toContain("unitPrice: json['unitPrice'] as String,");
 
     // Serialization
+    expect(dartCode).toContain(
+      "lines: json['lines'] == null ? null : [for (final item in json['lines'] as List<dynamic>) Line.fromJson(item as Map<String, dynamic>)],",
+    );
+    expect(dartCode).toContain("'issuedOn': _day(issuedOn),");
     expect(dartCode).toContain("factory Invoice.fromJson(Map<String, dynamic> json)");
     expect(dartCode).toContain("Map<String, dynamic> toJson()");
+  });
+
+  it("refuses a value that the enum does not have, where it once took the first", () => {
+    expect(DartCodegen.generate(kir)).toContain("orElse: () => throw FormatException('No InvoiceStatus', value)");
   });
 
   it("sanitizes Dart keywords in field names", () => {
