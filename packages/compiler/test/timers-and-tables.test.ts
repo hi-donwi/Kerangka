@@ -45,7 +45,8 @@ describe("a timer that would never go off is no part of a model", () => {
     [{ after: "3 days" }, [`TIMER_INVALID ${TRANSITION}/after`]],
     [{ timer: "soon" }, [`TIMER_INVALID ${TRANSITION}/timer`]],
     [{ timer: { after: "soon" } }, [`TIMER_INVALID ${TRANSITION}/timer/after`]],
-    [{ timer: { aft: "P3D" } }, [`TIMER_INVALID ${TRANSITION}/timer`]],
+    [{ timer: { aft: "P3D" } }, [`UNKNOWN_KEY ${TRANSITION}/timer/aft`]],
+    [{ timer: { after: "P3D", at: "sendAt", every: "P1D" } }, [`UNKNOWN_KEY ${TRANSITION}/timer/every`]],
     [{ timer: { at: "sentAt" } }, [`UNKNOWN_FIELD ${TRANSITION}/timer/at`]],
   ])("a transition with %j", (late, expected) => {
     expect(refusals(model({}, {}, late))).toEqual(expected);
@@ -60,6 +61,9 @@ describe("a timer that would never go off is no part of a model", () => {
     [{ after: "3 days" }, [`TIMER_INVALID ${STATEMENT}/after`]],
     [{ timer: "P1D", action: "Order.remnd" }, [`UNKNOWN_OPERATION ${STATEMENT}/action`]],
     [{ timer: "P1D", action: "Ordr.remind" }, [`UNKNOWN_ENTITY ${STATEMENT}/action`]],
+    [{ timer: "P1D", payload: { step: 2 } }, []],
+    [{ timer: "P1D", run: "Order.remind" }, [`UNKNOWN_KEY ${STATEMENT}/run`]],
+    [{ timer: { after: "P1D", action: "Order.remind" } }, [`UNKNOWN_KEY ${STATEMENT}/timer/action`]],
   ])("a statement %j", (statement, expected) => {
     expect(refusals(model({}, {}, { then: [statement] }))).toEqual(expected);
   });

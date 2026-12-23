@@ -88,7 +88,8 @@ refused with `IF_INDETERMINATE` rather than taking a branch the author did not w
 `create` whose new aggregate does not validate, for a `transition` that is not declared, and
 for a statement key outside this table, or a statement that is no object (`STATEMENT_UNKNOWN`), and
 for a timer whose duration is none, whose field holds no date, or that has neither (`TIMER_INVALID`).
-A compiler reports each of them that it can see in the model.
+A compiler reports each of them that it can see in the model, and a key next to a verb or inside it that
+no engine reads (`UNKNOWN_KEY`), such as a `when` on a `set`.
 
 **A `create` is validated before it is emitted.** The values are resolved with the cell rule,
 the new aggregate is computed, and it must validate; only then does a `persist` effect leave

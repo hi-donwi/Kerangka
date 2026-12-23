@@ -91,20 +91,33 @@ const SCHEDULE_OPERATIONS: readonly string[] = ["create", "delete"];
 
 const SCHEDULE_KEYS: readonly string[] = ["cron", "run", "action", "for", "input"];
 
-/** The statement vocabulary of PLAN.md 5.6. */
-const STATEMENT_KEYS = new Set([
-  "set",
-  "append",
-  "remove",
-  "create",
-  "transition",
-  "emit",
-  "call",
-  "fail",
-  "if",
-  "timer",
-  "after",
+/** The statement vocabulary of PLAN.md 5.6: each verb, and the keys that may stand next to it. */
+const STATEMENTS = new Map<string, readonly string[]>([
+  ["set", []],
+  ["append", []],
+  ["remove", []],
+  ["create", []],
+  ["transition", []],
+  ["emit", ["data"]],
+  ["call", ["with", "input"]],
+  ["fail", []],
+  ["if", ["then", "else"]],
+  ["timer", ["action", "payload"]],
+  ["after", ["action", "payload"]],
 ]);
+
+/** The keys inside a verb that is written as an object with a fixed shape. */
+const VERB_KEYS = new Map<string, readonly string[]>([
+  ["create", ["entity", "values"]],
+  ["emit", ["event"]],
+  ["fail", ["code", "message"]],
+]);
+
+/** The verbs that an engine only knows with an object. */
+const OBJECT_VERBS: readonly string[] = ["set", "append", "remove", "create"];
+
+const TIMER_KEYS: readonly string[] = ["after", "at"];
+const ACTION_OF_A_TIMER = 'What a statement runs stands next to its timer: { "timer": { "at": "sendAt" }, "action": "Order.remind" }.';
 
 export class ModelValidator {
   private readonly entityNames: string[];
@@ -246,14 +259,14 @@ export class ModelValidator {
       const statement = entry as Record<string, unknown>;
       const written = Object.keys(statement);
       // A statement is identified by its verb, not by the order the JSON happens to
-      // list it in: `{"args": {}, "call": "x"}` is the same statement as the reverse.
-      const verbs = written.filter((k) => STATEMENT_KEYS.has(k));
+      // list it in: `{"with": {}, "call": "x"}` is the same statement as the reverse.
+      const verbs = written.filter((k) => STATEMENTS.has(k));
       if (verbs.length === 0) {
         this.report({
           code: "STATEMENT_UNKNOWN",
           message: `Unknown statement \`${written[0] ?? "(empty)"}\`.`,
           path: atPath,
-          hint: `Use one of: ${[...STATEMENT_KEYS].join(", ")}.`,
+          hint: `Use one of: ${[...STATEMENTS.keys()].join(", ")}.`,
         });
         return;
       }
@@ -266,7 +279,8 @@ export class ModelValidator {
         });
         return;
       }
-      const key = verbs[0];
+      const key = verbs[0]!;
+      this.checkStatementKeys(key, statement, atPath);
 
       if (key === "create" && statement.create && typeof statement.create === "object") {
         const target = (statement.create as { entity?: string }).entity;
@@ -309,8 +323,46 @@ export class ModelValidator {
     });
   }
 
+  /** A key that no engine reads: a misspelled `action`, or a `when` that would not be a condition. */
+  private checkStatementKeys(verb: string, statement: Record<string, unknown>, path: string): void {
+    const companions = STATEMENTS.get(verb)!;
+    for (const key of Object.keys(statement)) {
+      if (key === verb || companions.includes(key)) continue;
+      this.report({
+        code: "UNKNOWN_KEY",
+        message: `\`${verb}\` takes no '${key}'.`,
+        path: `${path}/${key}`,
+        hint: key === "when"
+          ? 'Put the statement in a branch: { "if": "<condition>", "then": [...] }.'
+          : companions.length > 0 ? suggestion(key, companions, "keys") : `\`${verb}\` has no other keys.`,
+      });
+    }
+    const value = statement[verb];
+    if (isObject(value)) {
+      const known = VERB_KEYS.get(verb);
+      if (known) this.checkKeys(value, known, `\`${verb}\``, `${path}/${verb}`);
+    } else if (OBJECT_VERBS.includes(verb)) {
+      this.report({
+        code: "SCHEMA_INVALID",
+        message: `\`${verb}\` must be an object, not ${JSON.stringify(value)}.`,
+        path: `${path}/${verb}`,
+        hint: verb === "create" ? 'Write { "create": { "entity": "Name", "values": { ... } } }.' : `Write { "${verb}": { "field": "expression" } }.`,
+      });
+    }
+  }
+
+  /** Reports the keys of an object that nothing reads. Returns whether there are none. */
+  private checkKeys(value: Record<string, unknown>, known: readonly string[], owner: string, path: string, hints: Record<string, string> = {}): boolean {
+    const unknown = Object.keys(value).filter((key) => !known.includes(key));
+    for (const key of unknown) {
+      this.report({ code: "UNKNOWN_KEY", message: `${owner} takes no '${key}'.`, path: `${path}/${key}`, hint: hints[key] ?? suggestion(key, known, "keys") });
+    }
+    return unknown.length === 0;
+  }
+
   /** A timer is a duration, or `{ "after": <duration> }`, or `{ "at": <a field that holds the moment> }`. */
   private checkTimer(timer: unknown, path: string): void {
+    if (isObject(timer) && !this.checkKeys(timer, TIMER_KEYS, "A timer", path, { action: ACTION_OF_A_TIMER, run: ACTION_OF_A_TIMER })) return;
     const { after, at } = isObject(timer) ? timer : { after: timer, at: undefined };
     if (after === undefined && typeof at === "string") {
       const fields = this.model.entities[this.currentEntity]!.fields;

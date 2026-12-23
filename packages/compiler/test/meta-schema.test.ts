@@ -900,6 +900,17 @@ describe("the model meta-schema", () => {
       expect(diagnostic?.message).toMatch(/Thing\.nickname/);
     });
 
+    it.each([
+      [7, "SCHEMA_INVALID", ""],
+      [null, "SCHEMA_INVALID", ""],
+      [{ type: "list", element: "string" }, "SCHEMA_INVALID", "/element"],
+      [{ type: "list", element: {} }, "MISSING_FIELD_TYPE", "/element"],
+      [{ type: "list", element: { type: "string", of: 1 } }, "UNKNOWN_KEY", "/element/of"],
+    ])("reports a field written as %j, which used to throw a TypeError or pass", (field, code, at) => {
+      const doc = { ...minimal(), entities: { Thing: { fields: { nickname: field } } } };
+      expect(validateModelStructure(doc).map((d) => [d.code, d.path])).toEqual([[code, `/entities/Thing/fields/nickname${at}`]]);
+    });
+
     it("rejects fields declared as a list", () => {
       const doc = { ...minimal(), entities: { Thing: { fields: [] } } };
       expect(codes(doc)).toContain("SCHEMA_INVALID");
