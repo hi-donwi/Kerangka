@@ -6,7 +6,7 @@ License: CC BY 4.0 (test specifications) / Apache-2.0 (harness code)
 
 ## Overview
 
-The Kerangka conformance test suite provides language-neutral test fixtures in JSON format to guarantee that any Kerangka compiler or engine implementation (TypeScript, Go, Java, Rust, Python, etc.) adheres strictly to the specification.
+The Kerangka conformance test suite provides language-neutral test fixtures in JSON format that every Kerangka compiler and engine is measured against, in whatever language it is written.
 
 ## Structure
 
@@ -20,9 +20,12 @@ conformance/
 │   ├── shorthand-expansion.json       # Field shorthand to canonical definition
 │   ├── workflow-transitions.json      # State machines, roles, and guards
 │   ├── validation-rules.json          # Field validation, rules, and invariants
+│   ├── operations.json                # Statements, input, events, timers, and checks after an operation
 │   ├── decision-tables.json           # Which rows match, and what the table answers
 │   ├── decimal-output.json            # Decimals written as wire strings at the declared scale
 │   └── modules.json                   # Multi-file model composition
+├── compiled/
+│   └── models.json                    # The models of the cases, compiled, for engines without a compiler
 └── conformance.test.ts                # TypeScript reference test runner
 ```
 
@@ -35,4 +38,34 @@ npm run test:conformance
 or via the root vitest suite:
 ```bash
 npx vitest run conformance
+```
+
+## Which Engine Runs Which Suite
+
+A suite that an engine does not run says nothing about that engine. Two suites are about the
+compiler, of which there is one (ADR-0002).
+
+| Suite | Cases | TypeScript | Rust | Go | Python |
+|---|---|---|---|---|---|
+| `k1-expressions` | 108 | yes | yes | no | no |
+| `validation-rules` | 68 | yes | yes | no | no |
+| `workflow-transitions` | 31 | yes | yes | no | no |
+| `operations` | 35 | yes | yes | no | no |
+| `decision-tables` | 24 | yes | yes | yes | yes |
+| `decimal-output` | 8 | yes | yes | no | no |
+| `shorthand-expansion` | 40 | yes | compiler | compiler | compiler |
+| `modules` | 6 | yes | compiler | compiler | compiler |
+
+The Java and Dart SDKs run none.
+
+## Adding an Engine
+
+An engine reads compiled models (KIR). `compiled/models.json` holds the compiled model of every case
+under `models.<suite>.<case id>`, so a new engine needs no compiler to run the suites. Keep the order
+of the keys when you read it: fields, statements and rows run in the order of the document.
+
+After a change to a case or to the compiler, write the file again:
+
+```bash
+npx vitest run conformance -u
 ```

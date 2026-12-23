@@ -57,28 +57,31 @@ export interface Diagnostic {
 | `INVALID_FORMAT` | String is not in the format its type specifies (`email`, `url`, `uuid`) |
 | `NOT_UNIQUE` | Field value violates a uniqueness constraint |
 | `RULE_FAILED` | Custom entity business rule evaluated to `false` or `null` |
-| `RULE_INDETERMINATE` | Rule could not be conclusively evaluated due to missing input |
-| `DIVIDE_BY_ZERO` | Arithmetic division by zero in validation or guard context |
+| `RULE_EVALUATION_ERROR` | The expression of a rule cannot be evaluated for this record, such as one that divides by zero (see 3.6) |
+| `INVARIANT_FAILED` | Domain invariant evaluated to `false` or `null`, in a record or after an operation |
+| `INVARIANT_EVALUATION_ERROR` | The expression of an invariant cannot be evaluated for this record |
 | `LIMIT_EXCEEDED` | Reserved. Collection size exceeds maximum allowed capacity; no engine emits it, a list is bounded by `max` and reports `MAX_CONSTRAINT` |
 
 ### 3.3 Actions, Workflows, and Permissions
 | Error Code | Meaning |
 |---|---|
-| `UNKNOWN_ACTION` | Target action is not defined on the entity |
+| `UNKNOWN_ENTITY` | The model has no such entity |
+| `UNKNOWN_OPERATION` | The entity has no such transition or action |
+| `UNKNOWN_ACTION` | The same, answered by an HTTP server with 404 |
 | `INPUT_INVALID` | Action payload does not satisfy input schema |
-| `GUARD_FAILED` | Action `when` predicate evaluated to `false` or `null` |
+| `GUARD_FAILED` | Action `when` predicate evaluated to `false` or `null`, or cannot be evaluated |
 | `GUARD_UNSUPPORTED` | The engine cannot evaluate the `when` predicate, such as source text in a model that was not compiled; an HTTP server answers 501 |
-| `INVALID_TRANSITION` | Current entity state cannot transition via the requested action |
-| `FORBIDDEN` | Requesting actor lacks role or row-level permission for the operation |
+| `INVALID_STATE_TRANSITION` | Current entity state cannot transition via the requested action |
+| `PERMISSION_DENIED` | Requesting actor lacks role or row-level permission for the operation |
+| `FORBIDDEN` | An HTTP server refuses the request with 403 before the engine is asked |
 | `TENANT_REQUIRED` | The entity is tenant-scoped and the request established no tenant |
 | `IDEMPOTENCY_CONFLICT` | The `Idempotency-Key` was used before with a different payload |
 | `IDEMPOTENCY_IN_PROGRESS` | The request that first used the `Idempotency-Key` has not finished |
 | `PAYLOAD_TOO_LARGE` | The request body is larger than the server accepts |
 
-### 3.4 Invariants
+### 3.4 Static Analysis
 | Error Code | Meaning |
 |---|---|
-| `INVARIANT_VIOLATED` | Domain invariant evaluated to `false` or `null` after action execution |
 | `INVARIANT_PROVABLY_VIOLATED` | Static analysis proved an action sequence inevitably violates an invariant |
 
 ### 3.5 Bounded Contexts, Modularity, and Linting
@@ -90,6 +93,21 @@ export interface Diagnostic {
 | `EXPORT_NOT_DEFINED` | Context exports a symbol that it does not declare |
 | `CROSS_SERVICE_LOAD` | Synchronous `uses` load crosses service boundaries under `--topology` |
 | `UNUSED_EXPORT` | Context exports a symbol that is not referenced across the workspace |
+
+### 3.6 Expressions
+An expression that cannot be evaluated fails with one of these codes. Whoever asked for its value
+decides what that means: a rule reports `RULE_EVALUATION_ERROR`, a guard does not hold, and a
+computed field is `null`.
+
+| Error Code | Meaning |
+|---|---|
+| `DIVISION_BY_ZERO` | The divisor is zero |
+| `MODULO_BY_ZERO` | The divisor of a remainder is zero |
+| `TYPE_ERROR` | An operator or a function does not take a value of this kind |
+| `DOMAIN_ERROR` | A function has no answer for this number, such as the root of a negative one |
+| `UNKNOWN_OPERATOR` | The expression names a function that K1 does not have |
+| `INVALID_DATE` | A text that is used as a date or an instant is not one (see `temporal.md`) |
+| `INVALID_DURATION` | A text that is used as a duration is not one |
 
 ## 4. Deterministic Ordering
 

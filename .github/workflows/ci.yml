@@ -94,9 +94,16 @@ jobs:
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
 
+      # The sidecar tests are ignored by default, because they drive the CLI that was built above.
       - name: Test Rust SDK
-        run: cargo test --manifest-path sdk/rust/Cargo.toml
+        working-directory: sdk/rust
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked -- --include-ignored
 
       # The Go, Python, and Dart SDKs carried tests that no CI job ran, so a regression in them
       # (or a fail-open gap, ADR-0044) could ship unseen. They run here now.

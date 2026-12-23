@@ -1,0 +1,2412 @@
+{
+  "$schema": "../schema/conformance-suite.schema.json",
+  "suite": "operations",
+  "description": "What transitions and actions do: statements, cells, input, events, timers and the checks after them",
+  "cases": [
+    {
+      "id": "op-set-reads-earlier-statements",
+      "description": "Each statement sees what the ones before it changed",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "actions": {
+                "go": {
+                  "do": [
+                    {
+                      "set": {
+                        "qty": "qty + 1"
+                      }
+                    },
+                    {
+                      "set": {
+                        "note": "concat('qty ', qty)"
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "Ticket": {
+              "fields": {
+                "id": "string",
+                "orderId": "string!",
+                "title": "string! <= 20",
+                "qty": "int >= 1"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "go",
+        "record": {
+          "id": "o-1",
+          "qty": 2
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": true,
+        "record": {
+          "qty": 3,
+          "note": "qty 3"
+        }
+      }
+    },
+    {
+      "id": "op-run-reads-the-record-as-it-was",
+      "description": "Every cell of `run` reads the record as it was before the action",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "actions": {
+                "go": {
+                  "run": {
+                    "qty": "qty + 1",
+                    "note": "concat('was ', qty)"
+                  }
+                }
+              }
+            },
+            "Ticket": {
+              "fields": {
+                "id": "string",
+                "orderId": "string!",
+                "title": "string! <= 20",
+                "qty": "int >= 1"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "go",
+        "record": {
+          "id": "o-1",
+          "qty": 2
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": true,
+        "record": {
+          "qty": 3,
+          "note": "was 2"
+        }
+      }
+    },
+    {
+      "id": "op-cell-text-stays-text",
+      "description": "A cell that names nothing is the text itself",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "actions": {
+                "go": {
+                  "do": [
+                    {
+                      "set": {
+                        "note": "approved"
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "Ticket": {
+              "fields": {
+                "id": "string",
+                "orderId": "string!",
+                "title": "string! <= 20",
+                "qty": "int >= 1"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "go",
+        "record": {
+          "id": "o-1"
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": true,
+        "record": {
+          "note": "approved"
+        }
+      }
+    },
+    {
+      "id": "op-cell-quoted-text",
+      "description": "A quoted cell is a text, even where a field has that name",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "actions": {
+                "go": {
+                  "do": [
+                    {
+                      "set": {
+                        "note": "'customer'"
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "Ticket": {
+              "fields": {
+                "id": "string",
+                "orderId": "string!",
+                "title": "string! <= 20",
+                "qty": "int >= 1"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "go",
+        "record": {
+          "id": "o-1",
+          "customer": "c-1"
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": true,
+        "record": {
+          "note": "customer"
+        }
+      }
+    },
+    {
+      "id": "op-cell-operation",
+      "description": "An operation cell is evaluated",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "actions": {
+                "go": {
+                  "do": [
+                    {
+                      "set": {
+                        "total": {
+                          "operator": "multiply",
+                          "args": [
+                            "qty",
+                            "price"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "Ticket": {
+              "fields": {
+                "id": "string",
+                "orderId": "string!",
+                "title": "string! <= 20",
+                "qty": "int >= 1"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "go",
+        "record": {
+          "id": "o-1",
+          "qty": 3,
+          "price": "0.10"
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": true,
+        "record": {
+          "total": 0.3
+        }
+      }
+    },
+    {
+      "id": "op-input-is-decoded",
+      "description": "The input of an action is read by its declared types",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "actions": {
+                "go": {
+                  "input": {
+                    "amount": "decimal(12,2)!"
+                  },
+                  "when": "input.amount > 5",
+                  "do": [
+                    {
+                      "set": {
+                        "total": "input.amount + 0.05"
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "Ticket": {
+              "fields": {
+                "id": "string",
+                "orderId": "string!",
+                "title": "string! <= 20",
+                "qty": "int >= 1"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "go",
+        "record": {
+          "id": "o-1"
+        },
+        "input": {
+          "amount": "10.05"
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": true,
+        "record": {
+          "total": 10.1
+        }
+      }
+    },
+    {
+      "id": "op-guard-on-input",
+      "description": "A guard that the input does not satisfy refuses the action",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "actions": {
+                "go": {
+                  "input": {
+                    "amount": "decimal(12,2)!"
+                  },
+                  "when": "input.amount > 5",
+                  "do": [
+                    {
+                      "set": {
+                        "total": "input.amount"
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "Ticket": {
+              "fields": {
+                "id": "string",
+                "orderId": "string!",
+                "title": "string! <= 20",
+                "qty": "int >= 1"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "go",
+        "record": {
+          "id": "o-1"
+        },
+        "input": {
+          "amount": "4.99"
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": false,
+        "error": "GUARD_FAILED"
+      }
+    },
+    {
+      "id": "op-guard-on-actor",
+      "description": "A guard may read the actor and the time",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "actions": {
+                "go": {
+                  "when": "actor.department == 'sales' && openedOn < now()",
+                  "do": [
+                    {
+                      "set": {
+                        "note": "actor.id"
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "Ticket": {
+              "fields": {
+                "id": "string",
+                "orderId": "string!",
+                "title": "string! <= 20",
+                "qty": "int >= 1"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "go",
+        "record": {
+          "id": "o-1",
+          "openedOn": "2026-02-28T00:00:00Z"
+        },
+        "actor": {
+          "id": "u-7",
+          "roles": [],
+          "department": "sales"
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": true,
+        "record": {
+          "note": "u-7"
+        }
+      }
+    },
+    {
+      "id": "op-if-then",
+      "description": "A condition that holds takes the first branch",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "actions": {
+                "go": {
+                  "do": [
+                    {
+                      "if": "qty > 10",
+                      "then": [
+                        {
+                          "set": {
+                            "note": "'large'"
+                          }
+                        }
+                      ],
+                      "else": [
+                        {
+                          "set": {
+                            "note": "'small'"
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            "Ticket": {
+              "fields": {
+                "id": "string",
+                "orderId": "string!",
+                "title": "string! <= 20",
+                "qty": "int >= 1"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "go",
+        "record": {
+          "id": "o-1",
+          "qty": 11
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": true,
+        "record": {
+          "note": "large"
+        }
+      }
+    },
+    {
+      "id": "op-if-else",
+      "description": "A condition that does not hold takes the other branch",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "actions": {
+                "go": {
+                  "do": [
+                    {
+                      "if": "qty > 10",
+                      "then": [
+                        {
+                          "set": {
+                            "note": "'large'"
+                          }
+                        }
+                      ],
+                      "else": [
+                        {
+                          "set": {
+                            "note": "'small'"
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            "Ticket": {
+              "fields": {
+                "id": "string",
+                "orderId": "string!",
+                "title": "string! <= 20",
+                "qty": "int >= 1"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "go",
+        "record": {
+          "id": "o-1",
+          "qty": 10
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": true,
+        "record": {
+          "note": "small"
+        }
+      }
+    },
+    {
+      "id": "op-if-indeterminate",
+      "description": "A condition that is no boolean takes no branch and refuses the operation",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "actions": {
+                "go": {
+                  "do": [
+                    {
+                      "if": "qty / 0",
+                      "then": [
+                        {
+                          "set": {
+                            "note": "'a'"
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            "Ticket": {
+              "fields": {
+                "id": "string",
+                "orderId": "string!",
+                "title": "string! <= 20",
+                "qty": "int >= 1"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "go",
+        "record": {
+          "id": "o-1",
+          "qty": 1
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": false,
+        "error": "IF_INDETERMINATE"
+      }
+    },
+    {
+      "id": "op-append-and-remove",
+      "description": "A list gains and loses items",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "actions": {
+                "go": {
+                  "do": [
+                    {
+                      "append": {
+                        "tags": "'urgent'"
+                      }
+                    },
+                    {
+                      "remove": {
+                        "tags": "'new'"
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "Ticket": {
+              "fields": {
+                "id": "string",
+                "orderId": "string!",
+                "title": "string! <= 20",
+                "qty": "int >= 1"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "go",
+        "record": {
+          "id": "o-1",
+          "tags": [
+            "new",
+            "paid"
+          ]
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": true,
+        "record": {
+          "tags": [
+            "paid",
+            "urgent"
+          ]
+        }
+      }
+    },
+    {
+      "id": "op-append-to-nothing",
+      "description": "A list field without a value becomes a list",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "actions": {
+                "go": {
+                  "do": [
+                    {
+                      "append": {
+                        "tags": "'urgent'"
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "Ticket": {
+              "fields": {
+                "id": "string",
+                "orderId": "string!",
+                "title": "string! <= 20",
+                "qty": "int >= 1"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "go",
+        "record": {
+          "id": "o-1"
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": true,
+        "record": {
+          "tags": [
+            "urgent"
+          ]
+        }
+      }
+    },
+    {
+      "id": "op-emit-data",
+      "description": "An event carries the record as the statements before it left it",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "actions": {
+                "go": {
+                  "do": [
+                    {
+                      "set": {
+                        "qty": "qty * 2"
+                      }
+                    },
+                    {
+                      "emit": "order.changed",
+                      "data": {
+                        "order": "id",
+                        "qty": "qty",
+                        "at": "now()"
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "Ticket": {
+              "fields": {
+                "id": "string",
+                "orderId": "string!",
+                "title": "string! <= 20",
+                "qty": "int >= 1"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "go",
+        "record": {
+          "id": "o-1",
+          "qty": 2
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": true,
+        "events": [
+          {
+            "name": "order.changed",
+            "data": {
+              "order": "o-1",
+              "qty": 4,
+              "at": "2026-03-01T10:00:00.000Z"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "op-emit-list",
+      "description": "The `emit` list of a transition follows the events of its statements",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "workflow": {
+                "field": "status",
+                "initial": "draft",
+                "transitions": {
+                  "start": {
+                    "from": "draft",
+                    "to": "open",
+                    "then": [
+                      {
+                        "emit": "order.first",
+                        "data": {}
+                      }
+                    ],
+                    "emit": [
+                      "order.second",
+                      {
+                        "event": "order.third",
+                        "data": {
+                          "to": "status"
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            "Ticket": {
+              "fields": {
+                "id": "string",
+                "orderId": "string!",
+                "title": "string! <= 20",
+                "qty": "int >= 1"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "start",
+        "record": {
+          "id": "o-1",
+          "status": "draft"
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": true,
+        "record": {
+          "status": "open"
+        },
+        "events": [
+          {
+            "name": "order.first",
+            "data": {}
+          },
+          {
+            "name": "order.second",
+            "data": {}
+          },
+          {
+            "name": "order.third",
+            "data": {
+              "to": "open"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "op-call",
+      "description": "An extension is called through an effect",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "actions": {
+                "go": {
+                  "do": [
+                    {
+                      "call": "mail.send",
+                      "with": {
+                        "to": "customer",
+                        "subject": "concat('Order ', id)"
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "Ticket": {
+              "fields": {
+                "id": "string",
+                "orderId": "string!",
+                "title": "string! <= 20",
+                "qty": "int >= 1"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "go",
+        "record": {
+          "id": "o-1",
+          "customer": "a@b.co"
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": true,
+        "effects": [
+          {
+            "type": "call",
+            "extension": "mail.send",
+            "input": {
+              "to": "a@b.co",
+              "subject": "Order o-1"
+            }
+          },
+          {
+            "type": "persist",
+            "entity": "Order",
+            "record": {
+              "id": "o-1",
+              "customer": "a@b.co"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "op-fail",
+      "description": "A declared failure refuses the operation with its code",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "actions": {
+                "go": {
+                  "do": [
+                    {
+                      "set": {
+                        "note": "'x'"
+                      }
+                    },
+                    {
+                      "emit": "order.changed",
+                      "data": {}
+                    },
+                    {
+                      "fail": {
+                        "code": "OUT_OF_STOCK",
+                        "message": "Nothing left"
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "Ticket": {
+              "fields": {
+                "id": "string",
+                "orderId": "string!",
+                "title": "string! <= 20",
+                "qty": "int >= 1"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "go",
+        "record": {
+          "id": "o-1"
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": false,
+        "error": "OUT_OF_STOCK"
+      }
+    },
+    {
+      "id": "op-create",
+      "description": "A created record is computed, checked and stored",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "actions": {
+                "go": {
+                  "do": [
+                    {
+                      "create": {
+                        "entity": "Ticket",
+                        "values": {
+                          "orderId": "id",
+                          "title": "concat('Check ', id)",
+                          "qty": "qty"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "Ticket": {
+              "fields": {
+                "id": "string",
+                "orderId": "string!",
+                "title": "string! <= 20",
+                "qty": "int >= 1"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "go",
+        "record": {
+          "id": "o-1",
+          "qty": 2
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": true,
+        "effects": [
+          {
+            "type": "persist",
+            "entity": "Ticket",
+            "record": {
+              "orderId": "o-1",
+              "title": "Check o-1",
+              "qty": 2
+            }
+          },
+          {
+            "type": "persist",
+            "entity": "Order",
+            "record": {
+              "id": "o-1",
+              "qty": 2
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "op-create-invalid",
+      "description": "A created record that its entity refuses refuses the operation",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "actions": {
+                "go": {
+                  "do": [
+                    {
+                      "create": {
+                        "entity": "Ticket",
+                        "values": {
+                          "orderId": "id",
+                          "title": "'Check'",
+                          "qty": 0
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "Ticket": {
+              "fields": {
+                "id": "string",
+                "orderId": "string!",
+                "title": "string! <= 20",
+                "qty": "int >= 1"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "go",
+        "record": {
+          "id": "o-1"
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": false,
+        "error": "MIN_CONSTRAINT"
+      }
+    },
+    {
+      "id": "op-transition-statement",
+      "description": "A statement moves the record through another transition of its entity",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "workflow": {
+                "field": "status",
+                "initial": "draft",
+                "transitions": {
+                  "start": {
+                    "from": "draft",
+                    "to": "open",
+                    "then": [
+                      {
+                        "set": {
+                          "note": "'started'"
+                        }
+                      },
+                      {
+                        "transition": "finish"
+                      }
+                    ]
+                  },
+                  "finish": {
+                    "from": "open",
+                    "to": "done",
+                    "then": [
+                      {
+                        "set": {
+                          "note": "concat(note, ' and finished')"
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            "Ticket": {
+              "fields": {
+                "id": "string",
+                "orderId": "string!",
+                "title": "string! <= 20",
+                "qty": "int >= 1"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "start",
+        "record": {
+          "id": "o-1",
+          "status": "draft"
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": true,
+        "record": {
+          "status": "done",
+          "note": "started and finished"
+        }
+      }
+    },
+    {
+      "id": "op-timer-statement",
+      "description": "A timer statement schedules an operation",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "actions": {
+                "go": {
+                  "do": [
+                    {
+                      "timer": "PT2H",
+                      "action": "Order.remind"
+                    }
+                  ]
+                }
+              }
+            },
+            "Ticket": {
+              "fields": {
+                "id": "string",
+                "orderId": "string!",
+                "title": "string! <= 20",
+                "qty": "int >= 1"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "go",
+        "record": {
+          "id": "o-1"
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": true,
+        "effects": [
+          {
+            "type": "timer",
+            "at": "2026-03-01T12:00:00.000Z",
+            "action": "Order.remind",
+            "target": "o-1",
+            "payload": {
+              "entity": "Order",
+              "id": "o-1"
+            }
+          },
+          {
+            "type": "persist",
+            "entity": "Order",
+            "record": {
+              "id": "o-1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "op-timer-invalid",
+      "description": "A timer that is no duration refuses the operation",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "actions": {
+                "go": {
+                  "do": [
+                    {
+                      "timer": "soon"
+                    }
+                  ]
+                }
+              }
+            },
+            "Ticket": {
+              "fields": {
+                "id": "string",
+                "orderId": "string!",
+                "title": "string! <= 20",
+                "qty": "int >= 1"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "go",
+        "record": {
+          "id": "o-1"
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": false,
+        "error": "TIMER_INVALID"
+      }
+    },
+    {
+      "id": "op-state-timer-starts",
+      "description": "Entering a state schedules the transitions that wait in it",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "workflow": {
+                "field": "status",
+                "initial": "draft",
+                "transitions": {
+                  "start": {
+                    "from": "draft",
+                    "to": "open"
+                  },
+                  "expire": {
+                    "from": "open",
+                    "to": "cancelled",
+                    "after": "P1M"
+                  },
+                  "finish": {
+                    "from": "open",
+                    "to": "done"
+                  }
+                }
+              }
+            },
+            "Ticket": {
+              "fields": {
+                "id": "string",
+                "orderId": "string!",
+                "title": "string! <= 20",
+                "qty": "int >= 1"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "start",
+        "record": {
+          "id": "o-1",
+          "status": "draft"
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": true,
+        "effects": [
+          {
+            "type": "timer",
+            "at": "2026-04-01T10:00:00.000Z",
+            "action": "Order.expire",
+            "target": "o-1",
+            "payload": {
+              "entity": "Order",
+              "id": "o-1",
+              "transition": "expire"
+            }
+          },
+          {
+            "type": "persist",
+            "entity": "Order",
+            "record": {
+              "id": "o-1",
+              "status": "open"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "op-state-timer-is-cancelled",
+      "description": "Leaving a state cancels the transitions that wait in it",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "workflow": {
+                "field": "status",
+                "initial": "draft",
+                "transitions": {
+                  "start": {
+                    "from": "draft",
+                    "to": "open"
+                  },
+                  "expire": {
+                    "from": "open",
+                    "to": "cancelled",
+                    "after": "P1M"
+                  },
+                  "finish": {
+                    "from": "open",
+                    "to": "done"
+                  }
+                }
+              }
+            },
+            "Ticket": {
+              "fields": {
+                "id": "string",
+                "orderId": "string!",
+                "title": "string! <= 20",
+                "qty": "int >= 1"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "finish",
+        "record": {
+          "id": "o-1",
+          "status": "open"
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": true,
+        "effects": [
+          {
+            "type": "cancel-timer",
+            "target": "o-1",
+            "action": "Order.expire"
+          },
+          {
+            "type": "persist",
+            "entity": "Order",
+            "record": {
+              "id": "o-1",
+              "status": "done"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "op-state-timer-at-a-field",
+      "description": "A transition may wait for the moment a field holds",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "workflow": {
+                "field": "status",
+                "initial": "draft",
+                "transitions": {
+                  "start": {
+                    "from": "draft",
+                    "to": "open"
+                  },
+                  "remind": {
+                    "from": "open",
+                    "to": "open",
+                    "timer": {
+                      "at": "remindAt"
+                    }
+                  }
+                }
+              }
+            },
+            "Ticket": {
+              "fields": {
+                "id": "string",
+                "orderId": "string!",
+                "title": "string! <= 20",
+                "qty": "int >= 1"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "start",
+        "record": {
+          "id": "o-1",
+          "status": "draft",
+          "remindAt": "2026-03-05T08:00:00Z"
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": true,
+        "effects": [
+          {
+            "type": "timer",
+            "at": "2026-03-05T08:00:00.000Z",
+            "action": "Order.remind",
+            "target": "o-1",
+            "payload": {
+              "entity": "Order",
+              "id": "o-1",
+              "transition": "remind"
+            }
+          },
+          {
+            "type": "persist",
+            "entity": "Order",
+            "record": {
+              "id": "o-1",
+              "status": "open",
+              "remindAt": "2026-03-05T08:00:00Z"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "op-state-timer-at-an-empty-field",
+      "description": "An empty field asks for no timer",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "workflow": {
+                "field": "status",
+                "initial": "draft",
+                "transitions": {
+                  "start": {
+                    "from": "draft",
+                    "to": "open"
+                  },
+                  "remind": {
+                    "from": "open",
+                    "to": "open",
+                    "timer": {
+                      "at": "remindAt"
+                    }
+                  }
+                }
+              }
+            },
+            "Ticket": {
+              "fields": {
+                "id": "string",
+                "orderId": "string!",
+                "title": "string! <= 20",
+                "qty": "int >= 1"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "start",
+        "record": {
+          "id": "o-1",
+          "status": "draft"
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": true,
+        "effects": [
+          {
+            "type": "persist",
+            "entity": "Order",
+            "record": {
+              "id": "o-1",
+              "status": "open"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "op-task-overdue",
+      "description": "A task with a due time schedules the transition that runs when it is overdue",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "workflow": {
+                "field": "status",
+                "initial": "draft",
+                "transitions": {
+                  "start": {
+                    "from": "draft",
+                    "to": "open"
+                  },
+                  "escalate": {
+                    "from": "open",
+                    "to": "cancelled"
+                  }
+                },
+                "tasks": {
+                  "review": {
+                    "state": "open",
+                    "due": "P3D",
+                    "onOverdue": "escalate"
+                  }
+                }
+              }
+            },
+            "Ticket": {
+              "fields": {
+                "id": "string",
+                "orderId": "string!",
+                "title": "string! <= 20",
+                "qty": "int >= 1"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "start",
+        "record": {
+          "id": "o-1",
+          "status": "draft"
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": true,
+        "effects": [
+          {
+            "type": "timer",
+            "at": "2026-03-04T10:00:00.000Z",
+            "action": "Order.escalate",
+            "target": "o-1",
+            "payload": {
+              "entity": "Order",
+              "id": "o-1",
+              "transition": "escalate"
+            }
+          },
+          {
+            "type": "persist",
+            "entity": "Order",
+            "record": {
+              "id": "o-1",
+              "status": "open"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "op-computed-after-statements",
+      "description": "Computed fields follow what the operation changed",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": {
+                  "type": "decimal",
+                  "precision": 12,
+                  "scale": 2,
+                  "compute": "qty * price"
+                },
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "actions": {
+                "go": {
+                  "do": [
+                    {
+                      "set": {
+                        "qty": "qty + 1"
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "Ticket": {
+              "fields": {
+                "id": "string",
+                "orderId": "string!",
+                "title": "string! <= 20",
+                "qty": "int >= 1"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "go",
+        "record": {
+          "id": "o-1",
+          "qty": 2,
+          "price": "0.10",
+          "total": "99.00"
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": true,
+        "record": {
+          "qty": 3,
+          "total": 0.3
+        }
+      }
+    },
+    {
+      "id": "op-changed-field-is-checked",
+      "description": "An operation cannot store what a field cannot hold",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "actions": {
+                "go": {
+                  "do": [
+                    {
+                      "set": {
+                        "qty": "qty - 5"
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "Ticket": {
+              "fields": {
+                "id": "string",
+                "orderId": "string!",
+                "title": "string! <= 20",
+                "qty": "int >= 1"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "go",
+        "record": {
+          "id": "o-1",
+          "qty": 2
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": false,
+        "error": "MIN_CONSTRAINT"
+      }
+    },
+    {
+      "id": "op-unchanged-field-is-not-checked",
+      "description": "A record that is older than a constraint can still move",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "actions": {
+                "go": {
+                  "do": [
+                    {
+                      "set": {
+                        "note": "'moved'"
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "Ticket": {
+              "fields": {
+                "id": "string",
+                "orderId": "string!",
+                "title": "string! <= 20",
+                "qty": "int >= 1"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "go",
+        "record": {
+          "id": "o-1",
+          "qty": -5
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": true,
+        "record": {
+          "note": "moved",
+          "qty": -5
+        }
+      }
+    },
+    {
+      "id": "op-invariant",
+      "description": "An operation that breaks an invariant is refused",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "actions": {
+                "go": {
+                  "do": [
+                    {
+                      "set": {
+                        "qty": "qty + 1"
+                      }
+                    }
+                  ]
+                }
+              },
+              "invariants": [
+                {
+                  "id": "few",
+                  "assert": "qty < 3",
+                  "message": "No more than two"
+                }
+              ]
+            },
+            "Ticket": {
+              "fields": {
+                "id": "string",
+                "orderId": "string!",
+                "title": "string! <= 20",
+                "qty": "int >= 1"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "go",
+        "record": {
+          "id": "o-1",
+          "qty": 2
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": false,
+        "error": "INVARIANT_FAILED"
+      }
+    },
+    {
+      "id": "op-decision-computes-a-field",
+      "description": "A computed field may ask a decision table",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": {
+                  "type": "string",
+                  "compute": "Route(qty)"
+                },
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "actions": {
+                "go": {
+                  "do": [
+                    {
+                      "set": {
+                        "qty": "qty + 1"
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "Ticket": {
+              "fields": {
+                "id": "string",
+                "orderId": "string!",
+                "title": "string! <= 20",
+                "qty": "int >= 1"
+              }
+            }
+          },
+          "decisions": {
+            "Route": {
+              "inputs": [
+                {
+                  "name": "qty",
+                  "type": "int"
+                }
+              ],
+              "outputs": [
+                {
+                  "name": "route",
+                  "type": "string"
+                }
+              ],
+              "hitPolicy": "unique",
+              "rows": [
+                {
+                  "qty": "[1..10]",
+                  "route": "small"
+                },
+                {
+                  "qty": "[10..20]",
+                  "route": "large"
+                }
+              ]
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "go",
+        "record": {
+          "id": "o-1",
+          "qty": 2
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": true,
+        "record": {
+          "note": "small"
+        }
+      }
+    },
+    {
+      "id": "op-decision-two-rows",
+      "description": "A table that allows one row and matches two refuses the operation",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": {
+                  "type": "string",
+                  "compute": "Route(qty)"
+                },
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "actions": {
+                "go": {
+                  "do": [
+                    {
+                      "set": {
+                        "qty": 10
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "Ticket": {
+              "fields": {
+                "id": "string",
+                "orderId": "string!",
+                "title": "string! <= 20",
+                "qty": "int >= 1"
+              }
+            }
+          },
+          "decisions": {
+            "Route": {
+              "inputs": [
+                {
+                  "name": "qty",
+                  "type": "int"
+                }
+              ],
+              "outputs": [
+                {
+                  "name": "route",
+                  "type": "string"
+                }
+              ],
+              "hitPolicy": "unique",
+              "rows": [
+                {
+                  "qty": "[1..10]",
+                  "route": "small"
+                },
+                {
+                  "qty": "[10..20]",
+                  "route": "large"
+                }
+              ]
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "go",
+        "record": {
+          "id": "o-1",
+          "qty": 2,
+          "note": "large"
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": false,
+        "error": "UNIQUE_VIOLATION"
+      }
+    },
+    {
+      "id": "op-unknown",
+      "description": "An operation that the entity does not have is refused",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "actions": {
+                "go": {
+                  "do": [
+                    {
+                      "set": {
+                        "qty": 1
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "Ticket": {
+              "fields": {
+                "id": "string",
+                "orderId": "string!",
+                "title": "string! <= 20",
+                "qty": "int >= 1"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "stop",
+        "record": {
+          "id": "o-1"
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": false,
+        "error": "UNKNOWN_OPERATION"
+      }
+    },
+    {
+      "id": "op-role",
+      "description": "An action asks for one of its roles",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "actions": {
+                "go": {
+                  "do": [
+                    {
+                      "set": {
+                        "qty": 1
+                      }
+                    }
+                  ],
+                  "roles": [
+                    "clerk",
+                    "manager"
+                  ]
+                }
+              }
+            },
+            "Ticket": {
+              "fields": {
+                "id": "string",
+                "orderId": "string!",
+                "title": "string! <= 20",
+                "qty": "int >= 1"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "go",
+        "record": {
+          "id": "o-1"
+        },
+        "actor": {
+          "id": "u-1",
+          "roles": [
+            "guest"
+          ]
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": false,
+        "error": "PERMISSION_DENIED"
+      }
+    }
+  ]
+}

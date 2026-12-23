@@ -1448,6 +1448,7 @@
       "id": "val-ref-is-a-key",
       "description": "A reference holds the key of a record, so an object is refused",
       "input": {
+        "entity": "Item",
         "model": {
           "kerangka": "0.1",
           "app": "val-types",
@@ -1480,6 +1481,7 @@
       "id": "val-ref-key-accepted",
       "description": "A reference holds the key of a record",
       "input": {
+        "entity": "Item",
         "model": {
           "kerangka": "0.1",
           "app": "val-types",
@@ -1630,6 +1632,166 @@
           "tags": [
             "a",
             "b"
+          ]
+        }
+      },
+      "expect": {
+        "valid": true
+      }
+    },
+    {
+      "id": "val-list-of-decimals-with-text",
+      "description": "An entry of a list of decimals is a decimal",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-types",
+          "entities": {
+            "Item": {
+              "fields": {
+                "held": "list<decimal>"
+              }
+            }
+          }
+        },
+        "record": {
+          "held": [
+            "1.50",
+            "much"
+          ]
+        }
+      },
+      "expect": {
+        "valid": false,
+        "errorCode": "INVALID_DECIMAL",
+        "errorField": "held.1"
+      }
+    },
+    {
+      "id": "val-list-of-dates-off-the-calendar",
+      "description": "An entry of a list of dates is a day on the calendar",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-types",
+          "entities": {
+            "Item": {
+              "fields": {
+                "held": "list<date>"
+              }
+            }
+          }
+        },
+        "record": {
+          "held": [
+            "2026-02-28",
+            "2026-02-30"
+          ]
+        }
+      },
+      "expect": {
+        "valid": false,
+        "errorCode": "TYPE_MISMATCH",
+        "errorField": "held.1"
+      }
+    },
+    {
+      "id": "val-list-of-enums-unknown-value",
+      "description": "An entry of a list of enums is one of the values",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-types",
+          "entities": {
+            "Item": {
+              "fields": {
+                "held": {
+                  "type": "list",
+                  "element": {
+                    "type": "enum",
+                    "values": [
+                      "red",
+                      "blue"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "record": {
+          "held": [
+            "red",
+            "green"
+          ]
+        }
+      },
+      "expect": {
+        "valid": false,
+        "errorCode": "INVALID_ENUM_VALUE",
+        "errorField": "held.1"
+      }
+    },
+    {
+      "id": "val-list-entry-below-minimum",
+      "description": "An entry of a list keeps the bounds of its type",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-types",
+          "entities": {
+            "Item": {
+              "fields": {
+                "held": {
+                  "type": "list",
+                  "element": {
+                    "type": "int",
+                    "min": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        "record": {
+          "held": [
+            3,
+            0
+          ]
+        }
+      },
+      "expect": {
+        "valid": false,
+        "errorCode": "MIN_CONSTRAINT",
+        "errorField": "held.1"
+      }
+    },
+    {
+      "id": "val-list-entries-accepted",
+      "description": "A list of valid entries is accepted, and a blank one is no value",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-types",
+          "entities": {
+            "Item": {
+              "fields": {
+                "held": {
+                  "type": "list",
+                  "element": {
+                    "type": "int",
+                    "min": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        "record": {
+          "held": [
+            1,
+            null,
+            3
           ]
         }
       },

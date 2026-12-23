@@ -24,14 +24,23 @@ implements the semantics.
 
 ## Conformance
 
-- Conformance suite: 230 tests — all passing in CI.
+- Conformance suite: 320 language-neutral cases, all passing in CI for the TypeScript engine.
+- The Rust engine passes all 274 of them that are about an engine. The other 46 are about the compiler.
+- The Go and Python engines run the decision tables, 24 cases. See
+  [the table of suites](https://github.com/hi-donwi/Kerangka/blob/main/conformance/README.md).
 - Examples: 10 examples verified (`npm run examples:verify`).
 
 ## SDK parity (qualitative)
 
-SDKs in `sdk/` provide client access to the runtime and serialization helpers. Coverage
-varies by language; treat as a discovery surface for now. For strict reference behavior,
-use the TypeScript reference engine.
+| SDK | What it holds | Checked by |
+|---|---|---|
+| Rust | An engine that gives the answers of the reference engine, and a client of the sidecar | Shared suites and own tests |
+| Go | An engine and a reference server for a subset of the model | Decision tables and own tests |
+| Python | An engine for a subset of the model | Decision tables and own tests |
+| Dart | An engine for a subset of the model | Own tests |
+| Java | The types of a compiled model and of a store | Not checked in CI |
+
+Any other language can drive the reference engine through the sidecar, `kerangka serve --stdio`.
 
 ## Versioning
 

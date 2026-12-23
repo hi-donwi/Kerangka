@@ -42,6 +42,6 @@ Invariants are declared on entities under the `invariants` key:
    - Any provable violation fails static analysis with `INVARIANT_PROVABLY_VIOLATED`.
 2. **Runtime Assertion:**
    - Immediately before committing the aggregate state to the store port, the engine evaluates all active invariants.
-   - If any invariant assertion evaluates to `false` or `null`, the entire transaction is aborted, effects are dropped, and the operation fails with error code `INVARIANT_VIOLATED`.
+   - If any invariant assertion evaluates to `false` or `null`, the entire transaction is aborted, effects are dropped, and the operation fails with error code `INVARIANT_FAILED`. One that cannot be evaluated has not been shown to hold and fails with `INVARIANT_EVALUATION_ERROR`.
 3. **Machine-Readable Diagnostics for AI Self-Healing:**
    - Compiler and runtime invariant failures emit structured JSON diagnostics with line, column, JSON pointer, violated condition, and repair hints to enable closed-loop automated repair by AI agents.

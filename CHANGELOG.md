@@ -84,12 +84,24 @@ All notable changes to this project are documented here. The format follows
   field of the record, and the functions listed in `sdk/go/README.md` (ADR-0008).
 
 ### Added
+- **The Rust SDK is an engine.** It runs a compiled model inside a Rust program, without a server or
+  JavaScript: validation, computed fields, decision tables, permissions, transitions and actions. It
+  passes all 274 shared cases that are about an engine. `Sidecar` drives the whole runtime as a child
+  process. The former HTTP client called an address that no server has; it is gone, and so are
+  `SidecarClient` and the hand-written model types.
+- **The `operations` conformance suite**, 35 cases for what a transition or an action does to a record,
+  and `conformance/compiled/models.json`, the compiled model of every case, so that an engine in another
+  language runs the suites without a compiler. `conformance/README.md` says which engine runs which.
 - **Studio exports and imports a project as one file.** The toolbar has a button for each. Export
   downloads the open sources, unsaved changes included. Import applies a bundle as one unsaved
   change: Undo takes it back, only Save writes it, and files that are not in the bundle stay as they
   are. A file that cannot be imported is refused with the reason.
 
 ### Changed
+- **A date in an expression is read strictly** (`spec/semantics/temporal.md`). `addDays`, `diffDays`,
+  `addDuration`, timers and schedules took any text that JavaScript takes: `"10"` was a month,
+  `2026-02-30` became March 2, and a time without an offset depended on the timezone of the server. Such a
+  text now fails with `INVALID_DATE`, and a time without an offset is UTC.
 - **A list costs what it returns.** SQLite and PostgreSQL answer a page and its total themselves when
   they can evaluate the whole condition, read filters included. Over HTTP on 50,000 SQLite records, a
   page with a condition a third of them meet went from 6 to 416 requests per second, a page behind a
@@ -162,6 +174,13 @@ All notable changes to this project are documented here. The format follows
   `invalid-params`. A delete that removes nothing answers `404`.
 
 ### Fixed
+- **The items of a list are checked as fields are.** `list<decimal>`, `list<date>` and a list of enum
+  values accepted any item of the right JSON kind, and the bounds of an item were ignored.
+- **`codegen --target rust` writes types that read real records.** A reference to a stored entity is its
+  key, not the entity, and names that Rust or its naming would change, such as `tenant_id`, `self` and
+  the enum value `1st`, keep their spelling in JSON.
+- **The specification names the error codes that engines use**, such as `PERMISSION_DENIED` and
+  `INVALID_STATE_TRANSITION`, and lists those of expressions.
 - **`record.<field>` inside `sum` and `avg` reaches the outer record.** `sum(lines, qty * record.rate)`
   passed `kerangka check` and then came to `0`, since `record` was the row. A bare name is now a name of
   the row alone: one that the row lacks is null, and never the field of that name on the record. A field

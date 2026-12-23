@@ -1,11 +1,26 @@
 [package]
 name = "kerangka"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-description = "Official Kerangka Rust SDK for executing declarative Kerangka applications"
+rust-version = "1.85"
+description = "Run Kerangka models in Rust, in process and without JavaScript"
 license = "Apache-2.0"
+repository = "https://github.com/hi-donwi/Kerangka"
+readme = "README.md"
+keywords = ["kerangka", "workflow", "rules", "decimal", "low-code"]
+categories = ["data-structures", "development-tools"]
 
 [dependencies]
+indexmap = "2.7"
+jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
+num-bigint = "0.4"
 serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
-thiserror = "1.0"
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
+thiserror = "2.0"
+
+[dev-dependencies]
+serde_json = { version = "1.0", features = ["raw_value"] }
+
+[lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"

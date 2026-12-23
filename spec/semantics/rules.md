@@ -55,8 +55,8 @@ In UI display logic, expression errors or missing fields may gracefully return `
 > A rule assertion, action guard (`when`), or permission condition passes **only when it evaluates to exactly the boolean value `true`**.
 
 - If an expression evaluates to `false`, it fails with `RULE_FAILED` or `GUARD_FAILED`.
-- If an expression evaluates to `null` (e.g. division by zero, null propagation), it fails with `RULE_FAILED` (or `RULE_INDETERMINATE`).
-- If an expression fails due to an evaluation error (e.g. out of bounds), it fails closed.
+- If an expression evaluates to `null` (e.g. null propagation), it fails with `RULE_FAILED` or `GUARD_FAILED`.
+- If an expression cannot be evaluated (e.g. division by zero), a rule fails with `RULE_EVALUATION_ERROR` and a guard with `GUARD_FAILED`.
 
 ## 4. Multi-Error Collection and Deterministic Ordering
 

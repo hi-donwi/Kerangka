@@ -24,6 +24,11 @@ Kerangka guarantees identical temporal semantics across all Tier 1 engines by ma
 
 Engines must parse temporal strings strictly according to ISO 8601 / RFC 3339. Strings with non-standard offsets or omitted time components fail validation with `TYPE_MISMATCH`.
 
+An expression that uses a text as a date or an instant reads it by the same rules, never by those of its host language:
+- A `date` stands for its midnight in UTC. A time without an offset is read as UTC, never in the timezone of the host, and an offset such as `+07:00` is applied.
+- A day must be on the calendar. `2026-02-30` is no date; it is not moved to March.
+- Any other text, such as `"10"` or `"March 3"`, fails the expression with `INVALID_DATE`, and a text that is no duration with `INVALID_DURATION`.
+
 ## 3. Clocks and Ambient Time: `today()` and `now()`
 
 1. **Ambient Time via Evaluation Context:**
