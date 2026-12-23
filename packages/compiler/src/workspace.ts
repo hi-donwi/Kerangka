@@ -31,6 +31,7 @@ export interface ContextDefinition {
   policies?: Record<string, unknown>;
   queries?: Record<string, unknown>;
   decisions?: Record<string, unknown>;
+  schedules?: Record<string, unknown>;
   traits?: Record<string, unknown>;
   [key: string]: unknown;
 }
@@ -48,6 +49,7 @@ export interface WorkspaceLoadResult {
   flattenedEvents: Record<string, unknown>;
   flattenedPolicies: Record<string, unknown>;
   flattenedDecisions: Record<string, unknown>;
+  flattenedSchedules: Record<string, unknown>;
   flattenedTraits: Record<string, unknown>;
   flattenedQueries: Record<string, unknown>;
 }
@@ -105,23 +107,22 @@ export class WorkspaceLoader {
     const flattenedEvents: Record<string, unknown> = { ...(this.rootDoc.events ?? {}) };
     const flattenedPolicies: Record<string, unknown> = { ...(this.rootDoc.policies ?? {}) };
     const flattenedDecisions: Record<string, unknown> = { ...(this.rootDoc.decisions ?? {}) };
+    const flattenedSchedules: Record<string, unknown> = { ...(this.rootDoc.schedules ?? {}) };
     const flattenedTraits: Record<string, unknown> = { ...(this.rootDoc.traits ?? {}) };
     const flattenedQueries: Record<string, unknown> = {};
 
-    // A policy name claimed by more than one context is namespaced as `context.policy`.
-    // Deciding that once, before flattening, keeps the result independent of load order.
-    const policyNameClaims = new Map<string, number>();
-    for (const ctx of Object.values(loadedContexts)) {
-      for (const name of Object.keys(ctx.def.policies ?? {})) {
-        policyNameClaims.set(name, (policyNameClaims.get(name) ?? 0) + 1);
+    // A policy name claimed by more than one context is namespaced as `context.policy`, and a
+    // schedule's likewise. Deciding that once, before flattening, keeps the result independent of
+    // load order.
+    const shared = (key: "policies" | "schedules"): Set<string> => {
+      const claims = new Map<string, number>();
+      for (const names of [this.rootDoc[key], ...Object.values(loadedContexts).map((ctx) => ctx.def[key])]) {
+        for (const name of Object.keys(names ?? {})) claims.set(name, (claims.get(name) ?? 0) + 1);
       }
-    }
-    for (const name of Object.keys(this.rootDoc.policies ?? {})) {
-      policyNameClaims.set(name, (policyNameClaims.get(name) ?? 0) + 1);
-    }
-    const sharedPolicyNames = new Set(
-      [...policyNameClaims.entries()].filter(([, count]) => count > 1).map(([name]) => name),
-    );
+      return new Set([...claims.entries()].filter(([, count]) => count > 1).map(([name]) => name));
+    };
+    const sharedPolicyNames = shared("policies");
+    const sharedScheduleNames = shared("schedules");
 
     for (const ctx of Object.values(loadedContexts)) {
       if (ctx.def.entities) {
@@ -131,7 +132,10 @@ export class WorkspaceLoader {
         Object.assign(flattenedEvents, ctx.def.events);
       }
       if (ctx.def.policies) {
-        Object.assign(flattenedPolicies, this.policyKeys(ctx.name, ctx.def.policies, sharedPolicyNames));
+        Object.assign(flattenedPolicies, this.namespaced(ctx.name, ctx.def.policies, sharedPolicyNames));
+      }
+      if (ctx.def.schedules) {
+        Object.assign(flattenedSchedules, this.namespaced(ctx.name, ctx.def.schedules, sharedScheduleNames));
       }
       if (ctx.def.decisions) {
         Object.assign(flattenedDecisions, ctx.def.decisions);
@@ -151,6 +155,7 @@ export class WorkspaceLoader {
       flattenedEvents,
       flattenedPolicies,
       flattenedDecisions,
+      flattenedSchedules,
       flattenedTraits,
       flattenedQueries,
     };
@@ -160,23 +165,23 @@ export class WorkspaceLoader {
    * Policies are flat in the IR but owned by a context, and two contexts may name their
    * policy the same thing (billing and inventory both want `onOrderPlaced`). A name claimed
    * by one context keeps its bare form; a shared name becomes `context.policy`, so no
-   * context can silently overwrite another's reaction.
+   * context can silently overwrite another's reaction. Schedules are kept apart the same way.
    */
-  private policyKeys(
+  private namespaced(
     contextName: string,
-    policies: Record<string, unknown>,
+    declared: Record<string, unknown>,
     sharedNames: Set<string>,
   ): Record<string, unknown> {
     const seen = new Set<string>();
     const keyed: Record<string, unknown> = {};
 
-    for (const [name, policy] of Object.entries(policies)) {
+    for (const [name, definition] of Object.entries(declared)) {
       let key = sharedNames.has(name) ? `${contextName}.${name}` : name;
       while (seen.has(key)) {
         key = `${key}~`;
       }
       seen.add(key);
-      keyed[key] = policy;
+      keyed[key] = definition;
     }
 
     return keyed;

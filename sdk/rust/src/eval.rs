@@ -13,6 +13,9 @@ type Outcome<'v> = Result<Cow<'v, Value>, EvalError>;
 /// Functions a model adds to K1. `None` for a name that is none of them.
 pub(crate) trait Functions {
     fn call(&self, name: &str, args: Vec<Value>) -> Option<Result<Value, EvalError>>;
+
+    /// The moment the expressions of an operation share. `None` is the time of the clock.
+    fn now(&self) -> Option<&str>;
 }
 
 /// What the names of an expression mean.
@@ -211,9 +214,11 @@ fn built_in<'v>(
     third: impl FnOnce() -> Outcome<'v>,
     scope: &Scope<'v>,
 ) -> Result<Value, EvalError> {
-    let now = || match scope.name("now").and_then(Value::as_str) {
-        Some(now) => temporal::normalize(now),
-        None => Ok(temporal::clock()),
+    let now = || {
+        let given = scope.name("now").and_then(Value::as_str);
+        given
+            .or_else(|| scope.functions?.now())
+            .map_or_else(|| Ok(temporal::clock()), temporal::normalize)
     };
     Ok(match op {
         Op::Not => Value::Bool(!left.is_truthy()),

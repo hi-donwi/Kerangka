@@ -518,6 +518,15 @@ class StructuralValidator {
         );
         return;
       }
+      // Any other form would reach the engine as no filter it knows, which refuses every read.
+      if (entity.readFilter !== undefined && typeof entity.readFilter !== "string") {
+        this.error(
+          "SCHEMA_INVALID",
+          `The 'readFilter' of '${name}' must be an expression, not ${describe(entity.readFilter)}.`,
+          at("readFilter"),
+          `Write "readFilter": "ownerId == actor.id".`
+        );
+      }
       this.validateFields(fields, at("fields"), name);
       this.validateIndexes(entity.indexes, at("indexes"), name);
       this.validateWorkflow(entity.workflow, at, name);
@@ -1204,7 +1213,7 @@ function isStateOrStateList(value: unknown): boolean {
 function describe(value: unknown): string {
   if (value === null) return "null";
   if (Array.isArray(value)) return "an array";
-  return `a ${typeof value}`;
+  return typeof value === "object" ? "an object" : `a ${typeof value}`;
 }
 
 /**

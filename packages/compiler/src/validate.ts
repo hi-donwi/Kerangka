@@ -9,7 +9,7 @@
  * and action targets. Name resolution follows PLAN.md section 5.5.
  */
 
-import { K1_FUNCTIONS, K1_OPERATORS, K1_ROW_AGGREGATES } from "@kerangka/k1";
+import { getNextCronRun, K1_FUNCTIONS, K1_OPERATORS, K1_ROW_AGGREGATES, parseDuration } from "@kerangka/k1";
 import { pointer, suggestion } from "./diagnostics.js";
 import { COMPOSITE_TYPES, PRIMITIVE_TYPES } from "./shorthand.js";
 import { CompilerDiagnostic, EntityDefinition, FieldDefinition, KIRDocument } from "./types.js";
@@ -47,8 +47,29 @@ export interface ValidationInput {
   rawEntities: Record<string, EntityDefinition>;
   origins: Record<string, EntityOrigins>;
   valueTypes: string[];
-  decisions: string[];
+  decisions: Record<string, unknown>;
+  schedules: Record<string, unknown>;
 }
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+const HIT_POLICIES: readonly string[] = ["first", "unique", "collect"];
+
+const DECISION_KEYS: readonly string[] = [
+  "name",
+  "description",
+  "hitPolicy",
+  "inputs",
+  "outputs",
+  "rows",
+  "rules",
+  "versions",
+  "effectiveDate",
+];
+
+/** What a schedule can run on any entity, besides the actions and transitions it declares. */
+const RECORD_OPERATIONS: readonly string[] = ["create", "update", "delete"];
 
 /** The statement vocabulary of PLAN.md 5.6. */
 const STATEMENT_KEYS = new Set([
@@ -77,7 +98,7 @@ export class ModelValidator {
     private readonly report: Report
   ) {
     this.entityNames = Object.keys(model.entities);
-    this.functionNames = [...K1_FUNCTIONS, ...model.decisions];
+    this.functionNames = [...K1_FUNCTIONS, ...Object.keys(model.decisions)];
     this.callable = new Set([...this.functionNames, ...K1_OPERATORS]);
   }
 
@@ -85,6 +106,10 @@ export class ModelValidator {
     for (const [name, entity] of Object.entries(this.model.entities)) {
       this.validateEntity(name, entity);
     }
+    for (const [name, table] of Object.entries(this.model.decisions)) {
+      this.checkDecision(name, table, pointer("decisions", name));
+    }
+    this.checkSchedules(this.model.schedules);
   }
 
   private validateEntity(name: string, entity: CompiledEntity): void {
@@ -112,6 +137,7 @@ export class ModelValidator {
     });
 
     this.checkIndexes(name, entity);
+    this.checkTasks(name, entity);
 
     for (const [actionName, action] of Object.entries(entity.actions ?? {})) {
       const inputFields = action.input ?? {};
@@ -137,6 +163,8 @@ export class ModelValidator {
       for (const [transName, trans] of Object.entries(entity.workflow.transitions)) {
         this.checkExpression(trans.when, scope, at("workflow", "transitions", transName, "when"));
         this.checkStatements(trans.then, `${at("workflow", "transitions", transName, "then")}`);
+        if (trans.after !== undefined) this.checkTimer(trans.after, at("workflow", "transitions", transName, "after"));
+        if (trans.timer !== undefined) this.checkTimer(trans.timer, at("workflow", "transitions", transName, "timer"));
       }
       this.checkStates(name, entity);
     }
@@ -233,6 +261,11 @@ export class ModelValidator {
         }
       }
 
+      if (key === "timer" || key === "after") {
+        this.checkTimer(statement[key], `${atPath}/${key}`);
+        if (typeof statement.action === "string") this.checkOperation(statement.action, `${atPath}/action`);
+      }
+
       const nested = statement.then as unknown[] | undefined;
       if (nested !== undefined) {
         this.checkStatements(nested, `${atPath}/then`, depth + 1);
@@ -242,6 +275,169 @@ export class ModelValidator {
         this.checkStatements(other, `${atPath}/else`, depth + 1);
       }
     });
+  }
+
+  /** A timer is a duration, or `{ "after": <duration> }`, or `{ "at": <a field that holds the moment> }`. */
+  private checkTimer(timer: unknown, path: string): void {
+    const { after, at } = isObject(timer) ? timer : { after: timer, at: undefined };
+    if (after === undefined && typeof at === "string") {
+      const fields = this.model.entities[this.currentEntity]!.fields;
+      if (!(at in fields)) this.unknownField(at, { label: this.currentEntity, fields }, `${path}/at`);
+      return;
+    }
+    if (after === undefined) {
+      this.report({
+        code: "TIMER_INVALID",
+        message: "A timer needs `after` or `at`.",
+        path,
+        hint: 'Write "P3D", { "after": "P3D" }, or { "at": "sendAt" }.',
+      });
+      return;
+    }
+    this.checkDuration(after, isObject(timer) ? `${path}/after` : path);
+  }
+
+  private checkDuration(duration: unknown, path: string): void {
+    try {
+      parseDuration(duration as string);
+    } catch {
+      this.report({
+        code: "TIMER_INVALID",
+        message: `${JSON.stringify(duration)} is not a duration.`,
+        path,
+        hint: 'Write an ISO 8601 duration such as "P3D" or "PT4H", or a short one such as "3d" or "4h".',
+      });
+    }
+  }
+
+  /** `Entity.operation`, as a timer or a schedule names what it runs. */
+  private checkOperation(target: string, path: string): void {
+    const [entityName = "", operation = ""] = target.split(".");
+    const entity = this.model.entities[entityName];
+    if (!entity) {
+      this.report({
+        code: "UNKNOWN_ENTITY",
+        message: `'${target}' names no entity of the model.`,
+        path,
+        hint: suggestion(entityName, this.entityNames, "Write it as Entity.operation. Entities"),
+      });
+      return;
+    }
+    const known = [...this.operationsOf(entity), ...RECORD_OPERATIONS];
+    if (!known.includes(operation)) {
+      this.report({
+        code: "UNKNOWN_OPERATION",
+        message: `'${operation}' is no action or transition of ${entityName}.`,
+        path,
+        hint: suggestion(operation, known, "operations"),
+      });
+    }
+  }
+
+  private operationsOf(entity: CompiledEntity): string[] {
+    return [...Object.keys(entity.workflow?.transitions ?? {}), ...Object.keys(entity.actions ?? {})];
+  }
+
+  /** A task that is overdue runs a transition. One that names none, or no time, would never run it. */
+  private checkTasks(entityName: string, entity: CompiledEntity): void {
+    const at = (...rest: string[]) => pointer("entities", entityName, "workflow", "tasks", ...rest);
+    for (const [taskName, task] of Object.entries(entity.workflow?.tasks ?? {})) {
+      if (!isObject(task)) continue;
+      if (task.due !== undefined) this.checkDuration(task.due, at(taskName, "due"));
+      if (task.onOverdue === undefined) continue;
+      if (task.due === undefined) {
+        this.report({
+          code: "TIMER_INVALID",
+          message: `The task '${taskName}' has \`onOverdue\` but no \`due\`, so it is never overdue.`,
+          path: at(taskName),
+          hint: 'Write "due": "P3D".',
+        });
+      }
+      const operations = this.operationsOf(entity);
+      if (!operations.includes(task.onOverdue as string)) {
+        this.report({
+          code: "UNKNOWN_TRANSITION",
+          message: `'${String(task.onOverdue)}' is no transition of ${entityName}.`,
+          path: at(taskName, "onOverdue"),
+          hint: suggestion(String(task.onOverdue), operations, "transitions"),
+        });
+      }
+    }
+  }
+
+  private checkSchedules(schedules: Record<string, unknown>): void {
+    for (const [name, schedule] of Object.entries(schedules)) {
+      if (!isObject(schedule)) continue;
+      const path = (...rest: string[]) => pointer("schedules", name, ...rest);
+      try {
+        getNextCronRun(schedule.cron as string);
+      } catch {
+        this.report({
+          code: "SCHEDULE_INVALID",
+          message: `The schedule '${name}' has no time to run at: ${JSON.stringify(schedule.cron) ?? "no `cron`"}.`,
+          path: path("cron"),
+          hint: 'Write five cron fields: "0 1 * * *" is every day at 01:00.',
+        });
+      }
+      const key = schedule.run === undefined ? "action" : "run";
+      const target = schedule[key];
+      if (typeof target === "string") this.checkOperation(target, path(key));
+      else {
+        this.report({
+          code: "SCHEDULE_INVALID",
+          message: `The schedule '${name}' runs nothing.`,
+          path: path(),
+          hint: 'Write "run": "Invoice.markOverdue".',
+        });
+      }
+    }
+  }
+
+  /** The parts of a decision table that an engine would otherwise pass over without a word. */
+  private checkDecision(name: string, table: unknown, path: string): void {
+    const invalid = (message: string, at: string, hint: string) => this.report({ code: "DECISION_INVALID", message, path: at, hint });
+    if (!isObject(table)) return;
+    for (const key of Object.keys(table)) {
+      if (DECISION_KEYS.includes(key)) continue;
+      invalid(`'${key}' is no part of a decision table.`, `${path}/${key}`, suggestion(key, DECISION_KEYS, "keys"));
+    }
+    if (table.hitPolicy !== undefined && !HIT_POLICIES.includes(table.hitPolicy as string)) {
+      invalid(`${JSON.stringify(table.hitPolicy)} is not a hit policy.`, `${path}/hitPolicy`, `Use one of: ${HIT_POLICIES.join(", ")}.`);
+    }
+
+    const columns: string[] = [];
+    for (const key of ["inputs", "outputs"] as const) {
+      const declared = table[key];
+      if (!Array.isArray(declared) || !declared.every((column) => isObject(column) && typeof column.name === "string")) {
+        invalid(`'${key}' of the table '${name}' must be a list of columns.`, `${path}/${key}`, `Write "${key}": [{ "name": "total", "type": "decimal" }].`);
+        return;
+      }
+      columns.push(...declared.map((column) => column.name as string));
+    }
+
+    const checkRows = (rows: unknown, at: string) => {
+      if (rows === undefined) return;
+      if (!Array.isArray(rows)) {
+        invalid(`The rows of the table '${name}' must be a list.`, at, 'Write "rows": [{ "total": "> 100", "rate": 5 }].');
+        return;
+      }
+      rows.forEach((row: unknown, index) => {
+        if (!isObject(row)) {
+          invalid(`Row ${index} of the table '${name}' is no object.`, `${at}/${index}`, "Write a cell for each column, by its name.");
+          return;
+        }
+        for (const cell of Object.keys(row)) {
+          if (columns.includes(cell)) continue;
+          invalid(`'${cell}' is not a column of the table '${name}'.`, `${at}/${index}/${cell}`, suggestion(cell, columns, "columns"));
+        }
+      });
+    };
+    checkRows(table.rows, `${path}/rows`);
+    if (Array.isArray(table.versions)) {
+      table.versions.forEach((version: unknown, index) => {
+        if (isObject(version)) checkRows(version.rows, `${path}/versions/${index}/rows`);
+      });
+    }
   }
 
   private checkFieldType(field: FieldDefinition, path: string): void {
@@ -487,9 +683,7 @@ export class ModelValidator {
     if (workflow.initial !== undefined) check(workflow.initial, at("initial"));
     (workflow.terminal ?? []).forEach((s, i) => check(s, at("terminal", i)));
     for (const [taskName, task] of Object.entries(workflow.tasks ?? {})) {
-      if (task && typeof task === "object" && "state" in task) {
-        check(task.state, at("tasks", taskName, "state"));
-      }
+      if (isObject(task) && "state" in task) check(task.state, at("tasks", taskName, "state"));
     }
   }
 }

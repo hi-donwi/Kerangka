@@ -165,7 +165,7 @@ impl Engine {
             let names = [("actor", &actor)];
             // A condition that cannot be evaluated grants nothing.
             let holds =
-                |condition| holds(condition, &self.tables().scope(&record, &names)) == Ok(true);
+                |condition| holds(condition, &self.tables(None).scope(&record, &names)) == Ok(true);
             if conditions.any(holds) {
                 return Ok(());
             }

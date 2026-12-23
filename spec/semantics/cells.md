@@ -37,6 +37,10 @@ Rule 6 is the only ambiguous one, and it is closed by three guards:
   (`total * input.percent` with no input) never silently erases a field; the cell stays as
   written, and the surrounding statement's own validation still applies.
 
+**A decision table that does not decide is no such failure.** A cell that asks one, `tierOf(total)`,
+refuses the operation with the code of the table, such as `DECISION_NO_MATCH`, as a computed field
+does. The text of the call is never stored for its answer.
+
 > **Cell rule:** a cell is computed only when it unambiguously compiles to K1 and evaluates to
 > a non-null value. Otherwise it is a literal.
 
@@ -71,7 +75,8 @@ The statement list in `then` (workflow transitions) and `do` (actions) is fixed 
 | `{"call": "<extension>", "with": {…}}` | Ask the host to run a registered handler |
 | `{"fail": {"code": "…", "message": "…"}}` | Abort with an error |
 | `{"if": <cell>, "then": [...], "else": [...]}` | Branch |
-| `{"timer": "<duration>"}` / `{"after": "<duration>"}` | Schedule a follow-up action |
+| `{"timer": "<duration>"}` / `{"after": "<duration>"}` | Schedule a follow-up action, the `action` it names (`"Order.remind"`) or the operation itself |
+| `{"timer": {"at": "<field>"}}` | The same, at the moment the field holds. An empty field asks for no timer |
 
 Statements run in declaration order, and a list may be nested inside `if` or `then`.
 
@@ -81,7 +86,9 @@ refused with `IF_INDETERMINATE` rather than taking a branch the author did not w
 
 **A `fail` aborts the whole action**: no patch, no event, no effect. The same holds for a
 `create` whose new aggregate does not validate, for a `transition` that is not declared, and
-for a statement key outside this table (`STATEMENT_UNKNOWN`).
+for a statement key outside this table, or a statement that is no object (`STATEMENT_UNKNOWN`), and
+for a timer whose duration is none, whose field holds no date, or that has neither (`TIMER_INVALID`).
+A compiler reports each of them that it can see in the model.
 
 **A `create` is validated before it is emitted.** The values are resolved with the cell rule,
 the new aggregate is computed, and it must validate; only then does a `persist` effect leave
@@ -109,6 +116,14 @@ An input cell is a test of the value in its column. The first shape that applies
 A bound may be negative and is compared exactly. **A missing value, or one that is no number, is
 inside no range and on no side of a bound.** A cell such as `"[a..b]"` or `"(none)"` names no range,
 so it is a text like any other. A table that matches no row answers `DECISION_NO_MATCH`.
+
+`hitPolicy` says how many rows answer: `first` (the default), `unique`, where a second match is a
+`UNIQUE_VIOLATION`, or `collect`. In an expression a table is worth the value of its one output, or an
+object of several. A table that collects is worth a list of those, one for each row that matches.
+
+A table whose periods are not chosen by a field of its input decides with the moment of the operation,
+the `now` that every expression of it shares (`temporal.md`, section 3). Tables may ask one another up
+to 16 deep, and a table that asks itself is refused with `DECISION_TOO_DEEP`.
 
 The `decision-tables` conformance suite covers this section.
 

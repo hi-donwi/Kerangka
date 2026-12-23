@@ -1,11 +1,10 @@
 //! The statements of a transition's `then` and an action's `do` (`spec/semantics/cells.md`, section 5).
 
 use super::cell::Cell;
-use super::model::{Emit, Part};
+use super::model::{Emit, Part, Timer};
 use super::plan::Run;
 use super::{Effect, Refusal};
-use crate::error::ModelError;
-use crate::temporal::Duration;
+use crate::error::{EvalError, ModelError};
 use crate::value::Value;
 
 /// How deep `if` and `transition` statements may nest.
@@ -36,7 +35,7 @@ pub(crate) enum Statement {
         message: String,
     },
     Timer {
-        after: String,
+        timer: Timer,
         action: Option<String>,
         payload: Option<Value>,
     },
@@ -116,14 +115,9 @@ impl Statement {
                 message: message.unwrap_or_else(|| "Action failed".into()),
             });
         }
-        let timer = part.get("timer");
-        let after = part
-            .get("after")
-            .or_else(|| timer.as_ref().and_then(|timer| timer.get("after")))
-            .or(timer);
-        if let Some(after) = after {
+        if let Some(timer) = Timer::read(&part)? {
             return Ok(Statement::Timer {
-                after: after.value.text(),
+                timer,
                 action: part.text_of("action")?,
                 payload: part.get("payload").map(|payload| payload.value.clone()),
             });
@@ -162,7 +156,7 @@ impl<'e> Run<'e> {
                 condition,
                 then,
                 otherwise,
-            } => match self.resolve(condition) {
+            } => match self.resolve(condition)? {
                 Value::Bool(true) => self.apply(then, depth + 1)?,
                 Value::Bool(false) | Value::Null => self.apply(otherwise, depth + 1)?,
                 // A condition that says neither takes no branch.
@@ -176,13 +170,13 @@ impl<'e> Run<'e> {
             },
             Statement::Set(cells) => {
                 for (field, cell) in cells {
-                    let value = self.resolve(cell);
+                    let value = self.resolve(cell)?;
                     self.record.set(field, value);
                 }
             }
             Statement::Append(cells) => {
                 for (field, cell) in cells {
-                    let value = self.resolve(cell);
+                    let value = self.resolve(cell)?;
                     let mut items = self.list(field);
                     items.push(value);
                     self.record.set(field, Value::List(items));
@@ -190,7 +184,7 @@ impl<'e> Run<'e> {
             }
             Statement::Remove(cells) => {
                 for (field, cell) in cells {
-                    let value = self.resolve(cell);
+                    let value = self.resolve(cell)?;
                     let mut items = self.list(field);
                     items.retain(|item| !is_same_cell(item, &value));
                     self.record.set(field, Value::List(items));
@@ -205,11 +199,12 @@ impl<'e> Run<'e> {
                     let message = format!("create refers to unknown entity '{name}'");
                     return Err(Refusal::new("CREATE_UNKNOWN_ENTITY", message));
                 };
-                let values = values
-                    .iter()
-                    .map(|(field, cell)| (field.clone(), self.resolve(cell)))
-                    .collect();
-                let record = self.engine.computed(created, Value::Map(values))?;
+                let value =
+                    |(field, cell): &(String, Cell)| Ok((field.clone(), self.resolve(cell)?));
+                let values = values.iter().map(value).collect::<Result<_, EvalError>>()?;
+                let record = self
+                    .engine
+                    .computed(created, Value::Map(values), Some(&self.now))?;
                 if let Some(first) = self
                     .engine
                     .violations(created, &record, Some(&self.now))
@@ -239,9 +234,9 @@ impl<'e> Run<'e> {
                 }
                 self.apply(&transition.statements, depth + 1)?;
             }
-            Statement::Emit(emit) => self.emit(emit),
+            Statement::Emit(emit) => self.emit(emit)?,
             Statement::Call { extension, input } => {
-                let input = self.resolve(input).to_json();
+                let input = self.resolve(input)?.to_json();
                 self.effects.push(Effect::Call {
                     extension: extension.clone(),
                     input,
@@ -251,16 +246,13 @@ impl<'e> Run<'e> {
                 return Err(Refusal::new(code.clone(), message.clone()));
             }
             Statement::Timer {
-                after,
+                timer,
                 action,
                 payload,
             } => {
-                let duration = Duration::parse(after);
-                let at = duration
-                    .and_then(|duration| duration.after(&self.now).ok())
-                    .ok_or_else(|| {
-                        Refusal::new("TIMER_INVALID", format!("'{after}' is not a duration"))
-                    })?;
+                let Some(at) = self.moment_of(timer, self.operation)? else {
+                    return Ok(());
+                };
                 let action = action
                     .clone()
                     .unwrap_or_else(|| format!("{}.{}", self.entity_name, self.operation));

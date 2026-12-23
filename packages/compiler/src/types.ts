@@ -278,6 +278,8 @@ export interface KIRDocument {
         roles?: string[];
         when?: ExprNode;
         then?: unknown[];
+        after?: string;
+        timer?: string | { after?: string; at?: string };
       }>;
       tasks?: Record<string, unknown>;
     };

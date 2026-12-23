@@ -1370,6 +1370,15 @@
                       "action": "Order.remind"
                     }
                   ]
+                },
+                "remind": {
+                  "do": [
+                    {
+                      "set": {
+                        "note": "reminded"
+                      }
+                    }
+                  ]
                 }
               }
             },
@@ -1414,8 +1423,8 @@
       }
     },
     {
-      "id": "op-timer-invalid",
-      "description": "A timer that is no duration refuses the operation",
+      "id": "op-timer-statement-at-a-field",
+      "description": "A timer statement may wait for the moment a field holds",
       "input": {
         "model": {
           "kerangka": "0.1",
@@ -1438,7 +1447,104 @@
                 "go": {
                   "do": [
                     {
-                      "timer": "soon"
+                      "timer": {
+                        "at": "remindAt"
+                      },
+                      "action": "Order.remind"
+                    }
+                  ]
+                },
+                "remind": {
+                  "do": [
+                    {
+                      "set": {
+                        "note": "reminded"
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "Ticket": {
+              "fields": {
+                "id": "string",
+                "orderId": "string!",
+                "title": "string! <= 20",
+                "qty": "int >= 1"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "go",
+        "record": {
+          "id": "o-1",
+          "remindAt": "2026-03-05T08:00:00Z"
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": true,
+        "effects": [
+          {
+            "type": "timer",
+            "at": "2026-03-05T08:00:00.000Z",
+            "action": "Order.remind",
+            "target": "o-1",
+            "payload": {
+              "entity": "Order",
+              "id": "o-1"
+            }
+          },
+          {
+            "type": "persist",
+            "entity": "Order",
+            "record": {
+              "id": "o-1",
+              "remindAt": "2026-03-05T08:00:00Z"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "op-timer-statement-at-an-empty-field",
+      "description": "A timer statement at an empty field asks for no timer",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "actions": {
+                "go": {
+                  "do": [
+                    {
+                      "timer": {
+                        "at": "remindAt"
+                      },
+                      "action": "Order.remind"
+                    }
+                  ]
+                },
+                "remind": {
+                  "do": [
+                    {
+                      "set": {
+                        "note": "reminded"
+                      }
                     }
                   ]
                 }
@@ -1458,6 +1564,70 @@
         "operation": "go",
         "record": {
           "id": "o-1"
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": true,
+        "effects": [
+          {
+            "type": "persist",
+            "entity": "Order",
+            "record": {
+              "id": "o-1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "op-timer-invalid",
+      "description": "A timer at a field that holds no date refuses the operation",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "actions": {
+                "go": {
+                  "do": [
+                    {
+                      "timer": {
+                        "at": "note"
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "Ticket": {
+              "fields": {
+                "id": "string",
+                "orderId": "string!",
+                "title": "string! <= 20",
+                "qty": "int >= 1"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "go",
+        "record": {
+          "id": "o-1",
+          "note": "soon"
         },
         "now": "2026-03-01T10:00:00.000Z"
       },
@@ -2286,6 +2456,409 @@
       "expect": {
         "ok": false,
         "error": "UNIQUE_VIOLATION"
+      }
+    },
+    {
+      "id": "op-decision-undecided-in-a-cell",
+      "description": "A cell that asks a table which does not decide refuses the operation",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "actions": {
+                "go": {
+                  "do": [
+                    {
+                      "set": {
+                        "note": "labelOf(qty)"
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "decisions": {
+            "labelOf": {
+              "inputs": [
+                {
+                  "name": "qty",
+                  "type": "int"
+                }
+              ],
+              "outputs": [
+                {
+                  "name": "label",
+                  "type": "string"
+                }
+              ],
+              "rows": [
+                {
+                  "qty": ">= 10",
+                  "label": "bulk"
+                }
+              ]
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "go",
+        "record": {
+          "id": "o-1",
+          "qty": 3
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": false,
+        "error": "DECISION_NO_MATCH"
+      }
+    },
+    {
+      "id": "op-decision-undecided-in-an-event",
+      "description": "So does the data of an event",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "actions": {
+                "go": {
+                  "do": [
+                    {
+                      "emit": "OrderLabelled",
+                      "data": {
+                        "label": "labelOf(qty)"
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "decisions": {
+            "labelOf": {
+              "inputs": [
+                {
+                  "name": "qty",
+                  "type": "int"
+                }
+              ],
+              "outputs": [
+                {
+                  "name": "label",
+                  "type": "string"
+                }
+              ],
+              "rows": [
+                {
+                  "qty": ">= 10",
+                  "label": "bulk"
+                }
+              ]
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "go",
+        "record": {
+          "id": "o-1",
+          "qty": 3
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": false,
+        "error": "DECISION_NO_MATCH"
+      }
+    },
+    {
+      "id": "op-decision-of-the-moment",
+      "description": "A table in a cell decides with the period of the moment of the operation",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "actions": {
+                "go": {
+                  "do": [
+                    {
+                      "set": {
+                        "note": "labelOf(qty)"
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "decisions": {
+            "labelOf": {
+              "inputs": [
+                {
+                  "name": "qty",
+                  "type": "int"
+                }
+              ],
+              "outputs": [
+                {
+                  "name": "label",
+                  "type": "string"
+                }
+              ],
+              "versions": [
+                {
+                  "validFrom": "2026-01-01",
+                  "rows": [
+                    {
+                      "qty": "-",
+                      "label": "first quarter"
+                    }
+                  ]
+                },
+                {
+                  "validFrom": "2026-04-01",
+                  "rows": [
+                    {
+                      "qty": "-",
+                      "label": "second quarter"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "go",
+        "record": {
+          "id": "o-1",
+          "qty": 3
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": true,
+        "record": {
+          "id": "o-1",
+          "qty": 3,
+          "note": "first quarter"
+        }
+      }
+    },
+    {
+      "id": "op-decision-of-a-later-moment",
+      "description": "A later operation decides with the later period",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "actions": {
+                "go": {
+                  "do": [
+                    {
+                      "set": {
+                        "note": "labelOf(qty)"
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "decisions": {
+            "labelOf": {
+              "inputs": [
+                {
+                  "name": "qty",
+                  "type": "int"
+                }
+              ],
+              "outputs": [
+                {
+                  "name": "label",
+                  "type": "string"
+                }
+              ],
+              "versions": [
+                {
+                  "validFrom": "2026-01-01",
+                  "rows": [
+                    {
+                      "qty": "-",
+                      "label": "first quarter"
+                    }
+                  ]
+                },
+                {
+                  "validFrom": "2026-04-01",
+                  "rows": [
+                    {
+                      "qty": "-",
+                      "label": "second quarter"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "go",
+        "record": {
+          "id": "o-1",
+          "qty": 3
+        },
+        "now": "2026-04-01T00:00:00.000Z"
+      },
+      "expect": {
+        "ok": true,
+        "record": {
+          "id": "o-1",
+          "qty": 3,
+          "note": "second quarter"
+        }
+      }
+    },
+    {
+      "id": "op-decision-collects-in-a-cell",
+      "description": "A table that collects answers an expression with the list of its one output",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "actions": {
+                "go": {
+                  "do": [
+                    {
+                      "set": {
+                        "tags": "labelOf(qty)"
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "decisions": {
+            "labelOf": {
+              "inputs": [
+                {
+                  "name": "qty",
+                  "type": "int"
+                }
+              ],
+              "outputs": [
+                {
+                  "name": "label",
+                  "type": "string"
+                }
+              ],
+              "hitPolicy": "collect",
+              "rows": [
+                {
+                  "qty": ">= 1",
+                  "label": "small"
+                },
+                {
+                  "qty": ">= 5",
+                  "label": "medium"
+                },
+                {
+                  "qty": ">= 10",
+                  "label": "bulk"
+                }
+              ]
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "go",
+        "record": {
+          "id": "o-1",
+          "qty": 7
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": true,
+        "record": {
+          "id": "o-1",
+          "qty": 7,
+          "tags": [
+            "small",
+            "medium"
+          ]
+        }
       }
     },
     {
