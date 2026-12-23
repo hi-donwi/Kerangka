@@ -86,22 +86,22 @@ requirements and the latest audit result.
 | C2 review | not separately recorded |
 | C3 review and publish approval | owner requested publication |
 
-## Candidate release evidence (v0.2.0)
+## Current release evidence (v0.2.0)
 
 | Item | Value |
 |---|---|
 | Release version | 0.2.0 |
-| Release commit | `c6eb3f5` (tag `v0.2.0`), with later corrections to the pages from `main`; C3 review pending |
-| CI run id | to be recorded with the publication |
+| Release commit | `4b9109d`: tag `v0.2.0` (`c6eb3f5`) and the corrections of the docs review |
+| CI run id | `51348029126` |
 | Security audit | 2026-12-23: no finding in the root, the docs site or the kitchen sink |
 | Artifact path | `docs-site/dist/Kerangka/docs/v0.2.0/` |
-| Published site | pending C3 review and owner approval |
-| Pages branch | current published site remains on `gh-pages` at `788e353` |
-| C1 review | awaiting owner review |
-| C2 review | awaiting owner review |
-| C3 review and publish approval | pending candidate artifact review |
+| Published site | https://hi-donwi.github.io/Kerangka/docs/v0.2.0/ (2026-12-23); `latest` points to it |
+| Pages branch | `gh-pages` at `fe63a6b` |
+| C1 review | not separately recorded |
+| C2 review | not separately recorded |
+| C3 review and publish approval | owner approved publication after the preview |
 
-The candidate of v0.1.11 (`9339484`, CI run `48764245447`) was never published. This one replaces it.
+The candidate of v0.1.11 (`9339484`, CI run `48764245447`) was never published. This release replaces it.
 
 ## Known follow-ups
 

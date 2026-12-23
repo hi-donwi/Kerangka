@@ -49,11 +49,10 @@ development dependencies and fails on high/critical findings or scanner errors.
 }
 ```
 
-The prepared release candidate is `v0.2.0`, with an artifact path of
-`/Kerangka/docs/v0.2.0/`. The currently published docs remain at
-`/Kerangka/docs/v0.1.1/`, and `/Kerangka/docs/latest/` continues to point there until the
-candidate passes C3 review and receives owner approval. Preview builds use a separate
-configured base path and must not shadow a released version. See
+The published docs are `v0.2.0`, at `/Kerangka/docs/v0.2.0/`, and
+`/Kerangka/docs/latest/` points there. The docs of `v0.1.1` stay at
+`/Kerangka/docs/v0.1.1/`. Preview builds use a separate configured base path and must not
+shadow a released version. See
 [RELEASE-CHECKLIST.md](./RELEASE-CHECKLIST.md).
 
 ## Related packages
