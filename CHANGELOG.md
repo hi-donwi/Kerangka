@@ -12,6 +12,13 @@ All notable changes to this project are documented here. The format follows
   entity. The generated schema has them, with the tenant first where there is one, and `kerangka db diff`
   creates and drops them. On 500,000 records a filtered page took 0.4 ms instead of 22.5 ms. On a large
   PostgreSQL table, build a new index with `CONCURRENTLY` before you start a server with the new model.
+- **The server runs the `schedules` of a model** (ADR-0061). They were checked and then ignored. A schedule names
+  an operation and the records it is for: `{ "cron": "0 1 * * *", "run": "Invoice.remind", "for": "due < today()" }`.
+  `for` is required, so a schedule without it no longer compiles: `"for": "true"` is every record. Each run
+  happens once on however many servers. `kerangka serve` and `kerangka dev` do it, and a `KerangkaServer` of your own
+  with `enableSchedulerRunner: true`.
+- `kerangka serve` and `kerangka dev` take `--host`, and `--port 0` for a free port. `KerangkaServer.port` says which
+  one it became.
 
 ### Fixed
 
@@ -50,6 +57,19 @@ All notable changes to this project are documented here. The format follows
 - `kerangka decisions import` refuses a hit policy that does not exist, and a table whose versions would hide
   the imported rules.
 - The Rust engine does the same for cells, timer statements, and tables with periods.
+- **`kerangka serve` serves.** Without `--stdio` it started a server and ended at once. It runs until it is stopped
+  now, and listens on `localhost` unless `--host` says otherwise, because it takes the actor from a header.
+- `today()` is the date in the `meta.timezone` of the application, and cron expressions go by its clock. Both used
+  UTC, so in Jakarta `today()` was yesterday until 07:00. A `meta.timezone` that does not exist is refused.
+- `scheduleCron` runs its job each time it is due, until it is cancelled. In memory the job was never due, and
+  over a store it ran once, after a minute. It takes a `timezone`.
+- `DatabaseOutboxBus` delivers an event that is published in a transaction once that is committed. Its handlers
+  heard of it before, and also when the transaction was then undone.
+- A job that a timer or a schedule starts tells the change stream of the record. A refusal of the model is
+  logged once and not tried again.
+- `KerangkaServer.start` fails when the port is taken. It never answered, and the error ended the process.
+- An MCP tool call that fails for a reason inside the server no longer answers with the text of that error, which
+  could name a file or a statement. The server logs it, and so does the Hono adapter.
 - **A list treats a missing value as the specification says**, in a `readFilter`, a query and a `where`.
   Three answers change:
   - `team == actor.team` keeps no record for an actor without a team. It kept the records without one.

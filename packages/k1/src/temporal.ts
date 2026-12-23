@@ -319,10 +319,64 @@ export function parseCronField(fieldStr: string, min: number, max: number): Cron
   return { values, isWildcard: false };
 }
 
+/** How far the clocks of a zone are ahead of UTC at an instant, in milliseconds. */
+function zoneOffset(clock: Intl.DateTimeFormat, instant: number): number {
+  const part = Object.fromEntries(clock.formatToParts(instant).map(({ type, value }) => [type, Number(value)]));
+  const shown = Date.UTC(part.year!, part.month! - 1, part.day, part.hour, part.minute, part.second);
+  return shown - Math.floor(instant / 1000) * 1000;
+}
+
+function zoneClock(timezone: string): Intl.DateTimeFormat {
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone: timezone,
+    calendar: "gregory",
+    numberingSystem: "latn",
+    hourCycle: "h23",
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+    hour: "numeric",
+    minute: "numeric",
+    second: "numeric",
+  });
+}
+
+/** Whether a text names a time zone, as `meta.timezone` has to. */
+export function isTimezone(name: string): boolean {
+  try {
+    zoneClock(name);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const DAY = 24 * 60 * 60 * 1000;
+
 /**
- * Calculates the next UTC instant when a 5-field cron expression will fire.
+ * The instant at which the clocks of a zone show a time, which is given as if it were UTC. Of a
+ * time that comes twice it is the first; of a time that is skipped, the instant of the change.
  */
-export function getNextCronRun(cronExpr: string, fromDate?: Date | string): Date {
+function instantOfClock(clock: Intl.DateTimeFormat, shown: number): number {
+  const before = zoneOffset(clock, shown - DAY);
+  const after = zoneOffset(clock, shown + DAY);
+  const instants = [shown - before, shown - after].filter((instant) => instant + zoneOffset(clock, instant) === shown);
+  if (instants.length > 0) return Math.min(...instants);
+  let [early, late] = [shown - DAY - before, shown + DAY - after];
+  while (late - early > 1000) {
+    const middle = Math.floor((early + late) / 2000) * 1000;
+    if (zoneOffset(clock, middle) === before) early = middle;
+    else late = middle;
+  }
+  return late;
+}
+
+/**
+ * The next instant after `fromDate` at which a 5-field cron expression fires. Its fields are read
+ * on the clocks of `timezone`: a time they skip fires when they change, and a time they show twice
+ * fires the first time only (spec/semantics/temporal.md §5).
+ */
+export function getNextCronRun(cronExpr: string, fromDate?: Date | string, timezone = "UTC"): Date {
   const base = fromDate ? (typeof fromDate === "string" ? new Date(fromDate) : new Date(fromDate.getTime())) : new Date();
   if (isNaN(base.getTime())) {
     throw new Error(`Invalid fromDate for getNextCronRun: ${JSON.stringify(fromDate)}`);
@@ -338,64 +392,44 @@ export function getNextCronRun(cronExpr: string, fromDate?: Date | string): Date
   const dayOfMonthField = parseCronField(fields[2]!, 1, 31);
   const monthField = parseCronField(fields[3]!, 1, 12);
   const dayOfWeekField = parseCronField(fields[4]!, 0, 7); // 0 or 7 = Sunday
+  const clock = zoneClock(timezone);
 
-  // Start searching from the next full minute (seconds = 0, ms = 0)
-  const current = new Date(base.getTime() + 60 * 1000);
+  // What the clocks of the zone show, kept in the UTC fields of a date.
+  const current = new Date(base.getTime() + zoneOffset(clock, base.getTime()));
   current.setUTCSeconds(0, 0);
 
-  // Maximum lookahead: 5 years (prevent infinite loops on impossible crons)
-  const maxIterations = 5 * 365 * 24 * 60;
-  let iterations = 0;
+  // Five years holds every date but 29 February around a year such as 2100.
+  const end = current.getTime() + 5 * 366 * DAY;
 
-  while (iterations < maxIterations) {
-    iterations++;
-
-    const month = current.getUTCMonth() + 1;
-    if (!monthField.values.has(month)) {
-      // Advance to first day of next month
+  while (current.getTime() < end) {
+    if (!monthField.values.has(current.getUTCMonth() + 1)) {
       current.setUTCMonth(current.getUTCMonth() + 1, 1);
       current.setUTCHours(0, 0, 0, 0);
       continue;
     }
 
-    const dayOfMonth = current.getUTCDate();
-    const dayOfWeek = current.getUTCDay(); // 0 = Sun
+    const dayOfWeek = current.getUTCDay(); // 0 = Sunday
     const dowMatches = dayOfWeekField.values.has(dayOfWeek) || (dayOfWeek === 0 && dayOfWeekField.values.has(7));
-    const domMatches = dayOfMonthField.values.has(dayOfMonth);
-
-    let dayMatches = false;
-    if (dayOfMonthField.isWildcard && dayOfWeekField.isWildcard) {
-      dayMatches = true;
-    } else if (!dayOfMonthField.isWildcard && !dayOfWeekField.isWildcard) {
-      dayMatches = domMatches || dowMatches; // Standard cron: union if both specified
-    } else if (!dayOfMonthField.isWildcard) {
-      dayMatches = domMatches;
-    } else {
-      dayMatches = dowMatches;
-    }
-
+    const domMatches = dayOfMonthField.values.has(current.getUTCDate());
+    // Standard cron: with both fields set, either of them is enough.
+    const dayMatches =
+      dayOfMonthField.isWildcard || dayOfWeekField.isWildcard ? domMatches && dowMatches : domMatches || dowMatches;
     if (!dayMatches) {
-      // Advance to next day 00:00
       current.setUTCDate(current.getUTCDate() + 1);
       current.setUTCHours(0, 0, 0, 0);
       continue;
     }
 
-    const hour = current.getUTCHours();
-    if (!hourField.values.has(hour)) {
-      // Advance to next hour 00m
+    if (!hourField.values.has(current.getUTCHours())) {
       current.setUTCHours(current.getUTCHours() + 1, 0, 0, 0);
       continue;
     }
 
-    const minute = current.getUTCMinutes();
-    if (!minuteField.values.has(minute)) {
-      current.setUTCMinutes(current.getUTCMinutes() + 1, 0, 0);
-      continue;
+    if (minuteField.values.has(current.getUTCMinutes())) {
+      const instant = instantOfClock(clock, current.getTime());
+      if (instant > base.getTime()) return new Date(instant);
     }
-
-    // Found match
-    return current;
+    current.setUTCMinutes(current.getUTCMinutes() + 1, 0, 0);
   }
 
   throw new Error(`Unable to find next run for cron expression within 5 years: "${cronExpr}"`);

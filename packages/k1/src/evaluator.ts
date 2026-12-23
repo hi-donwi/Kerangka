@@ -454,7 +454,7 @@ function evaluateCall(node: CallNode, ctx: EvalContext): unknown {
       return false;
     }
     case "today": {
-      const tz = typeof left === "string" ? left : (typeof ctx.timezone === "string" ? ctx.timezone : "UTC");
+      const tz = typeof left === "string" ? left : (ctx.$timezone ?? (typeof ctx.timezone === "string" ? ctx.timezone : "UTC"));
       return temporalToday(tz, ctx.now);
     }
     case "now": {

@@ -587,7 +587,11 @@ export class Engine {
   }
 
   private evalContext(base: Record<string, unknown>): Record<string, unknown> {
-    return { ...base, functions: this.decisionFunctions(base.now as string | Date | undefined) };
+    return {
+      ...base,
+      functions: this.decisionFunctions(base.now as string | Date | undefined),
+      $timezone: this.ir.meta?.timezone,
+    };
   }
 
   // ---------------------------------------------------------------------------
@@ -887,6 +891,15 @@ export class Engine {
   /** The record with its computed fields. `now` is the moment they are computed at, the clock's by default. */
   compute(entityName: string, record: Record<string, unknown>, now?: string | Date): Record<string, unknown> {
     return withoutDecimals(this.exactlyComputed(entityName, record, now));
+  }
+
+  /**
+   * Whether a condition, such as the `for` of a schedule, holds for a stored record. Its computed
+   * fields are those of `now`, not those it was stored with. What cannot be evaluated throws.
+   */
+  matches(entityName: string, condition: string, record: Record<string, unknown>, options: { actor?: ActorContext; now?: string | Date } = {}): boolean {
+    const computed = this.exactlyComputed(entityName, record, options.now);
+    return evaluate(compileExpression(condition), this.evalContext({ record: computed, data: computed, ...options })) === true;
   }
 
   private exactlyComputed(
@@ -2698,7 +2711,7 @@ export class Engine {
     for (const [sName, sDef] of Object.entries(allSchedules)) {
       if (sDef && sDef.cron) {
         try {
-          const nextRun = getNextCronRun(sDef.cron, nowIso);
+          const nextRun = getNextCronRun(sDef.cron, nowIso, this.ir.meta?.timezone);
           triggers.push({
             id: `sched_${entityName}_${sName}`,
             entity: entityName,
@@ -2706,7 +2719,7 @@ export class Engine {
             target: sDef.run ?? sDef.action ?? `${entityName}.${sName}`,
             triggerAt: nextRun.toISOString(),
             expression: sDef.cron,
-            payload: { for: sDef.for, schedule: sName },
+            payload: { for: sDef.for, schedule: sName, ...(sDef.input === undefined ? {} : { input: sDef.input }) },
           });
         } catch {
           // Ignore

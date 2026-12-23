@@ -9,7 +9,7 @@
  * and action targets. Name resolution follows PLAN.md section 5.5.
  */
 
-import { getNextCronRun, K1_FUNCTIONS, K1_OPERATORS, K1_ROW_AGGREGATES, parseDuration } from "@kerangka/k1";
+import { compileExpression, getNextCronRun, isTimezone, K1_FUNCTIONS, K1_OPERATORS, K1_ROW_AGGREGATES, parseDuration } from "@kerangka/k1";
 import { pointer, suggestion } from "./diagnostics.js";
 import { COMPOSITE_TYPES, PRIMITIVE_TYPES } from "./shorthand.js";
 import { CompilerDiagnostic, EntityDefinition, FieldDefinition, KIRDocument } from "./types.js";
@@ -49,6 +49,9 @@ export interface ValidationInput {
   valueTypes: string[];
   decisions: Record<string, unknown>;
   schedules: Record<string, unknown>;
+  timezone: string;
+  /** Whether the records of every entity belong to a tenant. */
+  multitenant: boolean;
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -68,8 +71,13 @@ const DECISION_KEYS: readonly string[] = [
   "effectiveDate",
 ];
 
-/** What a schedule can run on any entity, besides the actions and transitions it declares. */
-const RECORD_OPERATIONS: readonly string[] = ["create", "update", "delete"];
+/** What a timer can run on any entity, besides the actions and transitions it declares. */
+const TIMER_OPERATIONS: readonly string[] = ["delete"];
+
+/** What a schedule can: it has no record of its own, so it can also create one. */
+const SCHEDULE_OPERATIONS: readonly string[] = ["create", "delete"];
+
+const SCHEDULE_KEYS: readonly string[] = ["cron", "run", "action", "for", "input"];
 
 /** The statement vocabulary of PLAN.md 5.6. */
 const STATEMENT_KEYS = new Set([
@@ -108,6 +116,15 @@ export class ModelValidator {
     }
     for (const [name, table] of Object.entries(this.model.decisions)) {
       this.checkDecision(name, table, pointer("decisions", name));
+    }
+    if (!isTimezone(this.model.timezone)) {
+      this.report({
+        code: "TIMEZONE_INVALID",
+        message: `${JSON.stringify(this.model.timezone)} is no time zone.`,
+        path: pointer("meta", "timezone"),
+        hint: 'Write a name of the IANA database, such as "Asia/Jakarta".',
+      });
+      return;
     }
     this.checkSchedules(this.model.schedules);
   }
@@ -263,7 +280,7 @@ export class ModelValidator {
 
       if (key === "timer" || key === "after") {
         this.checkTimer(statement[key], `${atPath}/${key}`);
-        if (typeof statement.action === "string") this.checkOperation(statement.action, `${atPath}/action`);
+        if (typeof statement.action === "string") this.checkOperation(statement.action, `${atPath}/action`, TIMER_OPERATIONS);
       }
 
       const nested = statement.then as unknown[] | undefined;
@@ -310,8 +327,8 @@ export class ModelValidator {
     }
   }
 
-  /** `Entity.operation`, as a timer or a schedule names what it runs. */
-  private checkOperation(target: string, path: string): void {
+  /** `Entity.operation`, as a timer or a schedule names what it runs. Returns whether there is one. */
+  private checkOperation(target: string, path: string, others: readonly string[]): boolean {
     const [entityName = "", operation = ""] = target.split(".");
     const entity = this.model.entities[entityName];
     if (!entity) {
@@ -321,17 +338,17 @@ export class ModelValidator {
         path,
         hint: suggestion(entityName, this.entityNames, "Write it as Entity.operation. Entities"),
       });
-      return;
+      return false;
     }
-    const known = [...this.operationsOf(entity), ...RECORD_OPERATIONS];
-    if (!known.includes(operation)) {
-      this.report({
-        code: "UNKNOWN_OPERATION",
-        message: `'${operation}' is no action or transition of ${entityName}.`,
-        path,
-        hint: suggestion(operation, known, "operations"),
-      });
-    }
+    const known = [...this.operationsOf(entity), ...others];
+    if (known.includes(operation)) return true;
+    this.report({
+      code: "UNKNOWN_OPERATION",
+      message: `'${operation}' is no action or transition of ${entityName}.`,
+      path,
+      hint: suggestion(operation, known, "operations"),
+    });
+    return false;
   }
 
   private operationsOf(entity: CompiledEntity): string[] {
@@ -370,7 +387,7 @@ export class ModelValidator {
       if (!isObject(schedule)) continue;
       const path = (...rest: string[]) => pointer("schedules", name, ...rest);
       try {
-        getNextCronRun(schedule.cron as string);
+        getNextCronRun(schedule.cron as string, undefined, this.model.timezone);
       } catch {
         this.report({
           code: "SCHEDULE_INVALID",
@@ -379,17 +396,53 @@ export class ModelValidator {
           hint: 'Write five cron fields: "0 1 * * *" is every day at 01:00.',
         });
       }
+      const invalid = (message: string, at: string, hint: string) => this.report({ code: "SCHEDULE_INVALID", message, path: at, hint });
+      for (const key of Object.keys(schedule)) {
+        if (!SCHEDULE_KEYS.includes(key)) {
+          invalid(`'${key}' is no part of a schedule.`, path(key), suggestion(key, SCHEDULE_KEYS, "keys"));
+        }
+      }
       const key = schedule.run === undefined ? "action" : "run";
       const target = schedule[key];
-      if (typeof target === "string") this.checkOperation(target, path(key));
-      else {
-        this.report({
-          code: "SCHEDULE_INVALID",
-          message: `The schedule '${name}' runs nothing.`,
-          path: path(),
-          hint: 'Write "run": "Invoice.markOverdue".',
-        });
+      if (typeof target !== "string") invalid(`The schedule '${name}' runs nothing.`, path(), 'Write "run": "Invoice.markOverdue".');
+      else if (this.checkOperation(target, path(key), SCHEDULE_OPERATIONS)) this.checkScheduledRun(schedule, target, path, invalid);
+    }
+  }
+
+  /** Which records a schedule runs on, and with what input. */
+  private checkScheduledRun(
+    schedule: Record<string, unknown>,
+    target: string,
+    path: (...rest: string[]) => string,
+    invalid: (message: string, at: string, hint: string) => void
+  ): void {
+    const [entityName = "", operation = ""] = target.split(".");
+    const entity = this.model.entities[entityName]!;
+    const scope: Scope = { label: entityName, fields: entity.fields };
+
+    if (operation === "create") {
+      if (schedule.for !== undefined) invalid(`'${target}' makes a record, so there are none to pick.`, path("for"), "Leave `for` out.");
+      if (this.model.multitenant || "tenantId" in entity.fields) {
+        invalid(`A ${entityName} belongs to a tenant, and a schedule has none.`, path(), `Run an operation "for" the records of an entity instead, which has the tenant of each.`);
       }
+    } else if (typeof schedule.for !== "string") {
+      invalid(`No records are picked for '${target}'.`, path(), `Write "for": a condition on ${entityName}, or "true" for every record.`);
+    } else {
+      try {
+        this.checkExpression(compileExpression(schedule.for), scope, path("for"));
+      } catch (error) {
+        invalid(`\`for\` cannot be read: ${(error as Error).message}`, path("for"), `Write a condition on ${entityName}, such as "status == 'sent'".`);
+      }
+    }
+
+    if (schedule.input === undefined) return;
+    const takes = operation === "create" ? entity.fields : (entity.actions?.[operation]?.input ?? {});
+    if (!isObject(schedule.input)) {
+      invalid("`input` must be an object.", path("input"), 'Write "input": { "reason": "nightly" }.');
+      return;
+    }
+    for (const given of Object.keys(schedule.input)) {
+      if (!(given in takes)) invalid(`'${target}' takes no input '${given}'.`, path("input", given), suggestion(given, Object.keys(takes), "inputs"));
     }
   }
 

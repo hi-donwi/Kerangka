@@ -298,7 +298,8 @@ describe("bounded Studio inspection subprocess", () => {
       "schedules:",
       "  nightly:",
       '    cron: "0 2 * * *"',
-      "    run: Task.update",
+      "    run: Task.delete",
+      '    for: "true"',
       "policies:",
       "  tidy:",
       "    on: task.done",
@@ -307,13 +308,13 @@ describe("bounded Studio inspection subprocess", () => {
     ].join("\n");
     const result = await inspectProject(snapshot(yaml, "yaml"));
     expect(result.inspection?.automations.schedules).toEqual([
-      { name: "nightly", pointer: "/schedules/nightly", cron: "0 2 * * *", run: "Task.update" },
+      { name: "nightly", pointer: "/schedules/nightly", cron: "0 2 * * *", run: "Task.delete", for: "true" },
     ]);
     expect(result.inspection?.automations.operations.filter((operation) => operation.kind === "missing")).toEqual([
       { id: "Task.archive", entity: "Task", operation: "archive", kind: "missing", pointer: "/entities/Task", emits: [], calls: [] },
     ]);
     // A schedule is refused with the place to correct: it would come due and do nothing.
-    const refused = await inspectProject(snapshot(yaml.replace("Task.update", "Task.archive"), "yaml"));
+    const refused = await inspectProject(snapshot(yaml.replace("Task.delete", "Task.archive"), "yaml"));
     expect(refused.diagnostics).toContainEqual(
       expect.objectContaining({ code: "UNKNOWN_OPERATION", path: "/schedules/nightly/run", severity: "error" })
     );

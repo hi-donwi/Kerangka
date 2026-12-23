@@ -45,6 +45,49 @@ export function createSchedulerTestKit(
       expect(typeof jobId).toBe("string");
     });
 
+    it("runs a cron job each time it is due, until it is cancelled", async () => {
+      const DAY = 24 * 3600 * 1000;
+      const scheduler = await factory();
+      const id = await scheduler.scheduleCron("daily", "0 0 * * *", { report: "sales" });
+      const due = async (at: number) => (await scheduler.getDueJobs(new Date(at))).find((job) => job.id === id);
+
+      const midnight = Math.ceil((Date.now() + 1) / DAY) * DAY;
+      expect(await due(midnight - 1)).toBeUndefined();
+      const expected = { name: "daily", payload: { report: "sales" }, cronExpr: "0 0 * * *" };
+      expect(await due(midnight)).toMatchObject({ ...expected, runAt: new Date(midnight).toISOString() });
+
+      await scheduler.markDispatched!(id);
+      expect(await due(midnight + DAY - 1)).toBeUndefined();
+      expect(await due(midnight + DAY)).toMatchObject({ ...expected, runAt: new Date(midnight + DAY).toISOString() });
+
+      // Cancelled while it runs: what marks it dispatched afterwards does not bring it back.
+      await scheduler.cancel(id);
+      await scheduler.markDispatched!(id);
+      expect(await due(midnight + 7 * DAY)).toBeUndefined();
+    });
+
+    it("runs a cron job by the clock of its time zone", async () => {
+      const scheduler = await factory();
+      const id = await scheduler.scheduleCron("daily", "0 1 * * *", {}, { timezone: "Asia/Jakarta" });
+      const [job] = (await scheduler.getDueJobs(new Date(Date.now() + 25 * 3600 * 1000))).filter((due) => due.id === id);
+      expect(job?.runAt).toMatch(/T18:00:00.000Z$/);
+      await expect(scheduler.scheduleCron("daily", "0 1 * * *", {}, { timezone: "Mars/Olympus" })).rejects.toThrow();
+      await expect(scheduler.scheduleCron("daily", "every day", {})).rejects.toThrow();
+    });
+
+    it("keeps one job for an id, also after it ran", async () => {
+      const scheduler = await factory();
+      const past = new Date(Date.now() - 1000);
+      const id = `once-${Date.now()}`;
+      expect(await scheduler.scheduleAt("first", past, {}, { id })).toBe(id);
+      expect(await scheduler.scheduleAt("second", past, {}, { id })).toBe(id);
+      const names = async () => (await scheduler.getDueJobs()).filter((job) => job.id === id).map((job) => job.name);
+      expect(await names()).toEqual(["first"]);
+      await scheduler.markDispatched!(id);
+      await scheduler.scheduleAt("third", past, {}, { id });
+      expect(await names()).toEqual([]);
+    });
+
     it("marks jobs dispatched cleanly", async () => {
       const scheduler = await factory();
       const pastTime = new Date(Date.now() - 1000).toISOString();

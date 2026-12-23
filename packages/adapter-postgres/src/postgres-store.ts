@@ -9,6 +9,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { generateDDL, KIRDocument, sqlColumnType, sqlIdentifier, tenantColumn, toSnakeCase } from "@kerangka/compiler";
 import {
+  CommitHooks,
   OutboxMessage,
   QueryFilter,
   QueryOptions,
@@ -138,6 +139,7 @@ export class PostgresStore implements StorePort {
   readonly builder: PostgresQueryBuilder;
   /** The connection of the transaction the caller is in, for a store that has more than one. */
   private readonly current = new AsyncLocalStorage<Connection>();
+  private readonly commits: CommitHooks;
   /** Set on the store a transaction hands out. */
   private readonly pinned?: Connection;
   private readonly properties = new Map<string, Map<string, string>>();
@@ -147,6 +149,8 @@ export class PostgresStore implements StorePort {
 
   constructor(options: PostgresStoreOptions) {
     this.executor = options.executor;
+    const ownTransactions = isPool(options.executor) || options.executor.transaction !== undefined;
+    this.commits = ownTransactions ? new CommitHooks() : CommitHooks.of(options.executor);
     this.kir = options.kir;
     this.builder = new PostgresQueryBuilder(options.kir);
   }
@@ -372,6 +376,14 @@ export class PostgresStore implements StorePort {
   }
 
   async transaction<R>(fn: (txStore: StorePort) => Promise<R>): Promise<R> {
+    return this.commits.transaction(() => this.transact(fn));
+  }
+
+  afterCommit(work: () => Promise<void>): Promise<void> {
+    return this.commits.afterCommit(work);
+  }
+
+  private async transact<R>(fn: (txStore: StorePort) => Promise<R>): Promise<R> {
     const open = this.connection();
     if (open) return this.within(open, fn);
     const { executor } = this;
@@ -510,6 +522,12 @@ export class PostgresStore implements StorePort {
 
   async releaseTimer(id: string, owner: string, failure?: WorkFailure): Promise<void> {
     const q = this.builder.buildReleaseTimer(id, owner, failure);
+    await this.send(q.sql, q.values);
+  }
+
+  async rescheduleTimer(id: string, triggerAt: string): Promise<void> {
+    await this.ensureClaims();
+    const q = this.builder.buildRescheduleTimer(id, triggerAt);
     await this.send(q.sql, q.values);
   }
 

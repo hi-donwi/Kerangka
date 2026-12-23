@@ -74,5 +74,7 @@ export interface EvalContext {
   user?: Record<string, unknown>;
   now?: string | Date;
   functions?: Record<string, (args: unknown[]) => unknown>;
+  /** The zone whose day `today()` is. No expression can read this name, so it hides no field called `timezone`. */
+  $timezone?: string;
   [key: string]: unknown;
 }

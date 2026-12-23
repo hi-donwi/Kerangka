@@ -108,7 +108,9 @@ OPTIONS:
   --trace                 Include the evaluation trace in the 'run' result
   --include-operational-routes  Add MCP, host-queue, UIDL, and screen routes to OpenAPI output
   -o, --output <path>     Output file or directory path (use '-' for stdout)
-  -p, --port <number>     Port for dev server (default: 3000)
+  -p, --port <number>     Port for 'dev' and 'serve' (default: 3000; 0 picks a free port)
+  --host <name>           Address for 'dev' and 'serve' (default: localhost). The actor comes from a
+                          header, so put a login in front of an address that others can reach
   --studio                Start Studio next to the dev server ('dev' only; its launch link prints here)
   --studio-port <number>  Studio port with 'dev --studio' (default: 8080; 0 picks a free port)
   --studio-prefix <path> Studio mount prefix (default: /studio; loopback only)
@@ -158,6 +160,7 @@ async function main(): Promise<void> {
         target: { type: "string", short: "t" },
         package: { type: "string" },
         port: { type: "string", short: "p" },
+        host: { type: "string" },
         studio: { type: "boolean" },
         "studio-port": { type: "string" },
         "studio-prefix": { type: "string" },
@@ -403,7 +406,8 @@ async function main(): Promise<void> {
         break;
       case "dev":
         success = await devCommand(file!, {
-          port: values.port ? parseInt(values.port, 10) : 3000,
+          port: values.port === undefined ? undefined : Number(values.port),
+          host: values.host,
           studio: values.studio === true,
           studioPort: values["studio-port"] === undefined ? undefined : Number(values["studio-port"]),
           studioPrefix: values["studio-prefix"],
@@ -427,7 +431,8 @@ async function main(): Promise<void> {
       }
       case "serve":
         success = await serveCommand(file!, {
-          port: values.port ? parseInt(values.port, 10) : 3000,
+          port: values.port === undefined ? undefined : Number(values.port),
+          host: values.host,
           stdio: values.stdio,
           session: values.session,
         });

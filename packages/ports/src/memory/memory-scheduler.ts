@@ -6,6 +6,7 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { nextCronRun } from "../cron-jobs.js";
 import { ScheduledJob, SchedulerPort, ScheduleOptions } from "../scheduler.js";
 import type { WorkClaim, WorkFailure } from "../shared-work.js";
 
@@ -36,21 +37,7 @@ export class MemoryScheduler implements SchedulerPort {
     payload: unknown,
     options?: ScheduleOptions
   ): Promise<string> {
-    const id = options?.id ?? randomUUID();
-    const runAtIso = typeof runAt === "string" ? new Date(runAt).toISOString() : runAt.toISOString();
-
-    const job: ScheduledJob = {
-      id,
-      name: jobName,
-      payload,
-      runAt: runAtIso,
-      target: options?.target,
-      action: options?.action,
-      ...(options?.tenantId === undefined ? {} : { tenantId: options.tenantId }),
-    };
-
-    this.jobs.push(job);
-    return id;
+    return this.add(jobName, payload, new Date(runAt), options);
   }
 
   /**
@@ -62,19 +49,29 @@ export class MemoryScheduler implements SchedulerPort {
     payload: unknown,
     options?: ScheduleOptions
   ): Promise<string> {
-    const id = options?.id ?? randomUUID();
+    const rule = { cronExpr, ...(options?.timezone === undefined ? {} : { timezone: options.timezone }) };
+    return this.add(jobName, payload, nextCronRun(rule), options, rule);
+  }
 
-    const job: ScheduledJob = {
+  private add(
+    jobName: string,
+    payload: unknown,
+    runAt: Date,
+    options: ScheduleOptions = {},
+    rule: Pick<ScheduledJob, "cronExpr" | "timezone"> = {}
+  ): string {
+    const id = options.id ?? randomUUID();
+    if (this.jobs.some((job) => job.id === id)) return id;
+    this.jobs.push({
       id,
       name: jobName,
       payload,
-      cronExpr,
-      target: options?.target,
-      action: options?.action,
-      ...(options?.tenantId === undefined ? {} : { tenantId: options.tenantId }),
-    };
-
-    this.jobs.push(job);
+      ...rule,
+      runAt: runAt.toISOString(),
+      target: options.target,
+      action: options.action,
+      ...(options.tenantId === undefined ? {} : { tenantId: options.tenantId }),
+    });
     return id;
   }
 
@@ -139,13 +136,18 @@ export class MemoryScheduler implements SchedulerPort {
   }
 
   /**
-   * Marks a scheduled job as dispatched.
+   * Marks a scheduled job as dispatched. A cron job waits for its next time, unless it was cancelled.
    */
   async markDispatched(jobId: string): Promise<void> {
     const job = this.jobs.find((j) => j.id === jobId);
-    if (job) {
+    if (!job || job.dispatchedAt) return;
+    if (job.cronExpr === undefined) {
       job.dispatchedAt = new Date().toISOString();
+      return;
     }
+    job.runAt = nextCronRun(job, job.runAt).toISOString();
+    delete job.attempts;
+    this.claims.delete(jobId);
   }
 
   /**

@@ -157,6 +157,8 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     }
     const detail =
       err instanceof QueryEvaluationError ? err.message : "The request could not be completed.";
+    // The caller is not told more, so the operator is.
+    console.error(`[ERROR] ${c.req.method} ${c.req.path}:`, err);
     return sendProblem(c, 500, "INTERNAL_ERROR", detail);
   });
 
@@ -438,20 +440,15 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
 
     const actor = getActorContext(c);
 
-    try {
-      const record = scopeRecord(c, entityName, toolArgs?.record as Record<string, unknown> ?? {});
-      if (record instanceof Response) return record;
-      const result = engine.run(entityName, opName, record, toolArgs ?? {}, actor);
-      if (result.record) {
-        const scoped = scopeRecord(c, entityName, result.record);
-        if (scoped instanceof Response) return scoped;
-        result.record = scoped;
-      }
-      return c.json(result);
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : String(err);
-      return sendProblem(c, 500, "EXECUTION_ERROR", message);
+    const record = scopeRecord(c, entityName, toolArgs?.record as Record<string, unknown> ?? {});
+    if (record instanceof Response) return record;
+    const result = engine.run(entityName, opName, record, toolArgs ?? {}, actor);
+    if (result.record) {
+      const scoped = scopeRecord(c, entityName, result.record);
+      if (scoped instanceof Response) return scoped;
+      result.record = scoped;
     }
+    return c.json(result);
   });
 
   function canReadRecord(

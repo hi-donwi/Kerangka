@@ -30,6 +30,7 @@ import {
   planPredicate,
   type PredicatePlan,
   predicateSql,
+  CommitHooks,
   TransactionGate,
   type TransactionScope,
   UnknownFieldError,
@@ -160,6 +161,7 @@ export class SqliteStore implements StorePort {
   readonly db: DatabaseSync;
   readonly kir?: KIRDocument;
   private readonly gate: TransactionGate;
+  private readonly commits: CommitHooks;
   /** Set on the store a transaction hands out. */
   private readonly scope?: TransactionScope;
   // Held in an object because the store a transaction hands out shares this one's fields.
@@ -170,6 +172,7 @@ export class SqliteStore implements StorePort {
     this.kir = options.kir;
     this.db = options.database ?? new DatabaseSync(options.dbPath ?? ":memory:");
     this.gate = gateOf(this.db);
+    this.commits = CommitHooks.of(this.db);
     this.db.exec("PRAGMA foreign_keys = ON;");
     if (!options.database) this.db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS};`);
     this.schemaVersion = this.db.prepare("PRAGMA schema_version");
@@ -722,7 +725,7 @@ export class SqliteStore implements StorePort {
   }
 
   async transaction<R>(fn: (txStore: StorePort) => Promise<R>): Promise<R> {
-    return this.gate.transaction(async (scope) => {
+    return this.commits.transaction(() => this.gate.transaction(async (scope) => {
       const nested = scope.depth > 0;
       const savepoint = `nested_${scope.depth}`;
       this.db.exec(nested ? `SAVEPOINT ${savepoint};` : "BEGIN;");
@@ -737,7 +740,11 @@ export class SqliteStore implements StorePort {
         this.known.schema = undefined;
         throw err;
       }
-    }, this.scope);
+    }, this.scope));
+  }
+
+  afterCommit(work: () => Promise<void>): Promise<void> {
+    return this.commits.afterCommit(work);
   }
 
   // ---------------------------------------------------------------------------
@@ -789,7 +796,7 @@ export class SqliteStore implements StorePort {
     const payload = entry.payload === undefined ? null : JSON.stringify(entry.payload);
     await this.send(
       `INSERT INTO _timers (id, target, payload, trigger_at, dispatched_at)
-       VALUES (?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
       entry.id,
       entry.target,
       payload,
@@ -814,6 +821,15 @@ export class SqliteStore implements StorePort {
 
   async releaseTimer(id: string, owner: string, failure?: WorkFailure): Promise<void> {
     await this.release("_timers", id, owner, failure);
+  }
+
+  async rescheduleTimer(id: string, triggerAt: string): Promise<void> {
+    await this.send(
+      `UPDATE _timers SET trigger_at = ?, claimed_by = NULL, claimed_until = NULL, attempts = 0, last_error = NULL
+       WHERE id = ? AND dispatched_at IS NULL`,
+      triggerAt,
+      id
+    );
   }
 
   async markTimerDispatched(id: string): Promise<void> {

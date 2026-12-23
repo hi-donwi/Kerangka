@@ -8,6 +8,7 @@ import {
   today,
   nowInstant,
   getNextCronRun,
+  isTimezone,
   evalExpression,
 } from "../src/index.js";
 
@@ -149,6 +150,35 @@ describe("Temporal Types, ISO 8601 Duration Parser & Calendar Arithmetic", () =>
       const base = new Date("2026-09-28T00:02:00.000Z");
       const nextRun = getNextCronRun("*/15 * * * *", base);
       expect(nextRun.toISOString()).toBe("2026-09-28T00:15:00.000Z");
+    });
+  });
+
+  describe("cron in a time zone (spec/semantics/temporal.md §5)", () => {
+    it.each([
+      ["the wall clock of the zone", "0 1 * * *", "2026-09-28T12:00:00Z", "Asia/Jakarta", "2026-09-28T18:00:00Z"],
+      ["the weekday of the zone", "0 3 * * 1", "2026-09-26T00:00:00Z", "Asia/Tokyo", "2026-09-27T18:00:00Z"],
+      ["a zone with a quarter of an hour", "0 0 * * *", "2026-01-01T00:00:00Z", "Asia/Kathmandu", "2026-01-01T18:15:00Z"],
+      // New York goes from 02:00 to 03:00 on 8 March 2026, and from 02:00 back to 01:00 on 1 November.
+      ["a time that is skipped, when the clock has moved", "30 2 * * *", "2026-03-08T00:00:00-05:00", "America/New_York", "2026-03-08T07:00:00Z"],
+      ["the day after a time that is skipped", "30 2 * * *", "2026-03-08T07:00:00Z", "America/New_York", "2026-03-09T06:30:00Z"],
+      ["the first of a time that comes twice", "30 1 * * *", "2026-11-01T00:00:00-04:00", "America/New_York", "2026-11-01T05:30:00Z"],
+      ["not the second of a time that comes twice", "30 1 * * *", "2026-11-01T05:30:00Z", "America/New_York", "2026-11-02T06:30:00Z"],
+      ["29 February", "0 0 29 2 *", "2026-01-01T00:00:00Z", "UTC", "2028-02-29T00:00:00Z"],
+    ])("finds %s", (_, cron, from, zone, expected) => {
+      expect(getNextCronRun(cron, new Date(from), zone).toISOString()).toBe(new Date(expected).toISOString());
+    });
+
+    it("runs a job a day on each of the days a clock changes", () => {
+      const runs: string[] = [];
+      let at = new Date("2026-03-06T12:00:00Z");
+      for (let i = 0; i < 4; i++) runs.push((at = getNextCronRun("30 2 * * *", at, "America/New_York")).toISOString().slice(0, 10));
+      expect(runs).toEqual(["2026-03-07", "2026-03-08", "2026-03-09", "2026-03-10"]);
+    });
+
+    it("refuses a time that never comes, and a zone that does not exist", () => {
+      expect(() => getNextCronRun("0 0 31 2 *", new Date("2026-01-01T00:00:00Z"))).toThrow();
+      expect(() => getNextCronRun("0 0 * * *", new Date("2026-01-01T00:00:00Z"), "Mars/Olympus")).toThrow();
+      expect(["Asia/Jakarta", "UTC", "Mars/Olympus", ""].map(isTimezone)).toEqual([true, true, false, false]);
     });
   });
 

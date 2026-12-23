@@ -8,10 +8,13 @@
 import type { WorkClaim, WorkFailure } from "./shared-work.js";
 
 export interface ScheduleOptions {
+  /** An id that is taken keeps the job it has: scheduling it again adds nothing. */
   id?: string;
   target?: string;
   action?: string;
   tenantId?: string;
+  /** The zone on whose clocks a cron expression is read. UTC by default. */
+  timezone?: string;
 }
 
 export interface ScheduledJob {
@@ -19,7 +22,9 @@ export interface ScheduledJob {
   name: string;
   payload: unknown;
   cronExpr?: string;
-  runAt?: string; // ISO 8601 UTC instant
+  timezone?: string;
+  /** An ISO 8601 instant in UTC. Of a cron job it is the next one. */
+  runAt?: string;
   target?: string;
   action?: string;
   /** The tenant whose record `target` is. A key is unique within a tenant only. */
@@ -51,7 +56,9 @@ export interface SchedulerPort {
   ): Promise<string>;
 
   /**
-   * Schedules a recurring job based on a standard 5-part cron expression.
+   * Schedules a job for every time a standard 5-part cron expression comes round. Once a run of it
+   * is marked dispatched, the job is due again at the next time after that. Times that pass while
+   * nothing runs it, or while a run fails, are not made up for: it runs once.
    */
   scheduleCron(
     jobName: string,
@@ -87,7 +94,7 @@ export interface SchedulerPort {
   releaseJob?(jobId: string, owner: string, failure?: WorkFailure): Promise<void>;
 
   /**
-   * Marks a scheduled job as dispatched / completed.
+   * Marks a scheduled job as dispatched / completed. A cron job waits for its next time.
    */
   markDispatched?(jobId: string): Promise<void>;
 }

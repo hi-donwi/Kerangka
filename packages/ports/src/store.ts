@@ -288,6 +288,12 @@ export interface StorePort {
    * over is refused once the transaction is over.
    */
   transaction<R>(fn: (txStore: StorePort) => Promise<R>): Promise<R>;
+  /**
+   * Runs `work` once the transaction the caller is in is committed, and never when it is undone.
+   * Outside of a transaction it runs at once. What it does is no part of the transaction, so it
+   * handles its own errors.
+   */
+  afterCommit?(work: () => Promise<void>): Promise<void>;
 
   // Transactional Outbox (ADR-0023 / PLAN.md §8.1)
   /** Stores a message. With a claim it belongs to its owner from the start, so no other server takes it. */
@@ -305,6 +311,7 @@ export interface StorePort {
   releaseOutbox?(id: string, owner: string, failure?: WorkFailure): Promise<void>;
 
   // Database Timer Table (ADR-0015 / PLAN.md §8.1)
+  /** Stores a timer. An id that is taken keeps the timer it has, so one may be planned twice. */
   enqueueTimer(entry: TimerEntry): Promise<void>;
   /** Reads the timers that are due, the claimed ones included. It takes none of them. */
   fetchDueTimers(now?: string | Date, limit?: number): Promise<TimerEntry[]>;
@@ -312,4 +319,6 @@ export interface StorePort {
   /** Takes timers that are due at `now` and that nobody holds, as `claimOutbox` does with messages. */
   claimDueTimers?(claim: WorkClaim, now?: string | Date, limit?: number): Promise<TimerEntry[]>;
   releaseTimer?(id: string, owner: string, failure?: WorkFailure): Promise<void>;
+  /** Lets a timer go off again, at `triggerAt`, for anyone to take. One that is dispatched stays so. */
+  rescheduleTimer?(id: string, triggerAt: string): Promise<void>;
 }
