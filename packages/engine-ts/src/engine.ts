@@ -2380,9 +2380,10 @@ export class Engine {
 
       if (!matches) continue;
 
-      if (p.when && typeof p.when === "object") {
+      if (p.when !== undefined && p.when !== null) {
         try {
-          const passed = Boolean(evaluate(p.when as ExprNode, eventContext({ eventMetadata: event })));
+          const condition = typeof p.when === "string" ? compileExpression(p.when) : (p.when as ExprNode);
+          const passed = Boolean(evaluate(condition, eventContext({ eventMetadata: event })));
           if (!passed) continue;
         } catch {
           continue;
