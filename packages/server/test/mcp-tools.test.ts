@@ -22,6 +22,15 @@ const kir = compile({
     },
     Paper: { fields: { id: "string!", tenantId: "string!" }, readFilter: "tenantId == actor.tenantId" },
     Folder: { fields: { id: "string!" } },
+    /** The name of this entity begins with that of another, and all of them hold an underscore. */
+    Ticket_Item: {
+      fields: { id: "string!", qty: "int = 0", note: "string", state: "enum(kept, sent_back)! = kept" },
+      workflow: { field: "state", initial: "kept", transitions: { send_back: { from: "kept", to: "sent_back" } } },
+      actions: {
+        add_some: { input: { by: "int!", id: "string" }, do: [{ set: { qty: "qty + input.by", note: "input.id" } }] },
+        quote: { input: { input: "json" }, do: [{ set: { note: "input.input.text" } }] },
+      },
+    },
     Sheet: { fields: { id: "string!", folder: "ref(Folder)!" } },
   },
 } as never);
@@ -88,6 +97,34 @@ describe.each(Object.keys(stores))("the MCP tools over %s", (kind) => {
     const names = generateMcpTools(kir).map((tool) => tool.name);
     expect(names).toContain("delete_ticket");
     for (const name of names) expect((await call(name, { id: "none" })).text, name).not.toMatch(/not recognized|Unknown entity/);
+  });
+
+  it("run an action or a transition whose name holds an underscore", async () => {
+    const { store, call } = await setup();
+    await store.create("Ticket_Item", { id: "i-1", qty: 1, state: "kept" });
+    expect(await call("action_ticket_item_add_some", { id: "i-1", input: { by: 2 } })).toMatchObject({ isError: false });
+    expect(await call("transition_ticket_item_send_back", { id: "i-1" })).toMatchObject({ isError: false });
+    expect(await store.get("Ticket_Item", "i-1")).toMatchObject({ qty: 3, state: "sent_back" });
+    expect(await call("action_ticket_item_lose", { id: "i-1" })).toMatchObject({ isError: true });
+    expect((await call("action_nothing_at_all", { id: "i-1" })).text).toContain("Unknown entity");
+  });
+
+  it("pass the input of an action as the tool describes it, and beside the id", async () => {
+    const { store, call } = await setup();
+    await store.create("Ticket_Item", { id: "i-1", qty: 0, state: "kept" });
+    const add = (args: Body) => call("action_ticket_item_add_some", { id: "i-1", ...args });
+    const { inputSchema } = generateMcpTools(kir).find(({ name }) => name === "action_ticket_item_add_some")!;
+    expect(inputSchema.properties).toMatchObject({ input: { properties: { by: { type: "integer" } } } });
+    // A field of the input can have the name of an argument of the tool.
+    expect((await add({ input: { by: 2, id: "of the input" } })).isError).toBe(false);
+    expect(await store.get("Ticket_Item", "i-1")).toMatchObject({ qty: 2, note: "of the input" });
+    expect((await add({ by: 3 })).isError).toBe(false);
+    expect((await store.get<Body>("Ticket_Item", "i-1"))!.qty).toBe(5);
+
+    for (const [text, args] of [["beside", { input: { text: "beside" } }], ["within", { input: { input: { text: "within" } } }]] as const) {
+      expect((await call("action_ticket_item_quote", { id: "i-1", ...args })).isError).toBe(false);
+      expect((await store.get<Body>("Ticket_Item", "i-1"))!.note).toBe(text);
+    }
   });
 
   it("delete a record", async () => {

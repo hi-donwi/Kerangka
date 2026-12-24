@@ -8,9 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ## [0.5.1] - 2026-12-24
 
-In `KerangkaServer` a record can be deleted over MCP, and a change over MCP shows in an open list. A project on `^0.5.0`
-takes this version with its next update. **Read the first entry if you connect an assistant**, because it can delete
-records from now on.
+Four fixes to the MCP tools of `KerangkaServer`: delete works, an action gets its input, a name may hold an underscore,
+and a change shows in an open list. A project on `^0.5.0` takes this version with its next update. **Read the first
+entry if you connect an assistant**, because it can delete records from now on.
 
 ### Fixed
 
@@ -19,6 +19,10 @@ records from now on.
   model declares, and the tenant. An assistant that you connect can now delete what these let it delete, for good.
 - An update, an action or a transition over MCP reaches the change stream of its entity, so a list that is open in a
   browser shows it, as after a change over REST. Only a create did.
+- An action by MCP tool takes its input as the tool describes it, in `input`. The server looked for the fields beside
+  `id` only, so an assistant that kept to the description ran the action without them. Both ways work now.
+- An action or a transition with an underscore in its name, such as `mark_paid`, runs by MCP tool. The answer was that
+  the entity is unknown.
 
 ## [0.5.0] - 2026-12-24
 
