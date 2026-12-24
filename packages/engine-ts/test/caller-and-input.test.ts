@@ -38,6 +38,7 @@ const forms: [string, (operation: string, ...rest: unknown[]) => unknown[]][] = 
 
 describe.each(forms)("the caller of %s", (_name, call) => {
   it.each([
+    ["nothing after it", [claimed]],
     ["no actor", [claimed, undefined]],
     ["no actor, and options", [claimed, undefined, { now }]],
     ["options in the place of the actor", [claimed, { now }]],
@@ -62,9 +63,9 @@ describe.each(forms)("the caller of %s", (_name, call) => {
     expect(engine.run(...call("sign", {}, { id: "ana" }, { now }))).toMatchObject({ ok: true, record: { by: "ana", at: now } });
   });
 
-  it("may be the only argument after the record", () => {
-    expect(engine.can(...call("close", manager))).toMatchObject({ allowed: true });
-    expect(engine.run(...call("close", manager))).toMatchObject({ ok: true, record: { status: "closed" } });
+  it("follows the input, also where the operation takes none", () => {
+    expect(engine.can(...call("close", {}, manager))).toMatchObject({ allowed: true });
+    expect(engine.run(...call("close", {}, manager))).toMatchObject({ ok: true, record: { status: "closed" } });
   });
 
   it("may be left out before the options", () => {

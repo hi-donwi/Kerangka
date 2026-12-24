@@ -24,12 +24,12 @@ describe("Phase 2 Pure TypeScript Engine Core API", () => {
     };
 
     it("allows transition when state, roles, and guards are satisfied", () => {
-      const res = invoiceEngine.can("Invoice.send", draftInvoice, { roles: ["billing"] });
+      const res = invoiceEngine.can("Invoice.send", draftInvoice, {}, { roles: ["billing"] });
       expect(res.allowed).toBe(true);
     });
 
     it("denies transition with PERMISSION_DENIED when actor lacks role", () => {
-      const res = invoiceEngine.can("Invoice.send", draftInvoice, { roles: ["customer-support"] });
+      const res = invoiceEngine.can("Invoice.send", draftInvoice, {}, { roles: ["customer-support"] });
       expect(res.allowed).toBe(false);
       expect(res.code).toBe("PERMISSION_DENIED");
       expect(res.reason).toContain("role");
@@ -37,14 +37,14 @@ describe("Phase 2 Pure TypeScript Engine Core API", () => {
 
     it("denies transition with INVALID_STATE_TRANSITION when current status is ineligible", () => {
       const sentInvoice = { ...draftInvoice, status: "sent" };
-      const res = invoiceEngine.can("Invoice.send", sentInvoice, { roles: ["billing"] });
+      const res = invoiceEngine.can("Invoice.send", sentInvoice, {}, { roles: ["billing"] });
       expect(res.allowed).toBe(false);
       expect(res.code).toBe("INVALID_STATE_TRANSITION");
     });
 
     it("denies transition with GUARD_FAILED when invoice has no lines", () => {
       const emptyInvoice = { ...draftInvoice, lines: [] };
-      const res = invoiceEngine.can("Invoice.send", emptyInvoice, { roles: ["billing"] });
+      const res = invoiceEngine.can("Invoice.send", emptyInvoice, {}, { roles: ["billing"] });
       expect(res.allowed).toBe(false);
       expect(res.code).toBe("GUARD_FAILED");
     });
