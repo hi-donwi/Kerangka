@@ -1,6 +1,6 @@
 name: kerangka
 description: Pure reference execution engine and SDK for Kerangka models in Dart and Flutter.
-version: 0.3.0
+version: 0.3.1
 publish_to: none
 
 environment:

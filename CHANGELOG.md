@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-24
+
+The npm package 0.3.0 holds an app page and a Studio preview that were built with an old `uidl-runtime`. This
+release replaces it, and `^0.3.0` takes it. It also repairs the screens that Kerangka writes for React. Nothing
+changes for a model, a server or a database.
+
 ### Changed
 
 - The app page, Studio, the projector, the kitchen sink, the React example and what `kerangka scaffold` writes run
