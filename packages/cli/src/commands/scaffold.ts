@@ -22,7 +22,7 @@ export type FrontendStack = "react" | "flutter";
 export type DatabaseDialect = "sqlite" | "postgres";
 
 /** Kept equal to what this repository uses itself; `scaffold-stacks.test.ts` checks that. */
-const UIDL_RUNTIME_RANGE = "^0.4.1";
+const UIDL_RUNTIME_RANGE = "^0.4.2";
 const HONO_RANGE = "^4.13.26";
 /** Nothing in this repository depends on it, so raise it here and in `examples/polyglot` together. */
 const UIDL_FLUTTER_RANGE = "^0.7.0";

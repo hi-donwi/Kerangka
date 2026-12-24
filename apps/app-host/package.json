@@ -12,7 +12,7 @@
     "@kerangka/uidl": "0.8.0",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
-    "uidl-runtime": "0.4.1"
+    "uidl-runtime": "0.4.2"
   },
   "devDependencies": {
     "@types/react": "19.3.0",
