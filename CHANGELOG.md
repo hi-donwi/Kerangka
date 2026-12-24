@@ -6,6 +6,20 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- **An input that stands alone after the record names no caller either.** The TypeScript engine let an actor stand there,
+  so `run("Invoice.send", record, input)` took an input with `roles` for the actor. A host of your own that calls `run`,
+  `plan` or `can` in this way with input from outside let that input name its own roles. This holds up to 0.7.0.
+  `KerangkaServer`, the Hono adapter and the command line do not call the engine in this way.
+
+### Changed
+
+- **What follows the record is the input, always.** `can`, `plan` and `run` of the TypeScript engine no longer take an
+  actor there. Give the input first, `{}` where there is none: `can("Invoice.send", record, {}, actor)`. Look for calls
+  with an actor alone before you upgrade. Such a call now runs without an actor: an operation that asks for a role
+  refuses it, and one that asks for none runs with an empty `actor`.
+
 ## [0.7.0] - 2026-12-24
 
 A security release. **Upgrade if your application runs on `KerangkaServer`, or calls the TypeScript engine with input from

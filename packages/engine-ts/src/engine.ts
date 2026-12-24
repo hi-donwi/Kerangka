@@ -68,11 +68,10 @@ interface NormalizedArgs {
 const RUN_OPTIONS = new Set<string>(["now", "trace", "eventSource", "idempotencyKey"] satisfies (keyof RunOptions)[]);
 
 /**
- * The arguments that follow the record: `(input, actor, options)`, or an actor alone.
+ * The arguments that follow the record: `(input, actor, options)`.
  *
- * The place of an argument says what it is. The input of a request is what its caller wrote, so one
- * that has `roles` in it names no actor, also where the request has none. Only a call that ends with
- * an object that has `roles` gives the actor there. Such a call has no input.
+ * What comes first is the input, whatever it holds. The input of a request is what its caller wrote,
+ * so one that has `roles` in it names no actor, also where nothing follows it.
  */
 function afterRecord(rest: unknown[]): Pick<NormalizedArgs, "input" | "actor" | "options"> {
   const [first, second, third] = rest;
@@ -81,7 +80,6 @@ function afterRecord(rest: unknown[]): Pick<NormalizedArgs, "input" | "actor" | 
   const optionsOf = (value: unknown): RunOptions =>
     typeof value === "string" || value instanceof Date ? { now: value } : isObject(value) ? value : {};
 
-  if (rest.length === 1 && isObject(first) && "roles" in first) return { input: {}, actor: first, options: {} };
   const input = isObject(first) ? first : {};
   // Options may stand where the actor does. An actor that has no roles is still one.
   const actorGiven = isObject(second) && (rest.length > 2 || !Object.keys(second).every((name) => RUN_OPTIONS.has(name)));
@@ -1219,6 +1217,12 @@ export class Engine {
   // Gating & Discovery: can and available
   // ---------------------------------------------------------------------------
 
+  /**
+   * Whether an operation may run: `can("Invoice.send", record, input, actor, options)`.
+   *
+   * What follows the record is told by its place, here and in `plan` and `run`. A call without an
+   * input gives `{}` for it. Without an actor nobody calls, whatever the input says.
+   */
   can(...args: unknown[]): CanResult {
     const { entityName, opName, record, input, actor, options } = this.normalizeArgs(args);
 
@@ -1364,6 +1368,7 @@ export class Engine {
   // Simulation & Execution: plan and run
   // ---------------------------------------------------------------------------
 
+  /** What an operation would do: `plan("Invoice.send", record, input, actor, options)`. Its arguments are those of `can`. */
   plan(...args: unknown[]): ExecutionPlan {
     try {
       return this.planned(args);
@@ -1826,6 +1831,7 @@ export class Engine {
     return String(a) === String(b);
   }
 
+  /** Runs an operation: `run("Invoice.send", record, input, actor, options)`. Its arguments are those of `can`. */
   run(...args: unknown[]): ExecutionResult {
     const startTime = Date.now();
     const startedAt = new Date(startTime).toISOString();
