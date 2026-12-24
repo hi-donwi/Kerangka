@@ -239,6 +239,7 @@ describe("a soft-deleted row is not readable through the plain REST path either"
       body: JSON.stringify({ deleted: true })
     });
 
-    expect((await app.request("/api/doc/d-acme", as("acme", "billing"))).status).toBe(403);
+    // As over SQLite and PostgreSQL, whose `get` finds no such row.
+    expect((await app.request("/api/doc/d-acme", as("acme", "billing"))).status).toBe(404);
   });
 });

@@ -831,21 +831,24 @@ export class KerangkaServer {
       }
 
       if (method === "DELETE") {
-        const existing = await this.store.get<Record<string, unknown>>(entityName, id, { tenantId });
-        if (!existing) {
-          this.sendProblem(res, 404, "Not Found", `${entityName} with id '${id}' not found.`, "NOT_FOUND");
-          return;
-        }
-        if (!this.authorize(res, entityName, "delete", actor, existing)) return;
-        if (!this.guard(res, entityName, "delete", actor, existing)) return;
         const soft = url.searchParams.get("soft") === "true";
-        await this.store.delete(entityName, id, {
-          tenantId,
-          soft,
-          actor: actor?.id ? { id: actor.id } : undefined,
+        return this.writes.run(entityName, id, tenantId, async () => {
+          const existing = await this.store.get<Record<string, unknown>>(entityName, id, { tenantId });
+          if (!existing) {
+            this.sendProblem(res, 404, "Not Found", `${entityName} with id '${id}' not found.`, "NOT_FOUND");
+            return;
+          }
+          if (!this.authorize(res, entityName, "delete", actor, existing)) return;
+          if (!this.guard(res, entityName, "delete", actor, existing)) return;
+          await this.store.delete(entityName, id, {
+            tenantId,
+            soft,
+            actor: actor?.id ? { id: actor.id } : undefined,
+            expectedVersion: versionRead(existing),
+          });
+          this.broadcastChange(entityName, { operation: "delete", id, tenantId }, [existing]);
+          return { status: 204 };
         });
-        this.broadcastChange(entityName, { operation: "delete", id, tenantId }, [existing]);
-        return { status: 204 };
       }
     }
 
@@ -1274,7 +1277,7 @@ export class KerangkaServer {
           if (!existing) throw new RefusedError(`${entityName} with id '${id}' not found.`);
           this.mcpRequire(this.permit(entityName, "delete", actor, existing));
           this.mcpRequire(this.guarded(entityName, "delete", actor, existing));
-          await this.store.delete(entityName, id, this.writtenBy(actor));
+          await this.store.delete(entityName, id, { ...this.writtenBy(actor), expectedVersion: versionRead(existing) });
           return existing;
         });
         this.broadcastChange(entityName, { operation: "delete", id, tenantId }, [existing]);
@@ -2132,11 +2135,14 @@ export class KerangkaServer {
       return undefined;
     }
     if (operation === "delete" && !declared) {
-      const record = await read();
-      if (!record) return undefined;
-      this.mcpRequire(this.permit(entityName, "delete", actor, record));
-      await this.store.delete(entityName, id, this.writtenBy(actor));
-      this.broadcastChange(entityName, { operation: "delete", id, tenantId }, [record]);
+      const deleted = await this.writes.run(entityName, id, tenantId, async () => {
+        const record = await read();
+        if (!record) return undefined;
+        this.mcpRequire(this.permit(entityName, "delete", actor, record));
+        await this.store.delete(entityName, id, { ...this.writtenBy(actor), expectedVersion: versionRead(record) });
+        return record;
+      });
+      if (deleted) this.broadcastChange(entityName, { operation: "delete", id, tenantId }, [deleted]);
       return undefined;
     }
 

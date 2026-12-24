@@ -15,6 +15,11 @@ All notable changes to this project are documented here. The format follows
   `KerangkaServer`, and all of the Hono adapter, refused such a caller. The engines in the other languages take the actor
   by itself and were not affected.
 
+### Added
+
+- `expectedVersion` in the `delete` of a `StorePort`, as in its `update`. The three stores of Kerangka check it. A store
+  of your own that ignores it works as before; the certification kit in `@kerangka/ports/test-kits` asks for it.
+
 ### Changed
 
 - `can`, `plan` and `run` of the TypeScript engine tell the input, the actor and the options by their place. An actor may
@@ -25,6 +30,11 @@ All notable changes to this project are documented here. The format follows
 
 - An action may have an input called `roles`. The engine lost the whole input where it had one.
 - An actor without `roles`, such as `{ id: "ana" }`, is the actor. The engine read it as options, so `actor.id` was empty.
+- A delete removes the record that its permission and its guard were decided on. A record that another request changed at
+  the same moment was deleted all the same, so a draft that had just been sent could go although the model lets nobody
+  delete a sent one. `KerangkaServer`, its background jobs and the Hono adapter now decide again on the record as it is.
+- `get` of the `MemoryStore` no longer finds a record that was deleted with `soft`, as in the stores for SQLite and
+  PostgreSQL. The Hono adapter answers 404 for one by its id over each store; over this one it was 403.
 
 ## [0.6.0] - 2026-12-24
 

@@ -1130,17 +1130,21 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     const missing = () => sendProblem(c, 404, "NOT_FOUND", `${entityName} with id '${id}' not found`);
 
     const conditional = engine.canOperate(entityName, "delete", actor).code === NEEDS_RECORD;
-    if (conditional || kir.entities[entityName]?.actions?.delete) {
-      const existing = await store.get<Record<string, unknown>>(entityName, id, { tenantId });
-      if (!existing) return missing();
-      const decided = engine.canOperate(entityName, "delete", actor, existing);
-      if (!decided.allowed) return sendProblem(c, 403, decided.code ?? "PERMISSION_DENIED", decided.reason);
-      const change = engine.canChange(entityName, "delete", existing, {}, actor);
-      if (!change.allowed) return sendRefusal(c, change);
-    }
+    return writes.run(entityName, id, tenantId, async () => {
+      let expectedVersion: number | undefined;
+      if (conditional || kir.entities[entityName]?.actions?.delete) {
+        const existing = await store.get<Record<string, unknown>>(entityName, id, { tenantId });
+        if (!existing) return missing();
+        const decided = engine.canOperate(entityName, "delete", actor, existing);
+        if (!decided.allowed) return sendProblem(c, 403, decided.code ?? "PERMISSION_DENIED", decided.reason);
+        const change = engine.canChange(entityName, "delete", existing, {}, actor);
+        if (!change.allowed) return sendRefusal(c, change);
+        expectedVersion = versionRead(existing);
+      }
 
-    const deleted = await store.delete(entityName, id, { ...writtenBy(c), soft });
-    return deleted ? null : missing();
+      const deleted = await store.delete(entityName, id, { ...writtenBy(c), soft, expectedVersion });
+      return deleted ? null : missing();
+    });
   }
 
   // ---------------------------------------------------------------------------

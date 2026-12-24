@@ -20,7 +20,7 @@ const SCHEMA = "concurrent_requests";
 const kir = compile({
   kerangka: "0.1",
   app: "concurrent-requests",
-  roles: ["staff"],
+  roles: ["staff", "system"],
   entities: {
     Counter: {
       fields: { id: "string!", qty: "int! = 0", state: "string! = 'open'", note: "text", owner: "string" },
@@ -28,6 +28,16 @@ const kir = compile({
       readFilter: "owner == null || owner == actor.id",
       workflow: { field: "state", initial: "open", transitions: { close: { from: "open", to: "closed", emit: ["CounterClosed"] } } },
       actions: { bump: { roles: ["staff"], input: { by: "int! >= 1" }, run: { qty: "qty + input.by" } } },
+    },
+    Draft: {
+      fields: { id: "string!", state: "string! = 'open'", note: "text" },
+      permissions: { create: ["staff"], read: ["staff"], update: ["staff"], delete: ["staff"] },
+      workflow: { field: "state", initial: "open", transitions: { close: { from: "open", to: "closed" } } },
+      actions: { delete: { when: "state == 'open'" } },
+    },
+    Sketch: {
+      fields: { id: "string!", state: "string! = 'open'", note: "text" },
+      permissions: { create: ["staff"], read: ["staff"], delete: { system: "state == 'open'" } },
     },
   },
 } as never);
@@ -79,6 +89,7 @@ for (const { name, skip, open } of stores) {
     /** A page of the list. The Node server answers with the records alone, the Hono adapter with the total too. */
     let listed: (query: string) => Promise<{ items: Array<{ id: string }>; total?: number }>;
     let store: StorePort;
+    let server: KerangkaServer | undefined;
     let session: SessionStore | undefined;
     const transitions = surface === "node" ? "actions" : "transitions";
     const stops: Array<() => Promise<void>> = [];
@@ -90,9 +101,9 @@ for (const { name, skip, open } of stores) {
       if (surface === "node") {
         const port = nextPort++;
         session = new SessionStore();
-        const server = new KerangkaServer(kir, { port, store, session, quiet: true });
-        await server.start();
-        stops.push(() => server.stop());
+        const started = (server = new KerangkaServer(kir, { port, store, session, quiet: true }));
+        await started.start();
+        stops.push(() => started.stop());
         ask = (path, init) => fetch(`http://localhost:${port}${path}`, init);
       } else {
         const app = createKerangkaHonoApp(kir, { store, trustContextHeaders: true });
@@ -149,8 +160,54 @@ for (const { name, skip, open } of stores) {
       expect(await stored("edited")).toMatchObject({ qty: 40, note: "seen" });
     });
 
-    // The Hono adapter's tools run a record the caller sends, and store nothing.
-    it.runIf(surface === "node")("runs a tool's action as it runs the route's, with what follows from it", async () => {
+    it("closes a draft or deletes it, and never both", async () => {
+      for (let i = 0; i < 12; i++) {
+        const path = `/api/Draft/d-${i}`;
+        expect((await send("POST", "/api/Draft", { id: `d-${i}` })).status).toBe(201);
+        const requests = [() => send("POST", `${path}/${transitions}/close`, {}), () => send("DELETE", path)];
+        const answers = await Promise.all((i % 2 ? requests : requests.reverse()).map((request) => request()));
+        expect(answers.filter(({ status }) => status < 300), JSON.stringify(answers)).toHaveLength(1);
+      }
+    });
+
+    describe("a delete of a record that another process changes after it was read", () => {
+      /** Each asks for the delete, and tells whether it was done. */
+      const ways: Record<string, (id: string) => Promise<boolean>> = {
+        route: async (id) => (await send("DELETE", `/api/Draft/${id}`)).status < 300,
+        tool: async (id) => {
+          const args = { id, actorId: "u-1", roles: ["staff"] };
+          return !(await send("POST", "/api/mcp/call", { name: "delete_draft", arguments: args })).body.isError;
+        },
+        // Of an entity that declares no action called `delete`.
+        ...(surface === "node" && {
+          job: async (id) => {
+            await server!.executeScheduledJob({ id, name: "clean", payload: {}, action: "Sketch.delete", target: id });
+            return (await store.get("Sketch", id)) === null;
+          },
+        }),
+      };
+
+      it.each(Object.keys(ways))("is decided again on what is there now, by %s", async (way) => {
+        const entity = way === "job" ? "Sketch" : "Draft";
+        const changedMeanwhile = async (id: string, patch: object) => {
+          expect((await send("POST", `/api/${entity}`, { id })).status).toBe(201);
+          const get = store.get;
+          store.get = async function <T>(this: StorePort, ...args: Parameters<StorePort["get"]>) {
+            store.get = get;
+            const read = await get.apply(this, args);
+            await store.update(entity, id, { ...patch });
+            return read as T | null;
+          };
+          return ways[way]!(id);
+        };
+        expect(await changedMeanwhile(`${way}-closed`, { state: "closed" })).toBe(false);
+        expect(await store.get(entity, `${way}-closed`)).toMatchObject({ state: "closed" });
+        expect(await changedMeanwhile(`${way}-noted`, { note: "still a draft" })).toBe(true);
+        expect(await store.get(entity, `${way}-noted`)).toBeNull();
+      });
+    });
+
+    it("runs a tool's action as it runs the route's, with what follows from it", async () => {
       await fresh("tool");
       const call = (tool: string, args: Record<string, unknown> = {}) =>
         send("POST", "/api/mcp/call", { name: tool, arguments: { id: "tool", actorId: "u-1", roles: ["staff"], ...args } });

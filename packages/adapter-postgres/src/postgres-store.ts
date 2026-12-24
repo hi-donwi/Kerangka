@@ -358,16 +358,7 @@ export class PostgresStore implements StorePort {
     const row = res.rows[0];
 
     if (!row) {
-      if (options?.expectedVersion !== undefined) {
-        const current = await this.get<Record<string, unknown>>(entityName, id, {
-          tenantId: options.tenantId,
-          includeSoftDeleted: true,
-        });
-        if (current) {
-          const currentVersion = (current.version as number | undefined) ?? 1;
-          throw new VersionConflictError(entityName, String(id), options.expectedVersion, currentVersion);
-        }
-      }
+      await this.assertNoConflict(entityName, id, options);
       throw new Error(`Record ${entityName} with id ${id} not found`);
     }
 
@@ -377,7 +368,7 @@ export class PostgresStore implements StorePort {
   async delete(
     entityName: string,
     id: string | number,
-    options?: { tenantId?: string; soft?: boolean; actor?: { id?: string } }
+    options?: { tenantId?: string; soft?: boolean; actor?: { id?: string }; expectedVersion?: number }
   ): Promise<boolean> {
     const q = this.builder.buildDelete(entityName, id, options);
     // Nothing returned is an answer of its own: no such record, or not this tenant's.
@@ -387,7 +378,22 @@ export class PostgresStore implements StorePort {
         throw err;
       })
     );
-    return removed !== undefined && removed.rows.length > 0;
+    if (removed !== undefined && removed.rows.length > 0) return true;
+    if (removed !== undefined) await this.assertNoConflict(entityName, id, options);
+    return false;
+  }
+
+  /** After a write that found no record: one that is there has another version than the caller read. */
+  private async assertNoConflict(
+    entityName: string,
+    id: string | number,
+    options?: { tenantId?: string; expectedVersion?: number }
+  ): Promise<void> {
+    if (options?.expectedVersion === undefined) return;
+    const { tenantId, expectedVersion } = options;
+    const current = await this.get<Record<string, unknown>>(entityName, id, { tenantId, includeSoftDeleted: true });
+    if (!current) return;
+    throw new VersionConflictError(entityName, String(id), expectedVersion, (current.version as number | undefined) ?? 1);
   }
 
   async transaction<R>(fn: (txStore: StorePort) => Promise<R>): Promise<R> {

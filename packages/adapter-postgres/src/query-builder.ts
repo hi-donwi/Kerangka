@@ -282,7 +282,7 @@ export class PostgresQueryBuilder {
   buildDelete(
     entityName: string,
     id: string | number,
-    options?: { tenantId?: string; soft?: boolean; actor?: { id?: string } }
+    options?: { tenantId?: string; soft?: boolean; actor?: { id?: string }; expectedVersion?: number }
   ): ParameterizedQuery {
     const tableName = sqlIdentifier(toSnakeCase(entityName));
     const pkCol = sqlIdentifier(this.getPkColumn(entityName));
@@ -291,6 +291,7 @@ export class PostgresQueryBuilder {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const values: any[] = [];
     let paramIndex = 1;
+    const expected = this.countsVersions(entityName) ? options?.expectedVersion : undefined;
 
     if (options?.soft) {
       const sets = ["deleted = TRUE", "deleted_at = CURRENT_TIMESTAMP"];
@@ -307,6 +308,7 @@ export class PostgresQueryBuilder {
         values.push(options.tenantId);
         sql += ` AND ${tenantCol} = ${tenantParam}`;
       }
+      if (expected !== undefined) sql += ` AND version = $${values.push(expected)}`;
       return { sql: `${sql} RETURNING ${pkCol}`, values };
     }
 
@@ -317,6 +319,7 @@ export class PostgresQueryBuilder {
       values.push(options.tenantId);
       sql += ` AND ${tenantCol} = $2`;
     }
+    if (expected !== undefined) sql += ` AND version = $${values.push(expected)}`;
 
     return { sql: `${sql} RETURNING ${pkCol}`, values };
   }
