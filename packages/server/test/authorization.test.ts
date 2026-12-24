@@ -17,7 +17,7 @@ const kir = compile({
   roles: ["admin", "billing", "viewer"],
   entities: {
     Invoice: {
-      fields: { number: "string!", status: "enum(draft, sent) = draft" },
+      fields: { number: "string!", status: "enum(draft, sent) = draft", note: "string" },
       permissions: {
         read: ["admin", "billing", "viewer"],
         create: ["admin", "billing"],
@@ -25,6 +25,7 @@ const kir = compile({
         delete: [],
       },
       workflow: { transitions: { send: { from: "draft", to: "sent", roles: ["admin", "billing"] } } },
+      actions: { file: { roles: ["admin", "billing"], do: [{ set: { note: "'filed'" } }] } },
     },
     Note: {
       fields: { text: "string!", ownerId: "string!" },
@@ -90,9 +91,14 @@ describe("a deployed server (no devActor)", () => {
   });
 
   it("does not run a role-guarded action for a caller with no actor, or one naming its own roles", async () => {
-    expect((await call("POST", "/api/Invoice/inv-draft/actions/send", undefined, {})).status).toBe(403);
-    expect((await call("POST", "/api/Invoice/inv-draft/actions/send", undefined, { roles: ["admin"] })).status).toBe(403);
-    expect((await call("POST", "/api/Invoice/inv-draft/actions/send", "billing", {})).status).toBe(200);
+    // `send` is a transition, which has no input. `file` is an action, and the body is its input.
+    for (const action of ["send", "file"]) {
+      const path = `/api/Invoice/inv-draft/actions/${action}`;
+      expect((await call("POST", path, undefined, {})).status).toBe(403);
+      expect((await call("POST", path, undefined, { roles: ["admin"] })).status).toBe(403);
+      expect((await call("POST", path, "viewer", { roles: ["admin"] })).status).toBe(403);
+      expect((await call("POST", path, "billing", {})).status).toBe(200);
+    }
   });
 
   it("authorizes MCP tools with the actor their arguments name, and nothing by default", async () => {

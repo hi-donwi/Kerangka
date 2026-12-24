@@ -6,6 +6,26 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- **The input of an action never says who calls it.** The TypeScript engine took an input with a `roles` property for the
+  actor of a call that had none. `KerangkaServer` gives the body of a request to a declared action, so a request without
+  an actor ran the action with the roles that its body named. So did a call to `run`, `plan` or `can` in a host of your
+  own that has input from outside and no actor. This holds up to 0.6.0. Transitions, `create`, `update` and `delete` of
+  `KerangkaServer`, and all of the Hono adapter, refused such a caller. The engines in the other languages take the actor
+  by itself and were not affected.
+
+### Changed
+
+- `can`, `plan` and `run` of the TypeScript engine tell the input, the actor and the options by their place. An actor may
+  still stand alone after the record, as in `can("Invoice.send", record, actor)`. With anything after it, such as the
+  time, the input comes first: `run("Invoice.send", record, {}, actor, { now })`.
+
+### Fixed
+
+- An action may have an input called `roles`. The engine lost the whole input where it had one.
+- An actor without `roles`, such as `{ id: "ana" }`, is the actor. The engine read it as options, so `actor.id` was empty.
+
 ## [0.6.0] - 2026-12-24
 
 The MCP tools of the Hono adapter work, by the rules of its routes. Nothing changes for a model or a database. **Read

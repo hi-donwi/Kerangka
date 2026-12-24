@@ -26,6 +26,9 @@ headers, even if `trustContextHeaders` is also true. A resolver failure produces
 500 problem, touches no application data and exposes no backend message.
 The adapter passes an explicit anonymous actor with `roles: []` to the engine, preventing its
 legacy overloads from interpreting a request body's `roles` as the caller's identity.
+Since 2026-12-24 the engine does not do so for any host: the place of an argument says whether
+it is the input or the actor, and an object with `roles` is the actor only where the call ends
+with it.
 
 Without a resolver, context headers and `?tenantId=` are ignored unless the host explicitly
 sets `trustContextHeaders: true`. This is a development harness or a trusted-proxy contract,
