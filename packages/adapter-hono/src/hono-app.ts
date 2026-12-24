@@ -15,10 +15,13 @@ import {
   UIDLGenerator,
   KIRDocument,
   McpToolDefinition,
+  McpToolTarget,
+  mcpActionInput,
+  mcpToolTargets,
   UIDLDocument,
   declaredStoreRules,
 } from "@kerangka/compiler";
-import { ActorContext, DecisionError, Effect, Engine, ValidationErrorItem } from "@kerangka/engine-ts";
+import { ActorContext, DecisionError, Effect, Engine, ExecutionResult, ValidationErrorItem } from "@kerangka/engine-ts";
 import {
   BusPort,
   ConnectorsPort,
@@ -126,7 +129,9 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
   // fragment of SQL. `QueryEvaluationError` exists so a bad *query* can still be named as one —
   // without it, the query handler's own `catch` had to answer 422 for everything, which is how a
   // dangling import ended up described to the client as a malformed request.
-  app.onError((err, c) => {
+  app.onError((err, c) => answerFault(c, err));
+
+  function answerFault(c: Context, err: unknown): Response {
     if (err instanceof BadRequestError) {
       return sendProblem(c, err.status, err.code, err.message);
     }
@@ -160,7 +165,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     // The caller is not told more, so the operator is.
     console.error(`[ERROR] ${c.req.method} ${c.req.path}:`, err);
     return sendProblem(c, 500, "INTERNAL_ERROR", detail);
-  });
+  }
 
   const store = options.store ?? new MemoryStore(undefined, declaredStoreRules(kir));
   const engine = options.engine ?? new Engine(kir);
@@ -173,6 +178,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
   const openApiSpec = generateOpenAPI(kir, { serverUrl });
   const graphqlSchema = generateGraphQL(kir);
   const mcpTools: McpToolDefinition[] = generateMcpTools(kir);
+  const toolTargets = mcpToolTargets(kir);
   const uidlDocs: Record<string, UIDLDocument> = generateUIDL(kir);
 
   const maxBodyBytes = options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
@@ -289,6 +295,19 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
   function refuseUnscopedWrite(c: Context<KerangkaHonoEnv>, entityName: string): Response | null {
     if (getTenantId(c) || !engine.isTenantScoped(entityName)) return null;
     return sendProblem(c, 403, "TENANT_REQUIRED", `'${entityName}' is tenant-scoped and the request established no tenant.`);
+  }
+
+  /** Refuses a write that this caller may not make, whatever the record is. */
+  function refuseWrite(
+    c: Context<KerangkaHonoEnv>,
+    entityName: string,
+    operation: "create" | "update" | "delete"
+  ): Response | null {
+    const unscoped = refuseUnscopedWrite(c, entityName);
+    if (unscoped) return unscoped;
+    const can = engine.canOperate(entityName, operation, getActorContext(c));
+    if (can.allowed || can.code === NEEDS_RECORD) return null;
+    return sendProblem(c, 403, can.code ?? "PERMISSION_DENIED", can.reason);
   }
 
   /** Whom a write is made for, as the store records it, in the tenant of the request. */
@@ -438,6 +457,28 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     if (key && idempotencyStore.fail) await idempotencyStore.fail(key);
   }
 
+  /** Runs a mutation once for each `Idempotency-Key`. One that was refused or failed can be sent again. */
+  async function onceForKey(
+    c: Context<KerangkaHonoEnv>,
+    method: string,
+    run: () => Promise<{ status: 200 | 201; body: Record<string, unknown> } | Response>
+  ): Promise<Response> {
+    const gated = await beginIdempotentRequest(c, method);
+    if (gated) return gated;
+    try {
+      const outcome = await run();
+      if (outcome instanceof Response) {
+        await failIdempotentRequest(c);
+        return outcome;
+      }
+      await completeIdempotentRequest(c, outcome.status, outcome.body);
+      return c.json(outcome.body, outcome.status);
+    } catch (err: unknown) {
+      await failIdempotentRequest(c);
+      throw err;
+    }
+  }
+
   // ---------------------------------------------------------------------------
   // Metadata & System Endpoints
   // ---------------------------------------------------------------------------
@@ -456,32 +497,123 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
   app.get("/api/mcp/tools", (c) => c.json({ tools: mcpTools }));
 
   app.post("/api/mcp/call", async (c) => {
-    const body = await readJsonBody(c);
-    const { name, arguments: toolArgs } = body as { name: string; arguments?: Record<string, unknown> };
-
-    if (!name) {
+    const { name, arguments: given } = await readJsonBody(c);
+    if (!name || typeof name !== "string") {
       return sendProblem(c, 400, "INPUT_INVALID", "Missing 'name' in MCP call payload");
     }
+    if (name.includes(".")) return evaluateOperation(c, name, (given ?? {}) as Record<string, unknown>);
 
+    let outcome: string | Response;
+    try {
+      const target = toolTargets.get(name);
+      outcome = target
+        ? await callTool(c, target, objectOf({ arguments: given }, "arguments"))
+        : sendProblem(c, 404, "NOT_FOUND", `Tool '${name}' is not recognized.`);
+    } catch (err: unknown) {
+      outcome = answerFault(c, err);
+    }
+    if (typeof outcome === "string") return c.json({ content: [{ type: "text", text: outcome }] });
+
+    // A tool reports a refusal in its result, where an assistant reads it, and not as an HTTP status.
+    const { code, detail, errors = [] } = (await outcome.json()) as ProblemDetails;
+    const reasons = new Set([detail, ...(errors as ValidationErrorItem[]).map((e) => e.message)]);
+    return c.json({ isError: true, content: [{ type: "text", text: `Error: ${code}: ${[...reasons].join("; ")}` }] });
+  });
+
+  /**
+   * `Entity.operation`, which is no tool that is listed: runs an action on the record that the call
+   * itself carries, and answers what it would make of it. Nothing is read and nothing is stored.
+   */
+  function evaluateOperation(c: Context<KerangkaHonoEnv>, name: string, args: Record<string, unknown>): Response {
     const [entityNameParam, opName] = name.split(".");
     const entityName = entityNameParam ? resolveEntityName(entityNameParam) : null;
-
     if (!entityName || !opName) {
       return sendProblem(c, 404, "NOT_FOUND", `Tool '${name}' not recognized`);
     }
-
-    const actor = getActorContext(c);
-
-    const record = scopeRecord(c, entityName, toolArgs?.record as Record<string, unknown> ?? {});
+    const record = scopeRecord(c, entityName, (args.record as Record<string, unknown>) ?? {});
     if (record instanceof Response) return record;
-    const result = engine.run(entityName, opName, record, toolArgs ?? {}, actor);
+    const result = engine.run(entityName, opName, record, args, getActorContext(c));
     if (result.record) {
       const scoped = scopeRecord(c, entityName, result.record);
       if (scoped instanceof Response) return scoped;
       result.record = scoped;
     }
     return c.json(result);
-  });
+  }
+
+  /** An argument that a tool describes as an object. Absent is an empty one. */
+  function objectOf(args: Record<string, unknown>, name: string): Record<string, unknown> {
+    const value = args[name] ?? {};
+    if (typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>;
+    throw new BadRequestError(`'${name}' must be an object.`, "INPUT_INVALID");
+  }
+
+  /**
+   * Does what a listed tool says, by the rules of the route for the same thing: the text of its
+   * result, or the refusal that the route would send. Who calls is the caller of the request
+   * (ADR-0047), so no argument names an actor, a role or a tenant.
+   */
+  async function callTool(
+    c: Context<KerangkaHonoEnv>,
+    target: McpToolTarget,
+    args: Record<string, unknown>
+  ): Promise<string | Response> {
+    const { entityName } = target;
+    const text = (value: unknown) => JSON.stringify(value, null, 2);
+
+    if (target.operation === "list") {
+      const scope = listScope(c, entityName);
+      if (scope instanceof Response) return scope;
+      const filter = objectOf(args, "filter");
+      const sort = parseSortParam(String(args.sort ?? ""));
+      assertQueryFields(engine, entityName, filter, sort);
+      const { items } = await listMatching(store, kir, entityName, {
+        where: scope.where,
+        actor: getActorContext(c),
+        filter,
+        sort,
+        tenantId: getTenantId(c),
+        limit: pageNumber(args.limit, "limit", 50),
+        offset: pageNumber(args.offset, "offset", 0),
+      });
+      return text(items);
+    }
+
+    if (target.operation === "create") {
+      // The tool asks for no key, also where the model requires one.
+      const { key = "id" } = kir.entities[entityName]!;
+      const named = { ...args, [key]: args[key] || generatedKey(entityName) };
+      const created = refuseWrite(c, entityName, "create") ?? (await createRecord(c, entityName, named));
+      if (created instanceof Response) return created;
+      return `Created ${entityName} with ID '${created[key] ?? created.id}':\n${text(created)}`;
+    }
+
+    const { id: given, ...beside } = args;
+    const id = String(given ?? "");
+    if (!id) throw new BadRequestError(`The tool needs the 'id' of the ${entityName}.`, "INPUT_INVALID");
+
+    if (target.operation === "get") {
+      const record = await readRecord(c, entityName, id);
+      return record instanceof Response ? record : text(record);
+    }
+    if (target.operation === "update") {
+      const updated =
+        refuseWrite(c, entityName, "update") ?? (await updateRecord(c, entityName, id, objectOf(args, "patch")));
+      return updated instanceof Response ? updated : `Updated ${entityName} '${id}':\n${text(updated)}`;
+    }
+    if (target.operation === "delete") {
+      const refused = refuseWrite(c, entityName, "delete") ?? (await deleteRecord(c, entityName, id));
+      return refused ?? `Deleted ${entityName} '${id}'.`;
+    }
+
+    const { operation, actionName } = target;
+    const input = operation === "action" ? mcpActionInput(kir, target, beside) : {};
+    const change =
+      refuseUnscopedWrite(c, entityName) ?? (await changeRecord(c, entityName, id, operation, actionName, input));
+    if (change instanceof Response) return change;
+    const what = operation === "action" ? "Action" : "Transition";
+    return `${what} '${actionName}' executed successfully on ${entityName} ${id}.\nNew State:\n${text(change.record)}`;
+  }
 
   function canReadRecord(
     entityName: string,
@@ -623,6 +755,20 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
   // REST Collection Endpoints: /api/:entity
   // ---------------------------------------------------------------------------
 
+  /** The read filter that a list for this caller is held to, or the refusal to list. */
+  function listScope(c: Context<KerangkaHonoEnv>, entityName: string): { where?: unknown } | Response {
+    const actor = getActorContext(c);
+    const canRead = engine.canOperate(entityName, "read", actor);
+    if (!canRead.allowed) {
+      return sendProblem(c, 403, canRead.code ?? "PERMISSION_DENIED", listDenial(canRead));
+    }
+    const readScope = engine.authorizeRead(entityName, actor);
+    if (!readScope.allowed) {
+      return sendProblem(c, 403, readScope.code ?? "PERMISSION_DENIED", readScope.reason);
+    }
+    return { where: readScope.where };
+  }
+
   app.get("/api/:entity", async (c) => {
     const entityParam = c.req.param("entity");
     const entityName = resolveEntityName(entityParam);
@@ -633,15 +779,8 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     const actor = getActorContext(c);
     const tenantId = getTenantId(c);
 
-    const canRead = engine.canOperate(entityName, "read", actor);
-    if (!canRead.allowed) {
-      return sendProblem(c, 403, canRead.code ?? "PERMISSION_DENIED", listDenial(canRead));
-    }
-
-    const readScope = engine.authorizeRead(entityName, actor);
-    if (!readScope.allowed) {
-      return sendProblem(c, 403, readScope.code ?? "PERMISSION_DENIED", readScope.reason);
-    }
+    const readScope = listScope(c, entityName);
+    if (readScope instanceof Response) return readScope;
 
     const limit = pageNumber(c.req.query("limit"), "limit", 50);
     const sort = parseSortParam(c.req.query("sort"));
@@ -701,46 +840,37 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     if (!entityName) {
       return sendProblem(c, 404, "UNKNOWN_ENTITY", `Entity '${entityParam}' does not exist`);
     }
-    const unscoped = refuseUnscopedWrite(c, entityName);
-    if (unscoped) return unscoped;
-
-    const actor = getActorContext(c);
-    const canCreate = engine.canOperate(entityName, "create", actor);
-    if (!canCreate.allowed && canCreate.code !== NEEDS_RECORD) {
-      return sendProblem(c, 403, canCreate.code ?? "PERMISSION_DENIED", canCreate.reason);
-    }
-
-    // Idempotency gate
-    const gated = await beginIdempotentRequest(c, "POST");
-    if (gated) return gated;
-
-    try {
-      const tenantId = getTenantId(c);
-      // Statements of a `create` action may read the key; otherwise the store makes it.
-      const newKey = kir.entities[entityName]?.actions?.create ? `${entityName.toLowerCase()}_${crypto.randomUUID()}` : undefined;
-      const made = engine.newRecord(entityName, await readJsonBody(c), { actor, tenantId, newKey });
-      if (!made.ok) {
-        await failIdempotentRequest(c);
-        return sendRefusal(c, made);
-      }
-      const created = await storeRun(c, made.effects, (tx) =>
-        tx.create<Record<string, unknown>>(entityName, made.record, writtenBy(c))
-      );
-      if (created instanceof Response) {
-        await failIdempotentRequest(c);
-        return created;
-      }
-      await dispatchEvents(made.events as EngineEvent[], tenantId);
-      await dispatchEffects(made.effects as EngineEffect[], String(created.id), tenantId);
-
-      await completeIdempotentRequest(c, 201, created);
-
-      return c.json(created, 201);
-    } catch (err: unknown) {
-      await failIdempotentRequest(c);
-      throw err;
-    }
+    const refused = refuseWrite(c, entityName, "create");
+    if (refused) return refused;
+    return onceForKey(c, "POST", async () => {
+      const created = await createRecord(c, entityName, await readJsonBody(c));
+      return created instanceof Response ? created : { status: 201, body: created };
+    });
   });
+
+  function generatedKey(entityName: string): string {
+    return `${entityName.toLowerCase()}_${crypto.randomUUID()}`;
+  }
+
+  /** Stores a new record, with what its `create` action makes, and sends what that promised. */
+  async function createRecord(
+    c: Context<KerangkaHonoEnv>,
+    entityName: string,
+    body: Record<string, unknown>
+  ): Promise<Record<string, unknown> | Response> {
+    const tenantId = getTenantId(c);
+    // Statements of a `create` action may read the key; otherwise the store makes it.
+    const newKey = kir.entities[entityName]?.actions?.create ? generatedKey(entityName) : undefined;
+    const made = engine.newRecord(entityName, body, { actor: getActorContext(c), tenantId, newKey });
+    if (!made.ok) return sendRefusal(c, made);
+    const created = await storeRun(c, made.effects, (tx) =>
+      tx.create<Record<string, unknown>>(entityName, made.record, writtenBy(c))
+    );
+    if (created instanceof Response) return created;
+    await dispatchEvents(made.events as EngineEvent[], tenantId);
+    await dispatchEffects(made.effects as EngineEffect[], String(created.id), tenantId);
+    return created;
+  }
 
   // ---------------------------------------------------------------------------
   // Named Query Endpoint: /api/:entity/queries/:queryName
@@ -855,7 +985,16 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     if (!entityName) {
       return sendProblem(c, 404, "UNKNOWN_ENTITY", `Entity '${entityParam}' does not exist`);
     }
+    const record = await readRecord(c, entityName, id);
+    return record instanceof Response ? record : c.json(record);
+  });
 
+  /** The record, if this caller may read it. */
+  async function readRecord(
+    c: Context<KerangkaHonoEnv>,
+    entityName: string,
+    id: string
+  ): Promise<Record<string, unknown> | Response> {
     const actor = getActorContext(c);
 
     // 1. Permission check; a conditional grant is decided once the record is loaded
@@ -896,8 +1035,8 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
       }
     }
 
-    return c.json(item);
-  });
+    return item;
+  }
 
   app.put("/api/:entity/:id", async (c) => {
     const entityParam = c.req.param("entity");
@@ -906,99 +1045,66 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     if (!entityName) {
       return sendProblem(c, 404, "UNKNOWN_ENTITY", `Entity '${entityParam}' does not exist`);
     }
-    const unscoped = refuseUnscopedWrite(c, entityName);
-    if (unscoped) return unscoped;
-
-    const actor = getActorContext(c);
-    const canUpdate = engine.canOperate(entityName, "update", actor);
-    if (!canUpdate.allowed && canUpdate.code !== NEEDS_RECORD) {
-      return sendProblem(c, 403, canUpdate.code ?? "PERMISSION_DENIED", canUpdate.reason);
-    }
-
-    // Idempotency gate
-    const gated = await beginIdempotentRequest(c, "PUT");
-    if (gated) return gated;
-
-    try {
-      const tenantId = getTenantId(c);
+    const refused = refuseWrite(c, entityName, "update");
+    if (refused) return refused;
+    return onceForKey(c, "PUT", async () => {
       const sent = await readJsonBody(c);
       // Optimistic Concurrency version parsing
       const rawExpectedVersion = c.req.header("If-Match") || c.req.header("X-Expected-Version");
       const parsedVersion = rawExpectedVersion ? parseInt(rawExpectedVersion.replace(/"/g, ""), 10) : NaN;
-      const expectedVersion = Number.isNaN(parsedVersion) ? undefined : parsedVersion;
-
-      return await writes.run(entityName, id, tenantId, async () => {
-        const existing = await store.get<Record<string, unknown>>(entityName, id, { tenantId });
-        if (!existing) {
-          await failIdempotentRequest(c);
-          return sendProblem(c, 404, "NOT_FOUND", `${entityName} with id '${id}' not found`);
-        }
-
-        // A conditional update grant is decided against the record as it stands, before the
-        // change: "billing may update drafts" must not let billing update a sent invoice.
-        if (canUpdate.code === NEEDS_RECORD) {
-          const decided = engine.canOperate(entityName, "update", actor, existing);
-          if (!decided.allowed) {
-            await failIdempotentRequest(c);
-            return sendProblem(c, 403, decided.code ?? "PERMISSION_DENIED", decided.reason);
-          }
-        }
-
-        const change = engine.canChange(entityName, "update", existing, sent, actor);
-        if (!change.allowed) {
-          await failIdempotentRequest(c);
-          return sendRefusal(c, change);
-        }
-
-        const body = acceptWrite(c, entityName, sent, existing);
-        if (body instanceof Response) {
-          await failIdempotentRequest(c);
-          return body;
-        }
-
-        const merged = { ...existing, ...body };
-        const validation = engine.validate(entityName, merged);
-        if (!validation.valid) {
-          await failIdempotentRequest(c);
-          return sendProblem(
-            c,
-            422,
-            "INPUT_INVALID",
-            "Updated record fails validation",
-            validation.errors
-          );
-        }
-
-        const computed = scopeRecord(c, entityName, engine.compute(entityName, merged));
-        if (computed instanceof Response) {
-          await failIdempotentRequest(c);
-          return computed;
-        }
-
-        try {
-          const updated = await store.update(entityName, id, computed, {
-            tenantId,
-            actor: actor?.id ? { id: actor.id } : undefined,
-            expectedVersion: expectedVersion ?? versionRead(existing),
-          });
-
-          await completeIdempotentRequest(c, 200, updated);
-
-          return c.json(updated);
-        } catch (err: unknown) {
-          // The version the caller named is not the record's, and reading it again changes nothing.
-          if (err instanceof VersionConflictError && expectedVersion !== undefined) {
-            await failIdempotentRequest(c);
-            return sendProblem(c, 409, "VERSION_CONFLICT", err.message);
-          }
-          throw err;
-        }
-      });
-    } catch (err: unknown) {
-      await failIdempotentRequest(c);
-      throw err;
-    }
+      const updated = await updateRecord(c, entityName, id, sent, Number.isNaN(parsedVersion) ? undefined : parsedVersion);
+      return updated instanceof Response ? updated : { status: 200, body: updated };
+    });
   });
+
+  /** Stores what `sent` changes on the record as it is, or as it was at `expectedVersion`. */
+  async function updateRecord(
+    c: Context<KerangkaHonoEnv>,
+    entityName: string,
+    id: string,
+    sent: Record<string, unknown>,
+    expectedVersion?: number
+  ): Promise<Record<string, unknown> | Response> {
+    const tenantId = getTenantId(c);
+    const actor = getActorContext(c);
+    return writes.run(entityName, id, tenantId, async () => {
+      const existing = await store.get<Record<string, unknown>>(entityName, id, { tenantId });
+      if (!existing) return sendProblem(c, 404, "NOT_FOUND", `${entityName} with id '${id}' not found`);
+
+      // A conditional update grant is decided against the record as it stands, before the
+      // change: "billing may update drafts" must not let billing update a sent invoice.
+      const decided = engine.canOperate(entityName, "update", actor, existing);
+      if (!decided.allowed) return sendProblem(c, 403, decided.code ?? "PERMISSION_DENIED", decided.reason);
+
+      const change = engine.canChange(entityName, "update", existing, sent, actor);
+      if (!change.allowed) return sendRefusal(c, change);
+
+      const body = acceptWrite(c, entityName, sent, existing);
+      if (body instanceof Response) return body;
+
+      const merged = { ...existing, ...body };
+      const validation = engine.validate(entityName, merged);
+      if (!validation.valid) {
+        return sendProblem(c, 422, "INPUT_INVALID", "Updated record fails validation", validation.errors);
+      }
+
+      const computed = scopeRecord(c, entityName, engine.compute(entityName, merged));
+      if (computed instanceof Response) return computed;
+
+      try {
+        return await store.update<Record<string, unknown>>(entityName, id, computed, {
+          ...writtenBy(c),
+          expectedVersion: expectedVersion ?? versionRead(existing),
+        });
+      } catch (err: unknown) {
+        // The version the caller named is not the record's, and reading it again changes nothing.
+        if (err instanceof VersionConflictError && expectedVersion !== undefined) {
+          return sendProblem(c, 409, "VERSION_CONFLICT", err.message);
+        }
+        throw err;
+      }
+    });
+  }
 
   app.delete("/api/:entity/:id", async (c) => {
     const entityParam = c.req.param("entity");
@@ -1007,43 +1113,35 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     if (!entityName) {
       return sendProblem(c, 404, "UNKNOWN_ENTITY", `Entity '${entityParam}' does not exist`);
     }
-    const unscoped = refuseUnscopedWrite(c, entityName);
-    if (unscoped) return unscoped;
+    const refused =
+      refuseWrite(c, entityName, "delete") ?? (await deleteRecord(c, entityName, id, c.req.query("soft") === "true"));
+    return refused ?? c.body(null, 204);
+  });
 
-    const actor = getActorContext(c);
-    const canDelete = engine.canOperate(entityName, "delete", actor);
-    if (!canDelete.allowed && canDelete.code !== NEEDS_RECORD) {
-      return sendProblem(c, 403, canDelete.code ?? "PERMISSION_DENIED", canDelete.reason);
-    }
-
+  /** Deletes the record, or answers why not. */
+  async function deleteRecord(
+    c: Context<KerangkaHonoEnv>,
+    entityName: string,
+    id: string,
+    soft = false
+  ): Promise<Response | null> {
     const tenantId = getTenantId(c);
-    const soft = c.req.query("soft") === "true";
+    const actor = getActorContext(c);
+    const missing = () => sendProblem(c, 404, "NOT_FOUND", `${entityName} with id '${id}' not found`);
 
-    if (canDelete.code === NEEDS_RECORD || kir.entities[entityName]?.actions?.delete) {
+    const conditional = engine.canOperate(entityName, "delete", actor).code === NEEDS_RECORD;
+    if (conditional || kir.entities[entityName]?.actions?.delete) {
       const existing = await store.get<Record<string, unknown>>(entityName, id, { tenantId });
-      if (!existing) {
-        return sendProblem(c, 404, "NOT_FOUND", `${entityName} with id '${id}' not found`);
-      }
+      if (!existing) return missing();
       const decided = engine.canOperate(entityName, "delete", actor, existing);
-      if (!decided.allowed) {
-        return sendProblem(c, 403, decided.code ?? "PERMISSION_DENIED", decided.reason);
-      }
+      if (!decided.allowed) return sendProblem(c, 403, decided.code ?? "PERMISSION_DENIED", decided.reason);
       const change = engine.canChange(entityName, "delete", existing, {}, actor);
       if (!change.allowed) return sendRefusal(c, change);
     }
 
-    const deleted = await store.delete(entityName, id, {
-      tenantId,
-      soft,
-      actor: actor?.id ? { id: actor.id } : undefined,
-    });
-
-    if (!deleted) {
-      return sendProblem(c, 404, "NOT_FOUND", `${entityName} with id '${id}' not found`);
-    }
-
-    return c.body(null, 204);
-  });
+    const deleted = await store.delete(entityName, id, { ...writtenBy(c), soft });
+    return deleted ? null : missing();
+  }
 
   // ---------------------------------------------------------------------------
   // Shared action/transition response pipeline
@@ -1153,13 +1251,91 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     }
   }
 
+  /**
+   * Runs an action or a transition on the record as it is, stores what it makes of it, and sends
+   * what it promised.
+   */
+  async function changeRecord(
+    c: Context<KerangkaHonoEnv>,
+    entityName: string,
+    id: string,
+    kind: "action" | "transition",
+    name: string,
+    input: Record<string, unknown>
+  ): Promise<{ record: Record<string, unknown>; result: ExecutionResult } | Response> {
+    const tenantId = getTenantId(c);
+    const actor = getActorContext(c);
+
+    const change = await writes.run(entityName, id, tenantId, async () => {
+      const existing = await store.get<Record<string, unknown>>(entityName, id, { tenantId });
+      if (!existing) return sendProblem(c, 404, "NOT_FOUND", `${entityName} with id '${id}' not found`);
+
+      // Permission and guard check
+      const can = engine.can(entityName, name, existing, input, actor);
+      if (!can.allowed) {
+        const status =
+          can.code === "PERMISSION_DENIED" || can.code === "FORBIDDEN"
+            ? 403
+            : can.code === "INVALID_STATE_TRANSITION" && kind === "transition"
+            ? 409
+            : can.code === "GUARD_UNSUPPORTED"
+            ? 501
+            : 422;
+        return sendProblem(c, status, can.code ?? "GUARD_FAILED", can.reason);
+      }
+
+      const result =
+        kind === "action"
+          ? engine.run(entityName, name, existing, input, actor)
+          : engine.transition(entityName, existing, name, actor);
+      if (!result.ok) {
+        const status = result.error === "INVALID_STATE_TRANSITION" && kind === "transition" ? 409 : 422;
+        const code = result.error ?? (kind === "action" ? "ACTION_FAILED" : "TRANSITION_FAILED");
+        return sendProblem(c, status, code, result.message ?? result.error);
+      }
+      if (!result.record) return { result, record: existing };
+
+      // Persist mutation
+      const scoped = scopeRecord(c, entityName, result.record);
+      if (scoped instanceof Response) return scoped;
+      const record = await storeRun(c, result.effects, (tx) =>
+        tx.update<Record<string, unknown>>(entityName, id, scoped, {
+          ...writtenBy(c),
+          expectedVersion: versionRead(existing),
+        })
+      );
+      return record instanceof Response ? record : { result, record };
+    });
+    if (change instanceof Response) return change;
+
+    await dispatchEvents(change.result.events as EngineEvent[] | undefined, tenantId);
+    await dispatchEffects(change.result.effects as EngineEffect[] | undefined, id, tenantId);
+    return change;
+  }
+
+  /** Answers a request for an action or a transition, once for each `Idempotency-Key`. */
+  function answerChange(
+    c: Context<KerangkaHonoEnv>,
+    entityName: string,
+    id: string,
+    kind: "action" | "transition",
+    name: string
+  ): Promise<Response> {
+    return onceForKey(c, "POST", async () => {
+      const input = kind === "action" ? await readJsonBody(c) : {};
+      const change = await changeRecord(c, entityName, id, kind, name, input);
+      if (change instanceof Response) return change;
+      const { record, result } = change;
+      return { status: 200, body: { ok: true, record, trace: result.trace, events: result.events } };
+    });
+  }
+
   // ---------------------------------------------------------------------------
   // Action Endpoints: /api/:entity/:id/actions/:actionName
   // ---------------------------------------------------------------------------
 
   app.post("/api/:entity/:id/actions/:actionName", async (c) => {
     const entityParam = c.req.param("entity");
-    const id = c.req.param("id");
     const actionName = c.req.param("actionName");
 
     const entityName = resolveEntityName(entityParam);
@@ -1169,89 +1345,10 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     const unscoped = refuseUnscopedWrite(c, entityName);
     if (unscoped) return unscoped;
 
-    const entityDef = kir.entities[entityName];
-    if (!entityDef?.actions?.[actionName]) {
+    if (!kir.entities[entityName]?.actions?.[actionName]) {
       return sendProblem(c, 404, "UNKNOWN_ACTION", `Action '${actionName}' not defined on entity '${entityName}'`);
     }
-
-    // Idempotency gate
-    const gated = await beginIdempotentRequest(c, "POST");
-    if (gated) return gated;
-
-    try {
-      const tenantId = getTenantId(c);
-      const actor = getActorContext(c);
-      const body = await readJsonBody(c);
-
-      const change = await writes.run(entityName, id, tenantId, async () => {
-        const existing = await store.get<Record<string, unknown>>(entityName, id, { tenantId });
-        if (!existing) {
-          await failIdempotentRequest(c);
-          return sendProblem(c, 404, "NOT_FOUND", `${entityName} with id '${id}' not found`);
-        }
-
-        // Permission and guard check
-        const can = engine.can(entityName, actionName, existing, body, actor);
-        if (!can.allowed) {
-          const status =
-            can.code === "PERMISSION_DENIED" || can.code === "FORBIDDEN"
-              ? 403
-              : can.code === "GUARD_UNSUPPORTED"
-              ? 501
-              : 422;
-          await failIdempotentRequest(c);
-          return sendProblem(c, status, can.code ?? "GUARD_FAILED", can.reason);
-        }
-
-        // Execute action
-        const runResult = engine.run(entityName, actionName, existing, body, actor);
-        if (!runResult.ok) {
-          await failIdempotentRequest(c);
-          return sendProblem(c, 422, runResult.error ?? "ACTION_FAILED", runResult.error);
-        }
-
-        // Persist mutation
-        let updatedRecord = existing;
-        if (runResult.record) {
-          const scoped = scopeRecord(c, entityName, runResult.record);
-          if (scoped instanceof Response) {
-            await failIdempotentRequest(c);
-            return scoped;
-          }
-          const stored = await storeRun(c, runResult.effects, (tx) =>
-            tx.update<Record<string, unknown>>(entityName, id, scoped, {
-              ...writtenBy(c),
-              expectedVersion: versionRead(existing),
-            })
-          );
-          if (stored instanceof Response) {
-            await failIdempotentRequest(c);
-            return stored;
-          }
-          updatedRecord = stored;
-        }
-        return { runResult, updatedRecord };
-      });
-      if (change instanceof Response) return change;
-      const { runResult, updatedRecord } = change;
-
-      await dispatchEvents(runResult.events as EngineEvent[] | undefined, tenantId);
-      await dispatchEffects(runResult.effects as EngineEffect[] | undefined, id, tenantId);
-
-      const responsePayload = {
-        ok: true,
-        record: updatedRecord,
-        trace: runResult.trace,
-        events: runResult.events,
-      };
-
-      await completeIdempotentRequest(c, 200, responsePayload);
-
-      return c.json(responsePayload);
-    } catch (err: unknown) {
-      await failIdempotentRequest(c);
-      throw err;
-    }
+    return answerChange(c, entityName, c.req.param("id"), "action", actionName);
   });
 
   // ---------------------------------------------------------------------------
@@ -1260,7 +1357,6 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
 
   app.post("/api/:entity/:id/transitions/:transitionName", async (c) => {
     const entityParam = c.req.param("entity");
-    const id = c.req.param("id");
     const transitionName = c.req.param("transitionName");
 
     const entityName = resolveEntityName(entityParam);
@@ -1270,8 +1366,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     const unscoped = refuseUnscopedWrite(c, entityName);
     if (unscoped) return unscoped;
 
-    const entityDef = kir.entities[entityName];
-    if (!entityDef?.workflow?.transitions?.[transitionName]) {
+    if (!kir.entities[entityName]?.workflow?.transitions?.[transitionName]) {
       return sendProblem(
         c,
         404,
@@ -1279,87 +1374,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
         `Transition '${transitionName}' not defined on entity '${entityName}'`
       );
     }
-
-    // Idempotency gate
-    const gated = await beginIdempotentRequest(c, "POST");
-    if (gated) return gated;
-
-    try {
-      const tenantId = getTenantId(c);
-      const actor = getActorContext(c);
-
-      const change = await writes.run(entityName, id, tenantId, async () => {
-        const existing = await store.get<Record<string, unknown>>(entityName, id, { tenantId });
-        if (!existing) {
-          await failIdempotentRequest(c);
-          return sendProblem(c, 404, "NOT_FOUND", `${entityName} with id '${id}' not found`);
-        }
-
-        // Permission and guard check
-        const can = engine.can(entityName, transitionName, existing, {}, actor);
-        if (!can.allowed) {
-          const status =
-            can.code === "PERMISSION_DENIED" || can.code === "FORBIDDEN"
-              ? 403
-              : can.code === "INVALID_STATE_TRANSITION"
-              ? 409
-              : can.code === "GUARD_UNSUPPORTED"
-              ? 501
-              : 422;
-          await failIdempotentRequest(c);
-          return sendProblem(c, status, can.code ?? "GUARD_FAILED", can.reason);
-        }
-
-        // Execute transition
-        const transResult = engine.transition(entityName, existing, transitionName, actor);
-        if (!transResult.ok) {
-          const status = transResult.error === "INVALID_STATE_TRANSITION" ? 409 : 422;
-          await failIdempotentRequest(c);
-          return sendProblem(c, status, transResult.error ?? "TRANSITION_FAILED", transResult.error);
-        }
-
-        // Persist status change
-        let updatedRecord = existing;
-        if (transResult.record) {
-          const scoped = scopeRecord(c, entityName, transResult.record);
-          if (scoped instanceof Response) {
-            await failIdempotentRequest(c);
-            return scoped;
-          }
-          const stored = await storeRun(c, transResult.effects, (tx) =>
-            tx.update<Record<string, unknown>>(entityName, id, scoped, {
-              ...writtenBy(c),
-              expectedVersion: versionRead(existing),
-            })
-          );
-          if (stored instanceof Response) {
-            await failIdempotentRequest(c);
-            return stored;
-          }
-          updatedRecord = stored;
-        }
-        return { transResult, updatedRecord };
-      });
-      if (change instanceof Response) return change;
-      const { transResult, updatedRecord } = change;
-
-      await dispatchEvents(transResult.events as EngineEvent[] | undefined, tenantId);
-      await dispatchEffects(transResult.effects as EngineEffect[] | undefined, id, tenantId);
-
-      const responsePayload = {
-        ok: true,
-        record: updatedRecord,
-        trace: transResult.trace,
-        events: transResult.events,
-      };
-
-      await completeIdempotentRequest(c, 200, responsePayload);
-
-      return c.json(responsePayload);
-    } catch (err: unknown) {
-      await failIdempotentRequest(c);
-      throw err;
-    }
+    return answerChange(c, entityName, c.req.param("id"), "transition", transitionName);
   });
 
   const rawRequest = app.request.bind(app);

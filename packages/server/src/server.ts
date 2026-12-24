@@ -15,6 +15,9 @@ import {
   generateMcpTools,
   generateUIDL,
   McpToolDefinition,
+  McpToolTarget,
+  mcpActionInput,
+  mcpToolTargets,
   UIDLDocument,
   declaredStoreRules,
 } from "@kerangka/compiler";
@@ -326,6 +329,7 @@ export class KerangkaServer {
   openApiSpec: Record<string, unknown>;
   readonly graphqlSchema: string;
   readonly mcpTools: McpToolDefinition[];
+  private readonly toolTargets: ReadonlyMap<string, McpToolTarget>;
   readonly uidlDocs: Record<string, UIDLDocument>;
   /** List and form screens compiled per request through UIDL recipes (ADR-0045). */
   readonly screens: RecipeProjector;
@@ -404,6 +408,7 @@ export class KerangkaServer {
     this.openApiSpec = this.describeApi();
     this.graphqlSchema = generateGraphQL(kir);
     this.mcpTools = generateMcpTools(kir);
+    this.toolTargets = mcpToolTargets(kir);
     this.uidlDocs = generateUIDL(kir);
     this.screens = new RecipeProjector(kir);
   }
@@ -1100,36 +1105,6 @@ export class KerangkaServer {
   }
 
   /**
-   * The entity and the action that a tool like `action_order_mark_paid` names. Either name may hold
-   * an underscore, so what the model declares says where the one ends and the other begins.
-   */
-  private toolTarget(tool: string, prefix: "action_" | "transition_"): { entityName: string; actionName: string } {
-    const rest = tool.slice(prefix.length);
-    const readings = Object.keys(this.kir.entities)
-      .filter((entityName) => rest.startsWith(`${entityName.toLowerCase()}_`))
-      .map((entityName) => ({ entityName, actionName: rest.slice(entityName.length + 1) }));
-    const declared = readings.find(({ entityName, actionName }) => {
-      const { actions, workflow } = this.kir.entities[entityName]!;
-      return Object.hasOwn(actions ?? {}, actionName) || Object.hasOwn(workflow?.transitions ?? {}, actionName);
-    });
-    const target = declared ?? readings[0];
-    if (!target) throw new RefusedError(`Unknown entity for tool: ${tool}`);
-    return target;
-  }
-
-  /**
-   * The input of an action by tool. The tool describes it as `input`; a call may also name the
-   * fields beside `id`, and there `input` can be a field that the action itself declares.
-   */
-  private toolInput(entityName: string, actionName: string, args: Record<string, unknown>): Record<string, unknown> {
-    const { id: _id, roles: _roles, actorId: _actorId, tenantId: _tenantId, ...beside } = args;
-    const { input: given, ...fields } = beside;
-    if (typeof given !== "object" || given === null || Array.isArray(given)) return beside;
-    const own = Object.hasOwn(this.kir.entities[entityName]?.actions?.[actionName]?.input ?? {}, "input");
-    return own && !Object.hasOwn(given, "input") ? beside : { ...fields, ...given };
-  }
-
-  /**
    * Runs an action or a transition for a tool on the record as it is, and stores what it makes of
    * it. What the run emits is queued, attempted and settled, and who watches is told, as for a route.
    */
@@ -1203,22 +1178,24 @@ export class KerangkaServer {
     const { name, arguments: args = {} } = body;
     const actor = this.mcpActor(args);
     try {
-      if (name.startsWith("list_")) {
-        const entityKey = name.replace("list_", "");
-        const entityName = Object.keys(this.kir.entities).find((k) => k.toLowerCase() === entityKey);
-        if (!entityName) throw new RefusedError(`Unknown entity for list tool: ${entityKey}`);
+      const target = this.toolTargets.get(name);
+      if (!target) throw new RefusedError(`Tool '${name}' is not recognized.`);
+      const { entityName } = target;
 
+      if (target.operation === "list") {
         this.mcpRequire(this.permit(entityName, "read", actor, undefined, { listing: true }));
         const scope = this.engine.authorizeRead(entityName, actor);
         if (!scope.allowed) throw new RefusedError(`${scope.code ?? "PERMISSION_DENIED"}: ${scope.reason ?? "Read denied."}`);
 
         const limit = pageNumber(args.limit, "limit", 50);
         const offset = pageNumber(args.offset, "offset", 0);
-        assertQueryFields(this.engine, entityName, args.filter);
+        const sort = parseSortParam(args.sort);
+        assertQueryFields(this.engine, entityName, args.filter, sort);
         const { items } = await listMatching(this.store, this.kir, entityName, {
           where: scope.where,
           actor,
           filter: args.filter,
+          sort,
           tenantId: actor?.tenantId,
           limit,
           offset,
@@ -1228,11 +1205,7 @@ export class KerangkaServer {
         };
       }
 
-      if (name.startsWith("get_")) {
-        const entityKey = name.replace("get_", "");
-        const entityName = Object.keys(this.kir.entities).find((k) => k.toLowerCase() === entityKey);
-        if (!entityName) throw new RefusedError(`Unknown entity for get tool: ${entityKey}`);
-
+      if (target.operation === "get") {
         const item = await this.store.get<Record<string, unknown>>(entityName, args.id, { tenantId: actor?.tenantId });
         if (!item) throw new RefusedError(`${entityName} with id '${args.id}' not found.`);
         this.mcpRequire(this.canReadRecord(entityName, actor, item));
@@ -1241,11 +1214,7 @@ export class KerangkaServer {
         };
       }
 
-      if (name.startsWith("create_")) {
-        const entityKey = name.replace("create_", "");
-        const entityName = Object.keys(this.kir.entities).find((k) => k.toLowerCase() === entityKey);
-        if (!entityName) throw new RefusedError(`Unknown entity for create tool: ${entityKey}`);
-
+      if (target.operation === "create") {
         const keyField = this.kir.entities[entityName]?.key || "id";
         const { roles: _roles, actorId: _actorId, tenantId: _tenantId, ...data } = args;
         this.mcpRequireTenant(entityName, actor);
@@ -1263,11 +1232,7 @@ export class KerangkaServer {
         };
       }
 
-      if (name.startsWith("update_")) {
-        const entityKey = name.replace("update_", "");
-        const entityName = Object.keys(this.kir.entities).find((k) => k.toLowerCase() === entityKey);
-        if (!entityName) throw new RefusedError(`Unknown entity for update tool: ${entityKey}`);
-
+      if (target.operation === "update") {
         this.mcpRequireTenant(entityName, actor);
         const id = String(args.id);
         const tenantId = actor?.tenantId;
@@ -1300,11 +1265,7 @@ export class KerangkaServer {
         };
       }
 
-      if (name.startsWith("delete_")) {
-        const entityKey = name.replace("delete_", "");
-        const entityName = Object.keys(this.kir.entities).find((k) => k.toLowerCase() === entityKey);
-        if (!entityName) throw new RefusedError(`Unknown entity for delete tool: ${entityKey}`);
-
+      if (target.operation === "delete") {
         this.mcpRequireTenant(entityName, actor);
         const id = String(args.id);
         const tenantId = actor?.tenantId;
@@ -1320,11 +1281,11 @@ export class KerangkaServer {
         return { content: [{ type: "text", text: `Deleted ${entityName} '${id}'.` }] };
       }
 
-      if (name.startsWith("action_")) {
-        const { entityName, actionName } = this.toolTarget(name, "action_");
-
+      const { actionName } = target;
+      if (target.operation === "action") {
         this.mcpRequireTenant(entityName, actor);
-        const input = this.toolInput(entityName, actionName, args);
+        const { id: _id, roles: _roles, actorId: _actorId, tenantId: _tenantId, ...beside } = args;
+        const input = mcpActionInput(this.kir, target, beside);
         const { result, record, undelivered } = await this.changeByTool(entityName, String(args.id), actionName, actor, (item) =>
           this.engine.run(entityName, actionName, item, input, actor)
         );
@@ -1349,41 +1310,35 @@ export class KerangkaServer {
         };
       }
 
-      if (name.startsWith("transition_")) {
-        const { entityName, actionName } = this.toolTarget(name, "transition_");
-
-        this.mcpRequireTenant(entityName, actor);
-        // The caller supplies the actor's roles, as the HTTP path does with the request
-        // body. A hardcoded `["admin"]` meant an MCP tool could not drive any action the
-        // model guards by role — and because the guard rejected it first, the run emitted
-        // nothing, which is part of why its events going missing went unnoticed for so long.
-        // A call that names no actor holds no role (the dev actor aside); this used to default
-        // to admin, so any MCP client could drive any guarded transition.
-        const { result, record, undelivered } = await this.changeByTool(entityName, String(args.id), actionName, actor, (item) =>
-          this.engine.transition(entityName, item, actionName, actor)
-        );
-        if (!result.ok) {
-          return {
-            isError: true,
-            content: [{ type: "text", text: `Transition failed: ${result.message || result.error}` }],
-          };
-        }
+      this.mcpRequireTenant(entityName, actor);
+      // The caller supplies the actor's roles, as the HTTP path does with the request
+      // body. A hardcoded `["admin"]` meant an MCP tool could not drive any action the
+      // model guards by role — and because the guard rejected it first, the run emitted
+      // nothing, which is part of why its events going missing went unnoticed for so long.
+      // A call that names no actor holds no role (the dev actor aside); this used to default
+      // to admin, so any MCP client could drive any guarded transition.
+      const { result, record, undelivered } = await this.changeByTool(entityName, String(args.id), actionName, actor, (item) =>
+        this.engine.transition(entityName, item, actionName, actor)
+      );
+      if (!result.ok) {
         return {
-          content: [
-            {
-              type: "text",
-              text:
-                `Transition '${actionName}' executed successfully on ${entityName} ${args.id}.\nNew State:\n${JSON.stringify(
-                  record,
-                  null,
-                  2
-                )}` + notDelivered(undelivered),
-            },
-          ],
+          isError: true,
+          content: [{ type: "text", text: `Transition failed: ${result.message || result.error}` }],
         };
       }
-
-      throw new RefusedError(`Tool '${name}' is not recognized.`);
+      return {
+        content: [
+          {
+            type: "text",
+            text:
+              `Transition '${actionName}' executed successfully on ${entityName} ${args.id}.\nNew State:\n${JSON.stringify(
+                record,
+                null,
+                2
+              )}` + notDelivered(undelivered),
+          },
+        ],
+      };
     } catch (err: unknown) {
       if (!isRefusal(err) && !this.quiet) console.error(`[ERROR] MCP tool ${String(name)}:`, err);
       return {

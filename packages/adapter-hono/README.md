@@ -36,6 +36,29 @@ CRUD, named queries, MCP calls and `/screens`. Missing scope answers 403 `TENANT
 before accessing data. Metadata (`/health`, `/livez`, `/openapi.json`, `/schema.graphql`,
 `/api/mcp/tools`), static `/uidl` routes and CORS preflight remain public.
 
+## MCP Tools
+
+`GET /api/mcp/tools` lists the tools of the model, and `POST /api/mcp/call` runs one:
+
+```json
+{ "name": "action_order_mark_paid", "arguments": { "id": "o-1", "input": { "method": "card" } } }
+```
+
+A tool does what the route for the same thing does: it asks for the same permissions, roles,
+conditions and tenant, it stores the change, and it sends the events and effects. The answer is
+200 with `{ content: [{ type: "text", text }] }`. A call that is refused has `isError: true` as
+well, and its text names the code and the reason, because an assistant reads the result and not
+the HTTP status. A request without a verified tenant that the model asks for is still a 403.
+
+Who calls is the principal of the request. `roles`, `actorId` and `tenantId` in the arguments
+name nobody here, unlike in a call to `KerangkaServer`.
+
+An assistant that you connect can change and delete records, as far as the model lets the
+principal of its requests do so. Give it a principal of its own, with the roles it needs.
+
+A name with a dot, such as `Order.mark_paid`, is no tool that is listed. It runs the action on
+the `record` in the arguments, answers what the action would make of it, and stores nothing.
+
 ## Header Trust Migration
 
 Context headers are ignored by default. For local Hono development, opt in explicitly:
