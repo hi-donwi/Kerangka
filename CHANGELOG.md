@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- A new Flutter frontend of `kerangka scaffold`, and that of the polyglot example, asks for `uidl_flutter` `^0.7.0`. It
+  places the children of rows and bars where the document says, and shows the icon of a badge. A project that you have
+  keeps its version until you raise it.
+
 ## [0.8.0] - 2026-12-24
 
 A security release for code that calls the TypeScript engine itself. **Upgrade if your code calls `run`, `plan` or `can`
