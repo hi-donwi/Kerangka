@@ -10,7 +10,8 @@ import { QueryOptions } from "@kerangka/ports";
 
 /**
  * Parses a `sort` query value into QueryOptions.sort. Accepts comma-separated
- * field names with an optional `+`/`-` prefix (`-createdAt,title`). The first
+ * field names with an optional `+`/`-` prefix (`-createdAt,title`), or with the
+ * direction behind them, as the MCP tools describe it (`createdAt:desc`). The first
  * field is the primary sort key; MemoryStore sorts by the first entry.
  */
 export function parseSortParam(sortParam: string | undefined): QueryOptions["sort"] | undefined {
@@ -20,7 +21,11 @@ export function parseSortParam(sortParam: string | undefined): QueryOptions["sor
   for (const token of sortParam.split(",").map((t) => t.trim()).filter(Boolean)) {
     if (token.startsWith("-")) sort[token.slice(1)] = "desc";
     else if (token.startsWith("+")) sort[token.slice(1)] = "asc";
-    else sort[token] = "asc";
+    else {
+      // A direction that is none is kept: `assertQueryFields` names it to the caller.
+      const [field = "", direction = "asc"] = token.split(":");
+      sort[field] = direction as "asc" | "desc";
+    }
   }
 
   return Object.keys(sort).length > 0 ? sort : undefined;

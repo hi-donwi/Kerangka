@@ -6,6 +6,28 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+**Read the first entry if your application uses the Hono adapter and an assistant can reach `/api/mcp/call`**, because
+the tools change and delete records from now on.
+
+### Added
+
+- `mcpToolTargets` and `mcpActionInput` in the compiler, for a host that answers MCP calls itself: what each listed tool
+  does, and to which entity, and the input of an action.
+- `sort=createdAt:desc` on the lists of the Hono adapter, as on those of `KerangkaServer`, next to `sort=-createdAt`.
+
+### Changed
+
+- **The MCP tools of the Hono adapter work.** It listed them and answered each call with a 404, so an assistant could do
+  nothing. A tool now does what the route for the same thing does: it asks for the same permissions, roles, conditions
+  and tenant, stores the change, and sends the events and effects. Who calls is the principal of the request, as
+  everywhere in this adapter; no argument names a role or a tenant. A refusal is in the result, with `isError`, as from
+  `KerangkaServer`. The older form `Entity.operation` still runs on the record in the call and stores nothing.
+- An action that fails over the Hono adapter says why in `detail`, such as the field that is wrong. It repeated the code.
+
+### Fixed
+
+- The tool `list_<entity>` of `KerangkaServer` lists in the order that `sort` names. It ignored it.
+
 ## [0.5.1] - 2026-12-24
 
 Four fixes to the MCP tools of `KerangkaServer`: delete works, an action gets its input, a name may hold an underscore,

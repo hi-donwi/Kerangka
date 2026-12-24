@@ -7,6 +7,7 @@ import {
   generateOpenAPI,
   generateGraphQL,
   generateMcpTools,
+  mcpToolTargets,
   generateUIDL,
   UIDLGenerator,
   OPERATIONAL_ROUTES,
@@ -16,6 +17,30 @@ import type { UIDLNode } from "../src/projections/uidl.js";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const invoicingPath = path.resolve(__dirname, "../../../examples/invoicing.kerangka.json");
 const invoicingSource = fs.readFileSync(invoicingPath, "utf-8");
+
+it("each MCP tool that is listed says what it does, and to which entity", () => {
+  const actions = { do_it: { do: [{ set: { note: "'done'" } }] } };
+  const kir = compile({
+    kerangka: "0.1",
+    app: "shop",
+    entities: {
+      Order: { fields: { id: "string!", note: "string" }, actions: { ...actions, line_do_it: actions.do_it } },
+      Order_Line: {
+        fields: { id: "string!", note: "string", state: "enum(kept, sent)! = kept" },
+        workflow: { field: "state", initial: "kept", transitions: { send_out: { from: "kept", to: "sent" } } },
+        actions: { undo_it: actions.do_it },
+      },
+      Address: { embedded: true, fields: { street: "string" } },
+    },
+  } as never);
+  const targets = mcpToolTargets(kir);
+  expect([...targets.keys()].sort()).toEqual(generateMcpTools(kir).map(({ name }) => name).sort());
+  expect(targets.get("list_order_line")).toEqual({ operation: "list", entityName: "Order_Line" });
+  expect(targets.get("action_order_line_do_it")).toEqual({ operation: "action", entityName: "Order", actionName: "line_do_it" });
+  expect(targets.get("action_order_line_undo_it")).toEqual({ operation: "action", entityName: "Order_Line", actionName: "undo_it" });
+  expect(targets.get("transition_order_line_send_out")).toEqual({ operation: "transition", entityName: "Order_Line", actionName: "send_out" });
+  expect(targets.get("list_address")).toBeUndefined();
+});
 
 it("a create is described with the inputs of the create action that the model declares", () => {
   const kir = compile({

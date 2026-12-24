@@ -18,6 +18,56 @@ export interface McpToolDefinition {
   };
 }
 
+/** One type for each operation, so that a check of `operation` narrows the type. */
+type ToolFor<Operation extends string> = Operation extends unknown ? { operation: Operation; entityName: string } : never;
+
+/** What a tool does, and to which entity. */
+export type McpToolTarget =
+  | ToolFor<"list" | "get" | "create" | "update" | "delete">
+  | (ToolFor<"action" | "transition"> & { actionName: string });
+
+/**
+ * What each tool that `McpGenerator` lists does, by the name of the tool. A name is not taken apart:
+ * both an entity and an action may hold an underscore, so `action_order_mark_paid` alone does not
+ * say where the one ends. Of two tools with one name, the first that is listed counts.
+ */
+export function mcpToolTargets(kir: KIRDocument): ReadonlyMap<string, McpToolTarget> {
+  const targets = new Map<string, McpToolTarget>();
+  const add = (tool: string, target: McpToolTarget) => {
+    if (!targets.has(tool)) targets.set(tool, target);
+  };
+  for (const [entityName, entity] of Object.entries(kir.entities || {})) {
+    if (entity.embedded) continue;
+    const lower = entityName.toLowerCase();
+    for (const operation of ["list", "get", "create", "update", "delete"] as const) {
+      add(`${operation}_${lower}`, { operation, entityName });
+    }
+    for (const actionName of Object.keys(entity.workflow?.transitions ?? {})) {
+      add(`transition_${lower}_${actionName}`, { operation: "transition", entityName, actionName });
+    }
+    for (const actionName of Object.keys(entity.actions ?? {})) {
+      add(`action_${lower}_${actionName}`, { operation: "action", entityName, actionName });
+    }
+  }
+  return targets;
+}
+
+/**
+ * The input of the action that a tool runs. The tool describes it as `input`; a call may also name
+ * the fields beside `id`, and there `input` can be a field that the action itself declares.
+ * `beside` is the arguments of the call without the `id` and without what the host reads for itself.
+ */
+export function mcpActionInput(
+  kir: KIRDocument,
+  { entityName, actionName }: { entityName: string; actionName: string },
+  beside: Record<string, unknown>
+): Record<string, unknown> {
+  const { input: given, ...fields } = beside;
+  if (typeof given !== "object" || given === null || Array.isArray(given)) return beside;
+  const own = Object.hasOwn(kir.entities[entityName]?.actions?.[actionName]?.input ?? {}, "input");
+  return own && !Object.hasOwn(given, "input") ? beside : { ...fields, ...given };
+}
+
 export class McpGenerator {
   static generate(kir: KIRDocument): McpToolDefinition[] {
     const tools: McpToolDefinition[] = [];

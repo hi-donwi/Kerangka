@@ -106,7 +106,7 @@ describe.each(Object.keys(stores))("the MCP tools over %s", (kind) => {
     expect(await call("transition_ticket_item_send_back", { id: "i-1" })).toMatchObject({ isError: false });
     expect(await store.get("Ticket_Item", "i-1")).toMatchObject({ qty: 3, state: "sent_back" });
     expect(await call("action_ticket_item_lose", { id: "i-1" })).toMatchObject({ isError: true });
-    expect((await call("action_nothing_at_all", { id: "i-1" })).text).toContain("Unknown entity");
+    expect((await call("action_nothing_at_all", { id: "i-1" })).text).toContain("not recognized");
   });
 
   it("pass the input of an action as the tool describes it, and beside the id", async () => {
@@ -125,6 +125,17 @@ describe.each(Object.keys(stores))("the MCP tools over %s", (kind) => {
       expect((await call("action_ticket_item_quote", { id: "i-1", ...args })).isError).toBe(false);
       expect((await store.get<Body>("Ticket_Item", "i-1"))!.note).toBe(text);
     }
+  });
+
+  it("list in the order that the tool describes", async () => {
+    const { store, call } = await setup();
+    for (const [id, visits] of [["a", 2], ["b", 3], ["c", 1]]) {
+      await store.create("Ticket", { id, title: "Lamp", visits, status: "open" });
+    }
+    const list = async (args: Body) => (JSON.parse((await call("list_ticket", args)).text) as Body[]).map(({ id }) => id);
+    expect(await list({ sort: "visits:desc" })).toEqual(["b", "a", "c"]);
+    expect(await list({ sort: "visits:asc", limit: 2 })).toEqual(["c", "a"]);
+    expect((await call("list_ticket", { sort: "nope:asc" })).text).toContain("'nope' is not a field");
   });
 
   it("delete a record", async () => {

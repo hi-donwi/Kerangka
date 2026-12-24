@@ -377,6 +377,10 @@ describe("Hono HTTP Adapter (@kerangka/adapter-hono)", () => {
     const descJson = await desc.json();
     const prioritiesDesc = descJson.items.map((t: { priority: string }) => t.priority);
     expect(prioritiesDesc).toEqual([...prioritiesAsc].reverse());
+
+    // The Node server and the MCP tools write the direction behind the field.
+    expect(await (await app.request("/api/todo?sort=priority:desc")).json()).toEqual(descJson);
+    expect((await app.request("/api/todo?sort=priority:up")).status).toBe(400);
   });
 
   it("paginates collections with an opaque nextCursor", async () => {
