@@ -98,3 +98,45 @@ describe("createdRecords", () => {
     expect(created({ id: "i" })).toMatchObject({ ok: false, code: "TENANT_REQUIRED" });
   });
 });
+
+describe("deletesRecord", () => {
+  const model = (action: object | undefined, workflow?: object) =>
+    loadEngine(
+      compile({
+        kerangka: "0.1",
+        app: "drafts",
+        entities: {
+          Draft: { fields: { id: "string!", state: "enum(open, gone)! = open", tags: "list<string> = []" }, workflow, actions: { ...(action && { delete: action }), drop: {} } },
+        },
+        events: { Gone: {} },
+      } as never)
+    );
+  const move = { field: "state", initial: "open", transitions: { retire: { from: "open", to: "gone" } } };
+
+  it.each<[string, object]>([
+    ["a guard alone", { when: "state == 'open'" }],
+    ["what it emits", { do: [{ emit: "Gone" }] }],
+    ["a refusal", { do: [{ if: "state == 'gone'", then: [{ fail: { code: "GONE", message: "It is gone." } }] }] }],
+  ])("is so for a delete with %s", (_, action) => {
+    expect(model(action).deletesRecord("Draft", "delete")).toBe(true);
+    expect(model(action).deletesRecord("Draft", "drop")).toBe(false);
+  });
+
+  it.each<[string, object, object?]>([
+    ["a short run", { run: { state: "'gone'" } }],
+    ["a set", { do: [{ set: { state: "'gone'" } }] }],
+    ["an append", { do: [{ append: { tags: "'gone'" } }] }],
+    ["a remove", { do: [{ remove: { tags: "'open'" } }] }],
+    ["a transition", { do: [{ transition: "retire" }] }, move],
+    ["a set in a branch", { do: [{ if: "state == 'open'", then: [{ emit: "Gone" }], else: [{ set: { state: "'gone'" } }] }] }],
+  ])("is not so for a delete that changes its record by %s", (_, action, workflow) => {
+    expect(model(action, workflow).deletesRecord("Draft", "delete")).toBe(false);
+  });
+
+  it("is not so without an action of that name, or for a transition", () => {
+    expect(model(undefined).deletesRecord("Draft", "delete")).toBe(false);
+    expect(model(undefined).deletesRecord("Nothing", "delete")).toBe(false);
+    const both = { ...move, transitions: { ...move.transitions, delete: { from: "open", to: "gone" } } };
+    expect(model({ when: "true" }, both).deletesRecord("Draft", "delete")).toBe(false);
+  });
+});

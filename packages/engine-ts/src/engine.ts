@@ -95,6 +95,23 @@ const MAX_STATEMENT_DEPTH = 8;
 /** The operations every entity has. An action of the same name is that operation, as the model wants it. */
 const BUILT_IN_WRITES: ReadonlySet<string> = new Set(["create", "update", "delete"]);
 
+/** The statements that change the record they run on. */
+const OWN_WRITES = ["set", "append", "remove", "transition"];
+
+/** Whether statements, or those inside them, change the record they run on. */
+function changesOwnRecord(statements: unknown): boolean {
+  return (
+    Array.isArray(statements) &&
+    statements.some(
+      (statement) =>
+        isPlainRecord(statement) &&
+        (OWN_WRITES.some((verb) => statement[verb] !== undefined) ||
+          changesOwnRecord(statement.then) ||
+          changesOwnRecord(statement.else)),
+    )
+  );
+}
+
 interface StatementContext {
   entityName: string;
   opName: string;
@@ -2046,6 +2063,21 @@ export class Engine {
   ): CanResult {
     if (this.ir.entities?.[entityName]?.actions?.[operation] === undefined) return { allowed: true };
     return this.can(entityName, operation, record, input, actor);
+  }
+
+  /**
+   * Whether a host deletes the record after a run of this action, and stores no change of it.
+   *
+   * An action called `delete` is the delete of its entity (ADR-0064), so ask `canOperate` too before
+   * you run it. One that changes the record itself is the model's own way to retire a record, such as
+   * a mark on it, and leaves it where it is.
+   */
+  deletesRecord(entityName: string, actionName: string): boolean {
+    if (actionName !== "delete") return false;
+    const { actions, workflow } = this.ir.entities?.[entityName] ?? {};
+    const action = actions?.delete;
+    if (action === undefined || workflow?.transitions?.delete !== undefined) return false;
+    return Object.keys(action.run ?? {}).length === 0 && !changesOwnRecord(action.do ?? action.then);
   }
 
   /**

@@ -19,9 +19,14 @@ All notable changes to this project are documented here. The format follows
 
 - `expectedVersion` in the `delete` of a `StorePort`, as in its `update`. The three stores of Kerangka check it. A store
   of your own that ignores it works as before; the certification kit in `@kerangka/ports/test-kits` asks for it.
+- `Engine.deletesRecord` tells a host whether a run of an action deletes its record.
 
 ### Changed
 
+- **An action called `delete` deletes the record.** Asked for by its name, at `/actions/delete`, by its MCP tool, by a
+  timer, a schedule or a policy, it answered with success and the record stayed. So a schedule that runs `Draft.delete`
+  deleted nothing where the model gives that `delete` a guard. The caller needs `permissions.delete` for it, as for
+  `DELETE`. An action whose statements change the record itself, such as one that marks it, leaves it there as before.
 - `can`, `plan` and `run` of the TypeScript engine tell the input, the actor and the options by their place. An actor may
   still stand alone after the record, as in `can("Invoice.send", record, actor)`. With anything after it, such as the
   time, the input comes first: `run("Invoice.send", record, {}, actor, { now })`.
