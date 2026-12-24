@@ -6,11 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-24
+
+The forms that Kerangka writes can be sent, in new React and Flutter projects, and the figures of a dashboard fit a
+phone. Nothing changes for a model, a server or a database. A project on `^0.3.0` does not take this version by itself:
+raise it there. For the forms of an existing project, see the entries below.
+
 ### Added
 
-- A form that `kerangka uidl` or `kerangka scaffold` writes has a Save button, so on React its fields can be sent. The
-  button submits the form, which hands `<entity>.save` to your `commandHandler`, and so does the Enter key. It rests
-  while that runs, and the outcome is in `state.mutation`, as for a transition. A form in which nothing can be changed has none.
+- A form that `kerangka uidl` or `kerangka scaffold` writes has a Save button, so its fields can be sent. The button
+  submits the form, which hands `<entity>.save` to your `commandHandler`, or on Flutter to `onCommand`, and so does the
+  Enter key. It rests while that runs, and the outcome is in `state.mutation`, as for a transition. A form in which nothing can be changed has none.
   In an existing project, write the screens again. If an overlay of yours adds such a button, take it out, or
   change this one: its id is that of the view with `-save` behind it.
 
