@@ -611,6 +611,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     const change =
       refuseUnscopedWrite(c, entityName) ?? (await changeRecord(c, entityName, id, operation, actionName, input));
     if (change instanceof Response) return change;
+    if (operation === "action" && engine.deletesRecord(entityName, actionName)) return `Deleted ${entityName} '${id}'.`;
     const what = operation === "action" ? "Action" : "Transition";
     return `${what} '${actionName}' executed successfully on ${entityName} ${id}.\nNew State:\n${text(change.record)}`;
   }
@@ -1274,6 +1275,12 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
       const existing = await store.get<Record<string, unknown>>(entityName, id, { tenantId });
       if (!existing) return sendProblem(c, 404, "NOT_FOUND", `${entityName} with id '${id}' not found`);
 
+      const deletes = kind === "action" && engine.deletesRecord(entityName, name);
+      if (deletes) {
+        const permitted = engine.canOperate(entityName, "delete", actor, existing);
+        if (!permitted.allowed) return sendProblem(c, 403, permitted.code ?? "PERMISSION_DENIED", permitted.reason);
+      }
+
       // Permission and guard check
       const can = engine.can(entityName, name, existing, input, actor);
       if (!can.allowed) {
@@ -1302,12 +1309,12 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
       // Persist mutation
       const scoped = scopeRecord(c, entityName, result.record);
       if (scoped instanceof Response) return scoped;
-      const record = await storeRun(c, result.effects, (tx) =>
-        tx.update<Record<string, unknown>>(entityName, id, scoped, {
-          ...writtenBy(c),
-          expectedVersion: versionRead(existing),
-        })
-      );
+      const options = { ...writtenBy(c), expectedVersion: versionRead(existing) };
+      const record = await storeRun(c, result.effects, async (tx) => {
+        if (!deletes) return tx.update<Record<string, unknown>>(entityName, id, scoped, options);
+        await tx.delete(entityName, id, options);
+        return existing;
+      });
       return record instanceof Response ? record : { result, record };
     });
     if (change instanceof Response) return change;

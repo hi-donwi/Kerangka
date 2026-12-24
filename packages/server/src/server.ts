@@ -872,6 +872,8 @@ export class KerangkaServer {
           // An action is run with the body as its input. As a transition it would be run without one.
           const { workflow, actions } = this.kir.entities[entityName] ?? {};
           const isAction = actions?.[actionName] !== undefined && workflow?.transitions?.[actionName] === undefined;
+          const deletes = this.engine.deletesRecord(entityName, actionName);
+          if (deletes && !this.authorize(res, entityName, "delete", actionActor, existing)) return;
           const result = isAction
             ? this.engine.executeAction(entityName, existing, actionName, body, actionActor)
             : this.engine.transition(entityName, existing, actionName, actionActor);
@@ -893,13 +895,7 @@ export class KerangkaServer {
             return;
           }
 
-          const stored = await this.storeRun(result, { ...actionActor, tenantId }, () =>
-            this.store.update<Record<string, unknown>>(entityName, id, result.record || existing, {
-              tenantId,
-              actor: actionActor?.id ? { id: actionActor.id } : undefined,
-              expectedVersion: versionRead(existing),
-            })
-          );
+          const stored = await this.storeChange(entityName, id, actionName, existing, result, { ...actionActor, tenantId });
           return { existing, result, stored };
         });
         if (!change) return;
@@ -933,11 +929,7 @@ export class KerangkaServer {
         };
         if (effectsFailed.length > 0) resPayload.effectsFailed = effectsFailed;
 
-        this.broadcastChange(
-          entityName,
-          { operation: "action", id, action: actionName, version: versionRead(stored), tenantId },
-          [existing, stored]
-        );
+        this.broadcastRun(entityName, id, actionName, existing, stored, tenantId);
         return { status: 200, body: resPayload };
       }
     }
@@ -1122,19 +1114,14 @@ export class KerangkaServer {
     const { item, result, record } = await this.writes.run(entityName, id, tenantId, async () => {
       const item = await this.store.get<Record<string, unknown>>(entityName, id, { tenantId });
       if (!item) throw new RefusedError(`${entityName} with id '${id}' not found.`);
+      if (this.engine.deletesRecord(entityName, action)) this.mcpRequire(this.permit(entityName, "delete", actor, item));
       const result = decide(item);
       if (!result.ok) return { item, result };
-      const record = await this.storeRun(result, actor, () =>
-        this.store.update<Record<string, unknown>>(entityName, id, result.record || item, {
-          ...this.writtenBy(actor),
-          expectedVersion: versionRead(item),
-        })
-      );
-      return { item, result, record };
+      return { item, result, record: await this.storeChange(entityName, id, action, item, result, actor) };
     });
     if (!record) return { result, undelivered: [] };
     const undelivered = await this.runWithDelivery(entityName, id, result.events, result.effects, tenantId);
-    this.broadcastChange(entityName, { operation: "action", id, action, version: versionRead(record), tenantId }, [item, record]);
+    this.broadcastRun(entityName, id, action, item, record, tenantId);
     return { result, record, undelivered };
   }
 
@@ -1303,11 +1290,10 @@ export class KerangkaServer {
             {
               type: "text",
               text:
-                `Action '${actionName}' executed successfully on ${entityName} ${args.id}.\nNew State:\n${JSON.stringify(
-                  record,
-                  null,
-                  2
-                )}` + notDelivered(undelivered),
+                (this.engine.deletesRecord(entityName, actionName)
+                  ? `Deleted ${entityName} '${args.id}'.`
+                  : `Action '${actionName}' executed successfully on ${entityName} ${args.id}.\nNew State:\n${JSON.stringify(record, null, 2)}`) +
+                notDelivered(undelivered),
             },
           ],
         };
@@ -2044,6 +2030,43 @@ export class KerangkaServer {
   }
 
   /**
+   * Stores what an action or a transition made of `record`, which was read for it, and answers with
+   * the record after it. The `delete` of the model removes the record; the answer is the one that was.
+   */
+  private storeChange(
+    entityName: string,
+    id: string,
+    action: string,
+    record: Record<string, unknown>,
+    result: ExecutionResult,
+    actor: ActorContext | undefined,
+    depth?: number
+  ): Promise<Record<string, unknown>> {
+    const options = { ...this.writtenBy(actor), expectedVersion: versionRead(record) };
+    const write = async () => {
+      if (!this.engine.deletesRecord(entityName, action)) {
+        return this.store.update<Record<string, unknown>>(entityName, id, result.record ?? record, options);
+      }
+      await this.store.delete(entityName, id, options);
+      return record;
+    };
+    return this.storeRun(result, actor, write, depth);
+  }
+
+  /** Tells who watches what `storeChange` did. */
+  private broadcastRun(
+    entityName: string,
+    id: string,
+    action: string,
+    before: Record<string, unknown>,
+    after: Record<string, unknown>,
+    tenantId: string | undefined
+  ): void {
+    if (this.engine.deletesRecord(entityName, action)) this.broadcastChange(entityName, { operation: "delete", id, tenantId }, [before]);
+    else this.broadcastChange(entityName, { operation: "action", id, action, version: versionRead(after), tenantId }, [before, after]);
+  }
+
+  /**
    * Stores what a run changed, and with it the records its `create` statements made (ADR-0064) and
    * the jobs for the policies its events set off (ADR-0063). They are one transaction where the
    * scheduler keeps its jobs in the store: a change is not stored without the rest, and nothing
@@ -2149,28 +2172,15 @@ export class KerangkaServer {
     const change = await this.writes.run(entityName, id, tenantId, async () => {
       const record = await read();
       if (!record) return "There is no such record.";
+      if (this.engine.deletesRecord(entityName, operation)) this.mcpRequire(this.permit(entityName, "delete", actor, record));
       const result = this.engine.run(entityName, operation, record, input, actor);
       if (!result.ok) return refusalOf(result);
-      const stored = await this.storeRun(
-        result,
-        actor,
-        () =>
-          this.store.update<Record<string, unknown>>(entityName, id, result.record ?? record, {
-            ...this.writtenBy(actor),
-            expectedVersion: versionRead(record),
-          }),
-        depth
-      );
-      return { record, result, stored };
+      return { record, result, stored: await this.storeChange(entityName, id, operation, record, result, actor, depth) };
     });
     if (typeof change === "string") return change;
     const { record, result, stored } = change;
     await this.runWithDelivery(entityName, id, result.events, result.effects, tenantId);
-    this.broadcastChange(
-      entityName,
-      { operation: "action", id, action: operation, version: versionRead(stored), tenantId },
-      [record, stored]
-    );
+    this.broadcastRun(entityName, id, operation, record, stored, tenantId);
     return undefined;
   }
 }

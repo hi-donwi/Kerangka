@@ -31,7 +31,10 @@ field is for the statements only, and OpenAPI, the MCP tool and GraphQL describe
 
 **3. `PUT` and `DELETE` hold the guard of a declared `update` and `delete`.** `Engine.canChange` answers it. Their
 statements run where the action itself is asked for, as before: a `PUT` says what to store, and a statement that set
-something else would contradict it.
+something else would contradict it. The `delete` asked for by its name, by a route, a tool, a timer, a schedule or a
+policy, runs whole and then deletes the record, if `permissions.delete` lets the caller. One whose statements change the
+record itself is the model's own way to retire it, such as a mark, and the record stays. `Engine.deletesRecord` tells
+the two apart.
 
 **4. What a `create` statement makes is stored with the change of the run, in one transaction.** A record that is refused
 takes the change with it. `Engine.createdRecords` names the records to store.
@@ -51,6 +54,8 @@ whose action has a guard, statements or events, and to an update or a delete who
 - A model with such an action gets stricter. A caller that was let in by `permissions` alone, or by their absence, needs
   a role of the action too, and a policy that runs one needs `system` in `permissions.create`, where there are any.
 - `POST` answers with what the statements of the action made of the input.
+- A run of a `delete` that changes nothing of its record answers with the record as it was, and it is gone. Before, it
+  answered with success and the record stayed, also for a schedule that was there to delete it.
 - An action with a `create` statement can answer 409 or 422 where it answered 200 and stored nothing.
 - Whoever watches an entity is told of a record that an action made of it.
 - `kerangka verify` and Studio read the roles, so a form for a role that may not send it is pointed out.
