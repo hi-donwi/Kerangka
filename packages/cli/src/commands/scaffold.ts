@@ -22,8 +22,10 @@ export type FrontendStack = "react" | "flutter";
 export type DatabaseDialect = "sqlite" | "postgres";
 
 /** Kept equal to what this repository uses itself; `scaffold-stacks.test.ts` checks that. */
-const UIDL_RUNTIME_RANGE = "^0.4.0";
+const UIDL_RUNTIME_RANGE = "^0.4.1";
 const HONO_RANGE = "^4.13.26";
+/** Nothing in this repository depends on it, so raise it here and in `examples/polyglot` together. */
+const UIDL_FLUTTER_RANGE = "^0.6.0";
 
 export interface ScaffoldOptions {
   name?: string;
@@ -384,7 +386,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  uidl_flutter: ^0.3.0
+  uidl_flutter: ${UIDL_FLUTTER_RANGE}
 
 flutter:
   assets:
@@ -428,11 +430,14 @@ class PolyglotApp extends StatelessWidget {
       ),
       home: Scaffold(
         body: SafeArea(
-          child: UidlRenderer(
-            document: screen,
-            // No records yet: return those of your backend here. \`onNavigate\` is told when a button
-            // leads to another screen, and \`onCommand\` when a form is saved.
-            onQuery: (target, params) async => const [],
+          // A screen can be higher than the window.
+          child: SingleChildScrollView(
+            child: UidlRenderer(
+              document: screen,
+              // No records yet: return those of your backend here. \`onNavigate\` is told when a
+              // button leads to another screen, and \`onCommand\` when a form is saved.
+              onQuery: (target, params) async => const [],
+            ),
           ),
         ),
       ),

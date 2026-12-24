@@ -55,6 +55,9 @@ function expectInstallable(dir: string): Record<string, string> {
   return declared;
 }
 
+/** The versions of `uidl_flutter` that a Flutter frontend asks for. */
+const flutterRange = (dir: string) => captured(read(dir, "pubspec.yaml"), /^ {2}uidl_flutter: (\^\d+\.\d+\.\d+)$/m);
+
 const runtimeRange = json(repo, "packages/uidl-projector/package.json").dependencies["uidl-runtime"];
 
 describe("a scaffolded project", () => {
@@ -83,8 +86,13 @@ describe("a scaffolded project", () => {
     expect(scaffoldCommand("my-flutter-app", { output: flutter, frontend: "flutter" })).toBe(true);
     const name = captured(read(flutter, "frontend/pubspec.yaml"), /^name: (.*)$/m);
     expect(name).toMatch(/^[a-z][a-z0-9_]*$/);
+    expect(flutterRange(path.join(flutter, "frontend"))).toBe(
+      flutterRange(path.join(repo, "examples/polyglot/frontend-flutter"))
+    );
     const main = read(flutter, "frontend/lib/main.dart");
     expect(main).toContain("UidlRenderer(");
+    // A form can be higher than the window of a phone.
+    expect(main).toContain("child: SingleChildScrollView(");
     const asset = captured(main, /'(screens\/[^']+)'/);
     expect(fs.existsSync(path.join(flutter, "frontend", asset))).toBe(true);
   });
@@ -110,6 +118,8 @@ describe("the polyglot example", () => {
   });
 
   it("renders its Flutter frontend with the widget uidl_flutter has", () => {
-    expect(read(repo, "examples/polyglot/frontend-flutter/lib/main.dart")).toContain("UidlRenderer(");
+    const main = read(repo, "examples/polyglot/frontend-flutter/lib/main.dart");
+    expect(main).toContain("UidlRenderer(");
+    expect(main).toContain("child: SingleChildScrollView(");
   });
 });
