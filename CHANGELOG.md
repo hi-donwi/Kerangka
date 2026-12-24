@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-24
+
+A security release for code that calls the TypeScript engine itself. **Upgrade if your code calls `run`, `plan` or `can`
+with input from outside.** Before you do, look for calls with an actor alone after the record, as "Changed" says. An
+application that runs on `KerangkaServer` or the Hono adapter and does not call the engine itself behaves as with 0.7.0.
+Nothing changes for a model or a database. A project on `^0.7.0` does not take this version by itself: raise it there.
+
 ### Security
 
 - **An input that stands alone after the record names no caller either.** The TypeScript engine let an actor stand there,
