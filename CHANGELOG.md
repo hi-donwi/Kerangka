@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-25
+
+In the app page a refused action looked as if it had worked; now it looks refused. New Flutter projects start on the
+current runtime. Nothing changes for a model, a server or a database. A project on `^0.8.0` takes this version with its
+next update.
+
 ### Changed
 
 - A new Flutter frontend of `kerangka scaffold`, and that of the polyglot example, asks for `uidl_flutter` `^0.7.0`. It
