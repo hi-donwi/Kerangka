@@ -66,3 +66,4 @@ This directory records all significant architectural, semantic, and structural d
 | [0060](0060-a-model-declares-the-indexes-of-its-lists.md) | A Model Declares the Indexes of Its Lists | Accepted | 2026-12-23 |
 | [0061](0061-every-server-plans-the-schedules-of-its-model.md) | Every Server Plans the Schedules of Its Model | Accepted | 2026-12-23 |
 | [0062](0062-a-value-is-unique-within-its-tenant.md) | A Value Is Unique within Its Tenant | Accepted | 2026-12-23 |
+| [0063](0063-a-policy-reacts-through-the-job-queue.md) | A Policy Reacts through the Job Queue | Accepted | 2026-12-24 |

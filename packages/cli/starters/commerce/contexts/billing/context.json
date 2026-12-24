@@ -5,7 +5,7 @@
     "Invoice": {
       "fields": {
         "invoiceNumber": "string! unique",
-        "orderId": "uuid!",
+        "orderId": "string!",
         "status": "enum(draft, issued, paid) = draft"
       },
       "actions": {

@@ -17,6 +17,27 @@ Each transition has `from`, `to`, `roles`, and an optional `when` guard:
 The engine checks the role against the record, evaluates the guard, and only then
 applies the state change. A refused transition returns `ok: false` with a diagnostic.
 
+## Events and policies
+
+A transition or an action can `emit` an event, and a policy says what happens then. Here, an order that is placed
+gets an invoice:
+
+```json
+"policies": {
+  "billOrder": {
+    "on": "OrderPlaced",
+    "when": "event.data.amount > 0",
+    "run": "Invoice.create",
+    "with": { "orderId": "event.data.orderId", "amountDue": "event.data.amount" }
+  }
+}
+```
+
+A policy that changes a record names it with `target`, such as `"target": "event.data.orderId"`.
+`kerangka serve` and `kerangka dev` run each reaction once, about a second later, as the actor `system`. A
+`KerangkaServer` of your own does so with `enableSchedulerRunner: true`. A reaction that the model refuses is
+in the log.
+
 ## Decision tables
 
 A decision table maps inputs to outcomes. Effective-dated versions (`validFrom`/`validTo`)

@@ -6,6 +6,24 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **The server runs the `policies` of a model** (ADR-0063). An event was emitted and nothing followed: in the `commerce`
+  example an order was placed, and no invoice was made. Now the reaction is stored with the change that emitted the
+  event, runs once on however many servers, and is tried again after a failure. It runs as `system`, in the tenant
+  of the event. `kerangka serve` and `kerangka dev` do it, and a `KerangkaServer` of your own with
+  `enableSchedulerRunner: true`.
+- `enablePolicies` on `KerangkaServer`, for a host that divides the work: `true` on a server that leaves the jobs to
+  another one with the same store, `false` where your own code reacts to the events. **If it does so today, set
+  `false` before you start the new version**, or each event is answered twice.
+- `kerangka verify` warns with `POLICY_NO_TARGET` about a policy that names no record to run on.
+
+### Fixed
+
+- A schedule that runs a `create` which the model declares makes the record. It did nothing.
+- In the `commerce` example and starter `orderId` is a text, as the key of an order is. It was a `uuid`, so the
+  invoice of an order could not be stored.
+
 ## [0.4.0] - 2026-12-24
 
 The forms that Kerangka writes can be sent, in new React and Flutter projects, and the figures of a dashboard fit a

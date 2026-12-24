@@ -15,7 +15,7 @@
     "Invoice": {
       "fields": {
         "invoiceNumber": "string! unique",
-        "orderId": "uuid!",
+        "orderId": "string!",
         "customerId": "uuid!",
         "amountDue": "decimal(12,2)!",
         "status": "enum(issued, paid, cancelled) = issued",
@@ -69,8 +69,8 @@
   },
   "events": {
     "InvoicePaid": {
-      "invoiceId": "uuid!",
-      "orderId": "uuid!"
+      "invoiceId": "string!",
+      "orderId": "string!"
     }
   }
 }

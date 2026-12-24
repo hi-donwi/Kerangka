@@ -9,7 +9,7 @@
   "entities": {
     "StockReservation": {
       "fields": {
-        "orderId": "uuid!",
+        "orderId": "string!",
         "status": "enum(active, fulfilled, cancelled) = active",
         "reservedAt": "datetime"
       },

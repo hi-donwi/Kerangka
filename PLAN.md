@@ -1019,14 +1019,18 @@ structure, so nobody has to remember it.
 {
   "policies": {
     "markOrderPaid": {
-      "on": "billing:InvoicePaid",
+      "on": "billing.InvoicePaid",
       "run": "Order.markPaid",
       "target": "event.order",
-      "input": { "paidAmount": "event.amount" }
+      "with": { "paidAmount": "event.amount" }
     }
   }
 }
 ```
+
+`target` is the key of the record the operation runs on. `create` needs none: `with` holds the fields of the new
+record. The server stores a reaction as a job together with the change that emitted the event, and runs it once, as
+`system` and in the tenant of the event (ADR-0063).
 
 ### 7.4 Boundaries the compiler enforces
 
