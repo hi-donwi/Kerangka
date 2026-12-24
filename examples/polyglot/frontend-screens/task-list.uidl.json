@@ -91,7 +91,10 @@
             "type": "TextField",
             "props": {
               "label": "Search",
-              "placeholder": "Search records"
+              "placeholder": "Search records",
+              "value": {
+                "$bind": "state.search"
+              }
             },
             "events": {
               "onChange": [

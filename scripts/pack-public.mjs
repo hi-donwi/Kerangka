@@ -46,7 +46,27 @@ function toImportPath(from, target) {
   return path.startsWith(".") ? path : "./" + path;
 }
 
+// The app page and Studio are built from what is installed here, while the libraries of the package come
+// from the lock. An installation behind the lock would ship pages with another runtime than the server's.
+function assertInstalledAsLocked() {
+  const { packages } = JSON.parse(readFileSync(join(root, "package-lock.json"), "utf8"));
+  const behind = [];
+  for (const [path, locked] of Object.entries(packages)) {
+    if (!path.includes("node_modules/") || locked.link) continue;
+    let installed;
+    try {
+      installed = JSON.parse(readFileSync(join(root, path, "package.json"), "utf8")).version;
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+      if (locked.optional || locked.peer) continue;
+    }
+    if (installed !== locked.version) behind.push(`${path}: ${installed ?? "missing"}, locked ${locked.version}`);
+  }
+  assert.deepEqual(behind, [], "Run `npm ci` and build again: the installed packages are not the locked ones");
+}
+
 try {
+  assertInstalledAsLocked();
   const manifest = JSON.parse(readFileSync(join(cli.dir, "package.json"), "utf8"));
   delete manifest.scripts;
   manifest.description = "Kerangka model compiler, runtime SDKs, and CLI";

@@ -127,7 +127,7 @@ absolute host paths, or stack traces.
 The Frontend canvas embeds the preview in its Preview mode, one screen at a time, and this
 boundary applies there. The browser tests in `apps/studio/e2e/preview.spec.ts` exercise it.
 
-The real pinned `uidl-runtime@0.3.0` renderer runs in an opaque frame with both iframe
+The real pinned `uidl-runtime@0.4.0` renderer runs in an opaque frame with both iframe
 and response sandbox policy. The host uses public DocumentStateStore/DataAdapter seams,
 not a duplicate renderer or fake successful mutation handler. List/form records are
 generated presentation samples, not evaluated business records or permission evidence.
