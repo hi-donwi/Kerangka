@@ -14,10 +14,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
-- The app page and the preview of Studio show the message of an action that failed as a failure: an exclamation mark in
-  red, where it had the green check of a confirmation. A screen reader says it at once. A test that looks for this
-  message by the role `status` needs `alert`. Both pages, the projector, the kitchen sink, the React example and new
-  React projects run on `uidl-runtime` 0.4.2.
+- The app page shows the message of an action that failed as a failure: an exclamation mark in red, where it had the
+  green check of a confirmation. A screen reader says it at once. A test that looks for this message by the role
+  `status` needs `alert`. The app page, Studio, the projector, the kitchen sink, the React example and new React
+  projects run on `uidl-runtime` 0.4.2.
 
 ## [0.8.0] - 2026-12-24
 
