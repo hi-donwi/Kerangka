@@ -1099,26 +1099,35 @@ export class KerangkaServer {
     return { tenantId: actor?.tenantId, actor: actor?.id ? { id: actor.id } : undefined };
   }
 
-  /** Runs an action or a transition for a tool on the record as it is, and stores what it makes of it. */
+  /**
+   * Runs an action or a transition for a tool on the record as it is, and stores what it makes of
+   * it. What the run emits is queued, attempted and settled, and who watches is told, as for a route.
+   */
   private async changeByTool(
     entityName: string,
     id: string,
+    action: string,
     actor: ActorContext | undefined,
     decide: (item: Record<string, unknown>) => ExecutionResult
-  ): Promise<{ result: ExecutionResult; record?: Record<string, unknown> }> {
-    return this.writes.run(entityName, id, actor?.tenantId, async () => {
-      const item = await this.store.get<Record<string, unknown>>(entityName, id, { tenantId: actor?.tenantId });
+  ): Promise<{ result: ExecutionResult; record?: Record<string, unknown>; undelivered: UndeliveredEffect[] }> {
+    const tenantId = actor?.tenantId;
+    const { item, result, record } = await this.writes.run(entityName, id, tenantId, async () => {
+      const item = await this.store.get<Record<string, unknown>>(entityName, id, { tenantId });
       if (!item) throw new RefusedError(`${entityName} with id '${id}' not found.`);
       const result = decide(item);
-      if (!result.ok) return { result };
+      if (!result.ok) return { item, result };
       const record = await this.storeRun(result, actor, () =>
         this.store.update<Record<string, unknown>>(entityName, id, result.record || item, {
           ...this.writtenBy(actor),
           expectedVersion: versionRead(item),
         })
       );
-      return { result, record };
+      return { item, result, record };
     });
+    if (!record) return { result, undelivered: [] };
+    const undelivered = await this.runWithDelivery(entityName, id, result.events, result.effects, tenantId);
+    this.broadcastChange(entityName, { operation: "action", id, action, version: versionRead(record), tenantId }, [item, record]);
+    return { result, record, undelivered };
   }
 
   /**
@@ -1230,9 +1239,11 @@ export class KerangkaServer {
         if (!entityName) throw new RefusedError(`Unknown entity for update tool: ${entityKey}`);
 
         this.mcpRequireTenant(entityName, actor);
-        const updated = await this.writes.run(entityName, args.id, actor?.tenantId, async () => {
-          const existing = await this.store.get<Record<string, unknown>>(entityName, args.id, { tenantId: actor?.tenantId });
-          if (!existing) throw new RefusedError(`${entityName} with id '${args.id}' not found.`);
+        const id = String(args.id);
+        const tenantId = actor?.tenantId;
+        const { existing, updated } = await this.writes.run(entityName, id, tenantId, async () => {
+          const existing = await this.store.get<Record<string, unknown>>(entityName, id, { tenantId });
+          if (!existing) throw new RefusedError(`${entityName} with id '${id}' not found.`);
           this.mcpRequire(this.permit(entityName, "update", actor, existing));
           this.mcpRequire(this.guarded(entityName, "update", actor, existing, args.patch || {}));
 
@@ -1242,19 +1253,41 @@ export class KerangkaServer {
             throw new RefusedError(`INPUT_INVALID: ${validation.errors.map((e) => `${e.field ?? ""} ${e.message}`.trim()).join("; ")}`);
           }
           const updatedWithCompute = this.engine.compute(entityName, merged);
-          return this.store.update(entityName, args.id, updatedWithCompute, {
+          const updated = await this.store.update<Record<string, unknown>>(entityName, id, updatedWithCompute, {
             ...this.writtenBy(actor),
             expectedVersion: versionRead(existing),
           });
+          return { existing, updated };
         });
+        this.broadcastChange(entityName, { operation: "update", id, version: versionRead(updated), tenantId }, [existing, updated]);
         return {
           content: [
             {
               type: "text",
-              text: `Updated ${entityName} '${args.id}':\n${JSON.stringify(updated, null, 2)}`,
+              text: `Updated ${entityName} '${id}':\n${JSON.stringify(updated, null, 2)}`,
             },
           ],
         };
+      }
+
+      if (name.startsWith("delete_")) {
+        const entityKey = name.replace("delete_", "");
+        const entityName = Object.keys(this.kir.entities).find((k) => k.toLowerCase() === entityKey);
+        if (!entityName) throw new RefusedError(`Unknown entity for delete tool: ${entityKey}`);
+
+        this.mcpRequireTenant(entityName, actor);
+        const id = String(args.id);
+        const tenantId = actor?.tenantId;
+        const existing = await this.writes.run(entityName, id, tenantId, async () => {
+          const existing = await this.store.get<Record<string, unknown>>(entityName, id, { tenantId });
+          if (!existing) throw new RefusedError(`${entityName} with id '${id}' not found.`);
+          this.mcpRequire(this.permit(entityName, "delete", actor, existing));
+          this.mcpRequire(this.guarded(entityName, "delete", actor, existing));
+          await this.store.delete(entityName, id, this.writtenBy(actor));
+          return existing;
+        });
+        this.broadcastChange(entityName, { operation: "delete", id, tenantId }, [existing]);
+        return { content: [{ type: "text", text: `Deleted ${entityName} '${id}'.` }] };
       }
 
       if (name.startsWith("action_")) {
@@ -1266,7 +1299,7 @@ export class KerangkaServer {
 
         this.mcpRequireTenant(entityName, actor);
         const { id: _id, roles: _r, actorId: _a, tenantId: _t, ...input } = args;
-        const { result, record } = await this.changeByTool(entityName, args.id, actor, (item) =>
+        const { result, record, undelivered } = await this.changeByTool(entityName, String(args.id), actionName, actor, (item) =>
           this.engine.run(entityName, actionName, item, input, actor)
         );
         if (!result.ok) {
@@ -1275,15 +1308,6 @@ export class KerangkaServer {
             content: [{ type: "text", text: `Action execution failed: ${result.message || result.error}` }],
           };
         }
-        // An action promises what a transition promises: what it emits is queued, and settled.
-        const effectsFailed = await this.runWithDelivery(
-          entityName,
-          String(args.id),
-          result.events,
-          result.effects,
-          actor?.tenantId
-        );
-
         return {
           content: [
             {
@@ -1293,7 +1317,7 @@ export class KerangkaServer {
                   record,
                   null,
                   2
-                )}` + notDelivered(effectsFailed),
+                )}` + notDelivered(undelivered),
             },
           ],
         };
@@ -1313,7 +1337,7 @@ export class KerangkaServer {
         // nothing, which is part of why its events going missing went unnoticed for so long.
         // A call that names no actor holds no role (the dev actor aside); this used to default
         // to admin, so any MCP client could drive any guarded transition.
-        const { result, record } = await this.changeByTool(entityName, args.id, actor, (item) =>
+        const { result, record, undelivered } = await this.changeByTool(entityName, String(args.id), actionName, actor, (item) =>
           this.engine.transition(entityName, item, actionName, actor)
         );
         if (!result.ok) {
@@ -1322,17 +1346,6 @@ export class KerangkaServer {
             content: [{ type: "text", text: `Transition failed: ${result.message || result.error}` }],
           };
         }
-
-        // Queued and settled like the HTTP path. A tool call that emits an event used to
-        // drop it: the effects were dispatched and nothing recorded what the run promised.
-        const effectsFailed = await this.runWithDelivery(
-          entityName,
-          String(args.id),
-          result.events,
-          result.effects,
-          actor?.tenantId
-        );
-
         return {
           content: [
             {
@@ -1342,7 +1355,7 @@ export class KerangkaServer {
                   record,
                   null,
                   2
-                )}` + notDelivered(effectsFailed),
+                )}` + notDelivered(undelivered),
             },
           ],
         };
