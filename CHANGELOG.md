@@ -13,6 +13,10 @@ All notable changes to this project are documented here. The format follows
   model declares, and the tenant. An assistant that you connect can now delete what these let it delete, for good.
 - An update, an action or a transition over MCP reaches the change stream of its entity, so a list that is open in a
   browser shows it, as after a change over REST. Only a create did.
+- An action by MCP tool takes its input as the tool describes it, in `input`. The server looked for the fields beside
+  `id` only, so an assistant that kept to the description ran the action without them. Both ways work now.
+- An action or a transition with an underscore in its name, such as `mark_paid`, runs by MCP tool. The answer was that
+  the entity is unknown.
 
 ## [0.5.0] - 2026-12-24
 
