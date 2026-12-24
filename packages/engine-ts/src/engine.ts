@@ -65,6 +65,30 @@ interface NormalizedArgs {
   options: RunOptions;
 }
 
+const RUN_OPTIONS = new Set<string>(["now", "trace", "eventSource", "idempotencyKey"] satisfies (keyof RunOptions)[]);
+
+/**
+ * The arguments that follow the record: `(input, actor, options)`, or an actor alone.
+ *
+ * The place of an argument says what it is. The input of a request is what its caller wrote, so one
+ * that has `roles` in it names no actor, also where the request has none. Only a call that ends with
+ * an object that has `roles` gives the actor there. Such a call has no input.
+ */
+function afterRecord(rest: unknown[]): Pick<NormalizedArgs, "input" | "actor" | "options"> {
+  const [first, second, third] = rest;
+  const isObject = (value: unknown): value is Record<string, unknown> =>
+    typeof value === "object" && value !== null && !(value instanceof Date);
+  const optionsOf = (value: unknown): RunOptions =>
+    typeof value === "string" || value instanceof Date ? { now: value } : isObject(value) ? value : {};
+
+  if (rest.length === 1 && isObject(first) && "roles" in first) return { input: {}, actor: first, options: {} };
+  const input = isObject(first) ? first : {};
+  // Options may stand where the actor does. An actor that has no roles is still one.
+  const actorGiven = isObject(second) && (rest.length > 2 || !Object.keys(second).every((name) => RUN_OPTIONS.has(name)));
+  if (actorGiven) return { input, actor: second, options: optionsOf(third) };
+  return { input, actor: undefined, options: { ...optionsOf(second), ...optionsOf(third) } };
+}
+
 /** How deep `if` and `transition` statements may nest before the model is refused. */
 const MAX_STATEMENT_DEPTH = 8;
 
@@ -719,99 +743,41 @@ export class Engine {
   }
 
   private normalizeArgs(args: unknown[]): NormalizedArgs {
-    const arg0 = args[0];
-    const arg1 = args[1];
-    const arg2 = args[2];
-    const arg3 = args[3];
-    const arg4 = args[4];
-    const arg5 = args[5];
+    const [first, second, third] = args;
+    const objectOr = (value: unknown) => (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
 
     let entityName = "";
     let opName = "";
     let record: Record<string, unknown> = {};
-    let input: Record<string, unknown> = {};
-    let actor: ActorContext | undefined;
-    let options: RunOptions = {};
+    let rest: unknown[] = [];
 
-    if (typeof arg0 === "string" && typeof arg1 === "string") {
-      // Style 2: ("Invoice", "send", record, input, actor, options)
-      entityName = arg0;
-      opName = arg1;
-      record = (typeof arg2 === "object" && arg2 !== null ? arg2 : {}) as Record<string, unknown>;
-      if (typeof arg3 === "object" && arg3 !== null) {
-        if ("roles" in arg3) {
-          actor = arg3 as ActorContext;
-        } else {
-          input = arg3 as Record<string, unknown>;
-        }
-      }
-      if (typeof arg4 === "object" && arg4 !== null) {
-        if ("roles" in arg4) {
-          actor = arg4 as ActorContext;
-        } else {
-          options = arg4 as RunOptions;
-        }
-      } else if (typeof arg4 === "string" || arg4 instanceof Date) {
-        options = { now: arg4 };
-      }
-      if (typeof arg5 === "object" && arg5 !== null) {
-        options = arg5 as RunOptions;
-      }
-    } else if (typeof arg0 === "string" && typeof arg1 === "object" && typeof arg2 === "string") {
-      // Style 3 (transition/executeAction): ("Invoice", record, "send", actor/input, now)
-      entityName = arg0;
-      record = (arg1 ?? {}) as Record<string, unknown>;
-      opName = arg2;
-      if (typeof arg3 === "object" && arg3 !== null) {
-        if ("roles" in arg3) {
-          actor = arg3 as ActorContext;
-        } else {
-          input = arg3 as Record<string, unknown>;
-        }
-      }
-      if (typeof arg4 === "object" && arg4 !== null) {
-        if ("roles" in arg4) {
-          actor = arg4 as ActorContext;
-        } else {
-          options = arg4 as RunOptions;
-        }
-      } else if (typeof arg4 === "string" || arg4 instanceof Date) {
-        options = { now: arg4 };
-      }
-    } else if (typeof arg0 === "string") {
-      // Style 1: ("Invoice.send", record, input, actor, options)
-      if (arg0.includes(".")) {
-        const parts = arg0.split(".");
+    if (typeof first === "string" && typeof second === "string") {
+      // ("Invoice", "send", record, input, actor, options)
+      entityName = first;
+      opName = second;
+      record = objectOr(third);
+      rest = args.slice(3);
+    } else if (typeof first === "string" && typeof second === "object" && typeof third === "string") {
+      // ("Invoice", record, "send", input, actor, options)
+      entityName = first;
+      record = objectOr(second);
+      opName = third;
+      rest = args.slice(3);
+    } else if (typeof first === "string") {
+      // ("Invoice.send", record, input, actor, options)
+      if (first.includes(".")) {
+        const parts = first.split(".");
         entityName = parts[0]!;
         opName = parts.slice(1).join(".");
       } else {
         entityName = Object.keys(this.ir.entities ?? {})[0] ?? "";
-        opName = arg0;
+        opName = first;
       }
-      record = (typeof arg1 === "object" && arg1 !== null ? arg1 : {}) as Record<string, unknown>;
-      if (typeof arg2 === "object" && arg2 !== null) {
-        if ("roles" in arg2) {
-          actor = arg2 as ActorContext;
-        } else {
-          input = arg2 as Record<string, unknown>;
-        }
-      }
-      if (typeof arg3 === "object" && arg3 !== null) {
-        if ("roles" in arg3) {
-          actor = arg3 as ActorContext;
-        } else {
-          options = arg3 as RunOptions;
-        }
-      } else if (typeof arg3 === "string" || arg3 instanceof Date) {
-        options = { now: arg3 };
-      }
-      if (typeof arg4 === "object" && arg4 !== null) {
-        options = arg4 as RunOptions;
-      } else if (typeof arg4 === "string" || arg4 instanceof Date) {
-        options = { now: arg4 };
-      }
+      record = objectOr(second);
+      rest = args.slice(2);
     }
 
+    const { input, actor, options } = afterRecord(rest);
     return {
       entityName,
       opName,
