@@ -91,9 +91,11 @@ for a timer whose duration is none, whose field holds no date, or that has neith
 A compiler reports each of them that it can see in the model, and a key next to a verb or inside it that
 no engine reads (`UNKNOWN_KEY`), such as a `when` on a `set`.
 
-**A `create` is validated before it is emitted.** The values are resolved with the cell rule,
-the new aggregate is computed, and it must validate; only then does a `persist` effect leave
-the engine. Existing aggregates other than the target change only through events and
+**A `create` is validated before it is emitted.** The values are resolved with the cell rule. An aggregate
+of a tenant that names none gets that of the actor, and a field without a value gets its default; an
+empty value (`null`) is one, and stays. The new aggregate is computed, and it must validate; only then does a
+`persist` effect leave the engine. The effects of a run end with its own record, so every `persist`
+before that one is a new aggregate, and the host stores them all or none. Existing aggregates other than the target change only through events and
 policies (§7.4).
 
 **A `transition` statement** moves the same record through another transition of its own

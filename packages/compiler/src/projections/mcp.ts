@@ -6,6 +6,7 @@
  */
 
 import { FieldDefinition, KIRDocument } from "../types.js";
+import { createInputs } from "./create-inputs.js";
 
 export interface McpToolDefinition {
   name: string;
@@ -69,13 +70,16 @@ export class McpGenerator {
         }
       });
 
-      // 3. Create tool
+      // 3. Create tool, which runs the `create` action of a model that declares one
+      const inputProps = Object.fromEntries(
+        createInputs(entity).map(([name, field]) => [name, this.mapFieldToJsonSchema(field)])
+      );
       tools.push({
         name: `create_${lower}`,
         description: `Create a new ${entityName} record.`,
         inputSchema: {
           type: "object",
-          properties: entityProps,
+          properties: { ...entityProps, ...inputProps },
           required: requiredProps.length > 0 ? requiredProps : undefined
         }
       });

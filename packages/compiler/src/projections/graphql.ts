@@ -6,6 +6,7 @@
  */
 
 import { FieldDefinition, KIRDocument } from "../types.js";
+import { createInputs } from "./create-inputs.js";
 
 export class GraphQLGenerator {
   static generate(kir: KIRDocument): string {
@@ -62,6 +63,7 @@ export class GraphQLGenerator {
         // Inputs
         lines.push(`input Create${entityName}Input {`);
         lines.push(...createInputFields);
+        for (const [name, field] of createInputs(entity)) lines.push(`  ${name}: ${this.mapFieldToGqlType(field)}`);
         lines.push("}\n");
 
         lines.push(`input Update${entityName}Input {`);

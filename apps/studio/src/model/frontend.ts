@@ -105,14 +105,16 @@ function rawPermissions(entity: ModelEntity | undefined): Record<string, unknown
 
 export type Access = { kind: "open" } | { kind: "allowed" } | { kind: "on-submit" } | { kind: "refused"; reason: string };
 
-/** Whether a role may open a screen, read from the entity's permissions as the host decides it. */
+/** Whether a role may open a screen, read from the entity's permissions and its `create` as the host decides it. */
 export function screenAccess(screen: Pick<FlowScreen, "requirement">, role: string, model: Model): Access {
   const need = screen.requirement;
   if (!need) return { kind: "open" };
-  const permissions = rawPermissions(findEntity(model, need.entity));
+  const entity = findEntity(model, need.entity);
+  const permissions = rawPermissions(entity);
+  const actions = { create: { roles: entity?.createRoles } };
   const who = role === ANY_ROLE ? "An actor with no role" : `'${role}'`;
-  if (roleGranted(permissions, need.operation, role, false)) return { kind: "allowed" };
-  if (need.conditional && roleGranted(permissions, need.operation, role, true)) return { kind: "on-submit" };
+  if (roleGranted(permissions, need.operation, role, false, actions)) return { kind: "allowed" };
+  if (need.conditional && roleGranted(permissions, need.operation, role, true, actions)) return { kind: "on-submit" };
   if (need.operation === "read" && roleGranted(permissions, "read", role, true)) {
     return { kind: "refused", reason: `${who} may read ${need.entity} only under a condition, which a list cannot apply.` };
   }

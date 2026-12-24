@@ -56,6 +56,30 @@ export type Effect =
   | { type: "timer"; at: string; action: string; target: string; payload?: Record<string, unknown> }
   | { type: "cancel-timer"; target: string; action?: string };
 
+/** For whom, and in which tenant, a new record is made. */
+export interface NewRecordContext {
+  actor?: ActorContext;
+  /** The tenant the record belongs to. */
+  tenantId?: string;
+  /** The key of the record where the input names none. Without one the store makes it. */
+  newKey?: string;
+  now?: string | Date;
+}
+
+export type NewRecordDecision =
+  | { ok: true; record: Record<string, unknown>; events: CloudEvent[]; effects: Effect[] }
+  | { ok: false; code: string; reason: string; errors: ValidationErrorItem[] };
+
+/** A record that a `create` statement made. */
+export interface CreatedRecord {
+  entity: string;
+  record: Record<string, unknown>;
+}
+
+export type CreatedRecordsDecision =
+  | { ok: true; records: CreatedRecord[] }
+  | { ok: false; code: "TENANT_REQUIRED" | "PERMISSION_DENIED"; reason: string };
+
 export interface TraceStep {
   step: "role_check" | "state_check" | "guard" | "compute" | "mutation" | "invariants" | "effects";
   passed: boolean;

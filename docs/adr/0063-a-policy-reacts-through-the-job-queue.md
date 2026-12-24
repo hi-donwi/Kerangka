@@ -36,7 +36,7 @@ that led to each other the next one is not made, because the policies may go rou
 **5. A declared `create` makes the record.** It starts with the input and the defaults, and the statements of
 the action do the rest. An input that is no field is for the statements only. The record is held to the rules of any
 other new one. Its key is the one in the input, or it follows from the event, so that a second try makes no second
-record. This holds for a schedule as well.
+record. This holds for a schedule as well, and since ADR-0064 for every other create.
 
 **6. A reaction runs as `system`, in the tenant of the run that emitted the event.** Where that has none, no
 record that belongs to a tenant is touched.

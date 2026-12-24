@@ -24,8 +24,8 @@ pub(crate) struct Run<'e> {
     pub(crate) effects: Vec<Effect>,
     events: Vec<CloudEvent>,
     input: Value,
-    actor: Value,
-    tenant: Option<String>,
+    pub(crate) actor: Value,
+    pub(crate) tenant: Option<String>,
 }
 
 impl Run<'_> {

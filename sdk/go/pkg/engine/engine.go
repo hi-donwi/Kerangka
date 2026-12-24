@@ -463,6 +463,9 @@ type ReadScope struct {
 // and an empty list grants no one. A role map grants roles mapped to true; a role mapped to
 // a condition is evaluated against record and actor. If deciding requires a record and record
 // is nil, PERMISSION_NEEDS_RECORD is returned.
+//
+// The roles of an action that the model declares as "create", "update" or "delete" are required as
+// well (ADR-0064). What else such an action says, this engine does not run: see UnsupportedAction.
 func (e *ReferenceEngine) CanOperate(
 	entityName, operation string,
 	actor *ActorContext,
@@ -472,14 +475,6 @@ func (e *ReferenceEngine) CanOperate(
 	if !ok {
 		return Decision{Code: "UNKNOWN_ENTITY", Reason: fmt.Sprintf("unknown entity '%s'", entityName)}
 	}
-	if entity.Permissions == nil {
-		return Decision{Allowed: true}
-	}
-	declared, mentioned := entity.Permissions[operation]
-	if !mentioned {
-		return Decision{Allowed: true}
-	}
-
 	var roles []string
 	if actor != nil {
 		roles = actor.Roles
@@ -491,6 +486,19 @@ func (e *ReferenceEngine) CanOperate(
 			}
 		}
 		return false
+	}
+
+	required, _ := builtInAction(entity, operation)["roles"].([]any)
+	if len(required) > 0 && !slices.ContainsFunc(required, func(r any) bool {
+		role, ok := r.(string)
+		return ok && has(role)
+	}) {
+		return Decision{Code: "PERMISSION_DENIED", Reason: fmt.Sprintf("the action '%s' of '%s' requires one of %v", operation, entityName, required)}
+	}
+
+	declared, mentioned := entity.Permissions[operation]
+	if !mentioned {
+		return Decision{Allowed: true}
 	}
 
 	switch grant := declared.(type) {
@@ -548,6 +556,34 @@ func (e *ReferenceEngine) CanOperate(
 	default:
 		return Decision{Code: "PERMISSION_DENIED", Reason: fmt.Sprintf("'%s' on '%s' has a permission this engine cannot read", operation, entityName)}
 	}
+}
+
+// builtInAction is what the model declares about an operation every entity has, as an action of its name.
+func builtInAction(entity kir.Entity, operation string) map[string]any {
+	switch operation {
+	case "create", "update", "delete":
+		action, _ := entity.Actions[operation].(map[string]any)
+		return action
+	}
+	return nil
+}
+
+// UnsupportedAction names what a model says about "create", "update" or "delete", as an action of
+// that name, that this engine cannot do: a guard, and for a create what the action does and emits.
+// A host refuses the operation then, because skipping it would allow what the model forbids. It is
+// empty where there is nothing of the kind.
+func (e *ReferenceEngine) UnsupportedAction(entityName, operation string) string {
+	action := builtInAction(e.doc.Entities[entityName], operation)
+	keys := []string{"when"}
+	if operation == "create" {
+		keys = append(keys, "run", "do", "then", "emit")
+	}
+	for _, key := range keys {
+		if action[key] != nil {
+			return fmt.Sprintf("the action '%s' of '%s' has a '%s', which this engine does not run", operation, entityName, key)
+		}
+	}
+	return ""
 }
 
 // Authorize decides whether actor roles may perform a CRUD operation on an entity (ADR-0044).

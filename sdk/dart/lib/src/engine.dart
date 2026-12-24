@@ -125,6 +125,9 @@ String _fieldTypeName(dynamic defVal) {
   return '';
 }
 
+/// The operations every entity has. An action of the same name is that operation, as the model wants it.
+const _builtInWrites = {'create', 'update', 'delete'};
+
 /// Pure in-memory reference execution engine for Kerangka models in Dart.
 class ReferenceEngine {
   final Map<String, dynamic> document;
@@ -149,14 +152,28 @@ class ReferenceEngine {
       );
     }
 
+    final rawRoles = actor?['roles'];
+    final roles = rawRoles is List ? rawRoles.map((e) => e.toString()).toList() : const <String>[];
+
+    // A model that declares `create`, `update` or `delete` as an action says who may do that, by
+    // whichever way it is asked for (ADR-0064).
+    final actions = entity['actions'];
+    final action = _builtInWrites.contains(operation) && actions is Map ? actions[operation] : null;
+    final required = action is Map ? action['roles'] : null;
+    if (required is List && required.isNotEmpty && !required.any(roles.contains)) {
+      return Decision(
+        allowed: false,
+        code: 'PERMISSION_DENIED',
+        reason: "The action '$operation' of '$entityName' requires one of $required",
+      );
+    }
+
     final permissions = entity['permissions'];
     if (permissions is! Map || !permissions.containsKey(operation)) {
       return const Decision(allowed: true);
     }
 
     final declared = permissions[operation];
-    final rawRoles = actor?['roles'];
-    final roles = rawRoles is List ? rawRoles.map((e) => e.toString()).toList() : const <String>[];
 
     if (declared is List) {
       if (declared.any((r) => roles.contains(r))) {

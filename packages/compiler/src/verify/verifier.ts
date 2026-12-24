@@ -945,9 +945,9 @@ export function verifyNavigation(
     if (!need) return;
 
     const entity = entities[need.entity];
-    const permissions = isRecord(entity) ? entity.permissions : undefined;
+    const { permissions, actions } = isRecord(entity) ? entity : {};
     for (const role of entry.roles) {
-      if (typeof role !== "string" || roleGranted(permissions, need.operation, role, need.conditional)) continue;
+      if (typeof role !== "string" || roleGranted(permissions, need.operation, role, need.conditional, actions)) continue;
       const path = pointer("navigation", String(index), "roles");
       const position = locator?.locate(path);
       findings.push({

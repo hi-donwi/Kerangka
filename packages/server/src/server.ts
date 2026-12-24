@@ -34,7 +34,7 @@ import {
   StoreScheduler,
   ScheduledJob,
 } from "@kerangka/ports";
-import { CloudEvent, DecisionError, Effect, Engine, type ActorContext, type ExecutionResult, type WriteDecision } from "@kerangka/engine-ts";
+import { CloudEvent, DecisionError, Effect, Engine, type ActorContext, type ExecutionResult, type NewRecordDecision } from "@kerangka/engine-ts";
 import {
   assertQueryFields,
   BadRequestError,
@@ -273,6 +273,16 @@ function generatedId(entityName: string): string {
 /** Why a request was not carried out, in words its caller may read. */
 class RefusedError extends Error {}
 
+/** A record that would be stored outside the tenant of who makes it, or in none. */
+class OutsideTenantError extends RefusedError {
+  constructor(
+    readonly code: string,
+    message: string
+  ) {
+    super(message);
+  }
+}
+
 /** Whether an error is about what was asked for. Any other may hold a path, or a fragment of SQL. */
 function isRefusal(err: unknown): err is Error {
   return [
@@ -290,8 +300,13 @@ function isRefusal(err: unknown): err is Error {
 /** What a guard says when it is not the time for an operation. For a timer that is an answer, not a fault. */
 const NOT_NOW: readonly (string | undefined)[] = ["GUARD_FAILED", "INVALID_STATE_TRANSITION"];
 
+/** What is wrong with a record that is refused, field by field where the engine says so. */
+function detailOf({ reason, errors }: Extract<NewRecordDecision, { ok: false }>): string {
+  return errors.map((e) => `${e.field ?? ""} ${e.message}`.trim()).join("; ") || reason;
+}
+
 /** Why a run says that it is not the time for it. Any other refusal is thrown. */
-function refusalOf({ code, message }: ExecutionResult): string {
+function refusalOf({ code, message }: { code?: string; message?: string }): string {
   const why = message ?? code ?? "It failed.";
   if (!NOT_NOW.includes(code)) throw new RefusedError(why);
   return why;
@@ -428,6 +443,10 @@ export class KerangkaServer {
           }
           if (err instanceof BadRequestError) {
             this.sendProblem(res, err.status, err.status === 413 ? "Payload Too Large" : "Bad Request", err.message, err.code);
+            return;
+          }
+          if (err instanceof OutsideTenantError) {
+            this.sendProblem(res, 403, "Forbidden", err.message, err.code);
             return;
           }
           if (err instanceof UnknownFieldError) {
@@ -695,42 +714,13 @@ export class KerangkaServer {
 
       if (method === "POST") {
         const body = await this.readJsonObject(req);
-        const accepted = this.engine.acceptWrite(entityName, body, { tenantId });
-        // A grant may depend on the record, which is what will be stored, not all that was sent.
-        const values = accepted.ok ? this.scopeRecord(entityName, accepted.values, tenantId) : body;
-        if (!this.authorize(res, entityName, "create", actor, values)) return;
-        if (!accepted.ok) {
-          this.sendWriteRefusal(res, accepted);
+        const made = this.engine.newRecord(entityName, body, { actor, tenantId, newKey: generatedId(entityName) });
+        if (!made.ok) {
+          this.sendWriteRefusal(res, made);
           return;
         }
-
-        // Validation
-        const bodyWithDefaults = this.engine.applyDefaults(entityName, values, actor, new Date());
-        const validation = this.engine.validate(entityName, bodyWithDefaults);
-        if (!validation.valid) {
-          this.sendProblem(
-            res,
-            422,
-            "Validation Failed",
-            "Record fails validation against entity rules and constraints",
-            "INPUT_INVALID",
-            validation.errors
-          );
-          return;
-        }
-
-        const entityDef = this.kir.entities[entityName];
-        const keyField = entityDef?.key || "id";
-        const id = String(values[keyField] || generatedId(entityName));
-        const recordWithComputed = this.engine.compute(entityName, { ...bodyWithDefaults, [keyField]: id });
-        const created = await this.store.create(entityName, recordWithComputed, {
-          tenantId,
-          actor: actor?.id ? { id: actor.id } : undefined,
-        });
-        const createdWire = this.engine.encodeRecord(entityName, created);
-
-        this.broadcastChange(entityName, { operation: "create", id, version: versionRead(created), tenantId }, [created]);
-        return { status: 201, body: createdWire };
+        const { created } = await this.storeNew(entityName, made, { ...actor, tenantId });
+        return { status: 201, body: this.engine.encodeRecord(entityName, created) };
       }
     }
 
@@ -790,6 +780,7 @@ export class KerangkaServer {
           }
           // Decided against the record as stored, before the change, so a body cannot grant itself.
           if (!this.authorize(res, entityName, "update", actor, existing)) return;
+          if (!this.guard(res, entityName, "update", actor, existing, body)) return;
 
           const accepted = this.engine.acceptWrite(entityName, body, { existing, tenantId });
           if (!accepted.ok) {
@@ -841,6 +832,7 @@ export class KerangkaServer {
           return;
         }
         if (!this.authorize(res, entityName, "delete", actor, existing)) return;
+        if (!this.guard(res, entityName, "delete", actor, existing)) return;
         const soft = url.searchParams.get("soft") === "true";
         await this.store.delete(entityName, id, {
           tenantId,
@@ -893,7 +885,7 @@ export class KerangkaServer {
             return;
           }
 
-          const stored = await this.storeRun(result.events, tenantId, () =>
+          const stored = await this.storeRun(result, { ...actionActor, tenantId }, () =>
             this.store.update<Record<string, unknown>>(entityName, id, result.record || existing, {
               tenantId,
               actor: actionActor?.id ? { id: actionActor.id } : undefined,
@@ -990,13 +982,38 @@ export class KerangkaServer {
     return tenantId ? { ...record, [this.engine.tenantField(entityName)]: tenantId } : record;
   }
 
-  /** Answers a create or an update that sets what its caller cannot set (ADR-0056). */
-  private sendWriteRefusal(res: http.ServerResponse, refusal: Extract<WriteDecision, { ok: false }>): void {
-    if (refusal.code === "PERMISSION_DENIED") {
-      this.sendProblem(res, 403, "Forbidden", refusal.reason, refusal.code);
-      return;
-    }
-    this.sendProblem(res, 422, "Validation Failed", refusal.reason, refusal.code, refusal.errors);
+  /** Answers a create or an update that its caller may not make, or not with these values (ADR-0056). */
+  private sendWriteRefusal(res: http.ServerResponse, { code, reason, errors }: Extract<NewRecordDecision, { ok: false }>): void {
+    if (code === "PERMISSION_DENIED") this.sendProblem(res, 403, "Forbidden", reason, code);
+    else if (errors.length > 0) this.sendProblem(res, 422, "Validation Failed", reason, code, errors);
+    else this.sendProblem(res, code === "GUARD_UNSUPPORTED" ? 501 : 422, "Action Execution Failed", reason, code);
+  }
+
+  /** Whether an `update` or `delete` that the model declares as an action holds for this record now. */
+  private guarded(
+    entityName: string,
+    operation: "update" | "delete",
+    actor: ActorContext | undefined,
+    record: Record<string, unknown>,
+    input: Record<string, unknown> = {}
+  ): { allowed: true } | { allowed: false; code: string; reason: string } {
+    const decision = this.engine.canChange(entityName, operation, record, input, actor);
+    if (decision.allowed) return { allowed: true };
+    return { allowed: false, code: decision.code ?? "GUARD_FAILED", reason: decision.reason ?? "The guard does not hold." };
+  }
+
+  /** Writes the refusal and returns false when `guarded` does not allow the operation. */
+  private guard(
+    res: http.ServerResponse,
+    entityName: string,
+    operation: "update" | "delete",
+    actor: ActorContext | undefined,
+    record: Record<string, unknown>,
+    input?: Record<string, unknown>
+  ): boolean {
+    const decision = this.guarded(entityName, operation, actor, record, input);
+    if (!decision.allowed) this.sendWriteRefusal(res, { ok: false, ...decision, errors: [] });
+    return decision.allowed;
   }
 
   /** The authorization decision itself, shared by REST and MCP. */
@@ -1094,7 +1111,7 @@ export class KerangkaServer {
       if (!item) throw new RefusedError(`${entityName} with id '${id}' not found.`);
       const result = decide(item);
       if (!result.ok) return { result };
-      const record = await this.storeRun(result.events, actor?.tenantId, () =>
+      const record = await this.storeRun(result, actor, () =>
         this.store.update<Record<string, unknown>>(entityName, id, result.record || item, {
           ...this.writtenBy(actor),
           expectedVersion: versionRead(item),
@@ -1104,65 +1121,37 @@ export class KerangkaServer {
     });
   }
 
-  /** Creates a record for a tool or a schedule, held to the same rules as a REST create. */
-  private async createRecord(
-    entityName: string,
-    input: Record<string, unknown>,
-    actor: ActorContext | undefined
-  ): Promise<Record<string, unknown>> {
-    this.mcpRequireTenant(entityName, actor);
-    this.mcpRequire(this.permit(entityName, "create", actor, input));
-    const record = this.validRecord(entityName, this.newRecord(entityName, input, actor));
-    return this.store.create<Record<string, unknown>>(entityName, record, this.writtenBy(actor));
-  }
-
   /**
-   * Creates a record with the `create` that the model declares. The record starts with the input, and
-   * the action does the rest. Its own roles say who may run it, as for any other action.
+   * Stores a new record with what its `create` action makes and sets off, tells who watches, and
+   * delivers what the action promised.
    */
-  private async createByAction(
+  private async storeNew(
     entityName: string,
-    id: string,
-    input: Record<string, unknown>,
-    actor: ActorContext,
+    made: Extract<NewRecordDecision, { ok: true }>,
+    actor: ActorContext | undefined,
     depth?: number
-  ): Promise<{ created: Record<string, unknown> } | { undone: string }> {
-    this.mcpRequireTenant(entityName, actor);
-    const { key = "id", actions } = this.kir.entities[entityName]!;
-    const inputs = (actions?.create as { input?: Record<string, unknown> } | undefined)?.input ?? {};
-    // What the action asks for and the entity does not have is for its statements to read.
-    const own = Object.entries(input).filter(([name]) => !Object.hasOwn(inputs, name) || this.engine.hasProperty(entityName, name));
-    const start = this.newRecord(entityName, { ...Object.fromEntries(own), [key]: id }, actor);
-    const result = this.engine.run(entityName, "create", start, input, actor);
-    if (!result.ok) return { undone: refusalOf(result) };
-
-    const record = this.validRecord(entityName, result.record ?? start);
+  ): Promise<{ id: string; created: Record<string, unknown>; undelivered: UndeliveredEffect[] }> {
+    const { key = "id" } = this.kir.entities[entityName]!;
     const created = await this.storeRun(
-      result.events,
-      actor.tenantId,
-      () => this.store.create<Record<string, unknown>>(entityName, record, this.writtenBy(actor)),
+      made,
+      actor,
+      () => this.store.create<Record<string, unknown>>(entityName, made.record, this.writtenBy(actor)),
       depth
     );
-    await this.runWithDelivery(entityName, id, result.events, result.effects, actor.tenantId);
-    return { created };
+    const id = String(created[key] ?? created.id);
+    this.broadcastCreated(entityName, created, actor?.tenantId);
+    // A create without an action of the model promises nothing.
+    const promised = made.events.length > 0 || made.effects.length > 0;
+    const undelivered = promised
+      ? await this.runWithDelivery(entityName, id, made.events, made.effects, actor?.tenantId)
+      : [];
+    return { id, created, undelivered };
   }
 
-  /** What `actor` may make of `input` for a new record, with its defaults. */
-  private newRecord(
-    entityName: string,
-    input: Record<string, unknown>,
-    actor: ActorContext | undefined
-  ): Record<string, unknown> {
-    return this.engine.applyDefaults(entityName, this.mcpAccept(entityName, input, actor), actor, new Date());
-  }
-
-  /** The record with its computed fields, or the refusal of one that breaks a rule of the model. */
-  private validRecord(entityName: string, record: Record<string, unknown>): Record<string, unknown> {
-    const validation = this.engine.validate(entityName, record);
-    if (!validation.valid) {
-      throw new RefusedError(`INPUT_INVALID: ${validation.errors.map((e) => `${e.field ?? ""} ${e.message}`.trim()).join("; ")}`);
-    }
-    return this.engine.compute(entityName, record);
+  private broadcastCreated(entityName: string, record: Record<string, unknown>, tenantId: string | undefined): void {
+    const { key = "id" } = this.kir.entities[entityName]!;
+    const id = String(record[key] ?? record.id);
+    this.broadcastChange(entityName, { operation: "create", id, version: versionRead(record), tenantId }, [record]);
   }
 
   private mcpRequireTenant(entityName: string, actor: ActorContext | undefined): void {
@@ -1218,16 +1207,18 @@ export class KerangkaServer {
         const entityName = Object.keys(this.kir.entities).find((k) => k.toLowerCase() === entityKey);
         if (!entityName) throw new RefusedError(`Unknown entity for create tool: ${entityKey}`);
 
-        const entityDef = this.kir.entities[entityName];
-        const keyField = entityDef?.key || "id";
+        const keyField = this.kir.entities[entityName]?.key || "id";
         const { roles: _roles, actorId: _actorId, tenantId: _tenantId, ...data } = args;
-        const id = String(data[keyField] || generatedId(entityName));
-        const created = await this.createRecord(entityName, { ...data, [keyField]: id }, actor);
+        this.mcpRequireTenant(entityName, actor);
+        const input = { ...data, [keyField]: String(data[keyField] || generatedId(entityName)) };
+        const made = this.engine.newRecord(entityName, input, { actor, tenantId: actor?.tenantId });
+        if (!made.ok) throw new RefusedError(`${made.code}: ${detailOf(made)}`);
+        const { id, created, undelivered } = await this.storeNew(entityName, made, actor);
         return {
           content: [
             {
               type: "text",
-              text: `Created ${entityName} with ID '${id}':\n${JSON.stringify(created, null, 2)}`,
+              text: `Created ${entityName} with ID '${id}':\n${JSON.stringify(created, null, 2)}` + notDelivered(undelivered),
             },
           ],
         };
@@ -1243,6 +1234,7 @@ export class KerangkaServer {
           const existing = await this.store.get<Record<string, unknown>>(entityName, args.id, { tenantId: actor?.tenantId });
           if (!existing) throw new RefusedError(`${entityName} with id '${args.id}' not found.`);
           this.mcpRequire(this.permit(entityName, "update", actor, existing));
+          this.mcpRequire(this.guarded(entityName, "update", actor, existing, args.patch || {}));
 
           const merged = { ...existing, ...this.mcpAccept(entityName, args.patch || {}, actor, existing) };
           const validation = this.engine.validate(entityName, merged);
@@ -2059,25 +2051,39 @@ export class KerangkaServer {
   }
 
   /**
-   * Stores what a run changed, and with it the jobs for the policies its events set off. They are one
-   * transaction where the scheduler keeps its jobs in the store: a change is not stored without its
-   * reactions, and nothing reacts to a change that is not stored (ADR-0063).
+   * Stores what a run changed, and with it the records its `create` statements made (ADR-0064) and
+   * the jobs for the policies its events set off (ADR-0063). They are one transaction where the
+   * scheduler keeps its jobs in the store: a change is not stored without the rest, and nothing
+   * follows from a change that is not stored.
    *
+   * @param actor Who ran it, in the tenant that everything belongs to.
    * @param depth How many reactions led to the run.
    */
   private async storeRun<R>(
-    events: CloudEvent[] | undefined,
-    tenantId: string | undefined,
+    { events, effects }: Pick<ExecutionResult, "events" | "effects">,
+    actor: ActorContext | undefined,
     write: () => Promise<R>,
     depth = 0
   ): Promise<R> {
+    const tenantId = actor?.tenantId;
+    const made = this.engine.createdRecords(effects, tenantId);
+    if (!made.ok) throw new OutsideTenantError(made.code, made.reason);
     const reactions = this.enablePolicies ? this.policies.reactionsTo(events ?? [], tenantId, depth) : [];
-    if (reactions.length === 0) return write();
-    return this.store.transaction(async () => {
+    if (made.records.length === 0 && reactions.length === 0) return write();
+
+    const { written, created } = await this.store.transaction(async () => {
       const written = await write();
+      const created: { entity: string; record: Record<string, unknown> }[] = [];
+      for (const { entity, record } of made.records) {
+        const { key = "id" } = this.kir.entities[entity]!;
+        const named = { ...record, [key]: record[key] || generatedId(entity) };
+        created.push({ entity, record: await this.store.create<Record<string, unknown>>(entity, named, this.writtenBy(actor)) });
+      }
       for (const reaction of reactions) await this.policies.plan(reaction);
-      return written;
+      return { written, created };
     });
+    for (const { entity, record } of created) this.broadcastCreated(entity, record, tenantId);
+    return written;
   }
 
   /**
@@ -2129,12 +2135,10 @@ export class KerangkaServer {
     if (operation === "create" && workflow?.transitions?.create === undefined) {
       // Made by an earlier try of this job, which failed after that.
       if (await read()) return undefined;
-      const made = declared
-        ? await this.createByAction(entityName, id, input, actor, depth)
-        : { created: await this.createRecord(entityName, { ...input, [key]: id }, actor) };
-      if ("undone" in made) return made.undone;
-      const { created } = made;
-      this.broadcastChange(entityName, { operation: "create", id, version: versionRead(created), tenantId }, [created]);
+      this.mcpRequireTenant(entityName, actor);
+      const made = this.engine.newRecord(entityName, { ...input, [key]: id }, { actor, tenantId });
+      if (!made.ok) return refusalOf({ code: made.code, message: `${made.code}: ${detailOf(made)}` });
+      await this.storeNew(entityName, made, actor, depth);
       return undefined;
     }
     if (operation === "delete" && !declared) {
@@ -2152,8 +2156,8 @@ export class KerangkaServer {
       const result = this.engine.run(entityName, operation, record, input, actor);
       if (!result.ok) return refusalOf(result);
       const stored = await this.storeRun(
-        result.events,
-        tenantId,
+        result,
+        actor,
         () =>
           this.store.update<Record<string, unknown>>(entityName, id, result.record ?? record, {
             ...this.writtenBy(actor),

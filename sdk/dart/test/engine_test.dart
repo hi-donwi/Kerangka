@@ -294,6 +294,45 @@ void main() {
       expect(decOther.allowed, isFalse);
       expect(decOther.code, equals('PERMISSION_DENIED'));
     });
+
+    test('the roles of a declared action hold', () {
+      final engine = ReferenceEngine({
+        'entities': <String, dynamic>{
+          'Invoice': <String, dynamic>{
+            'permissions': {
+              'update': ['clerk', 'manager'],
+            },
+            'actions': {
+              'create': {
+                'roles': ['system'],
+              },
+              'update': {
+                'roles': ['manager'],
+              },
+              'delete': {'roles': []},
+              'read': {
+                'roles': ['system'],
+              },
+            },
+          },
+        },
+      });
+      for (final (operation, role, allowed) in [
+        ('create', 'customer', false),
+        ('create', 'system', true),
+        ('update', 'clerk', false),
+        ('update', 'manager', true),
+        ('delete', 'customer', true), // It names no role.
+        ('read', 'customer', true), // An action called "read" is not the reading of records.
+      ]) {
+        final got = engine.canOperate('Invoice', operation, actor: {
+          'roles': [role],
+        });
+        expect(got.allowed, allowed, reason: '$operation by $role');
+        expect(got.code == 'PERMISSION_DENIED', !allowed, reason: '$operation by $role');
+      }
+      expect(engine.canOperate('Invoice', 'create').allowed, isFalse);
+    });
   });
 
   group('AuthorizeRead and ReadFilter', () {

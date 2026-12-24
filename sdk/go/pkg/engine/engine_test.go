@@ -681,3 +681,38 @@ func TestDecimalsAreExact(t *testing.T) {
 		}
 	}
 }
+
+func TestCanOperateHoldsTheRolesOfADeclaredAction(t *testing.T) {
+	roles := func(names ...any) map[string]any { return map[string]any{"roles": names} }
+	eng := New(&kir.Document{Entities: map[string]kir.Entity{
+		"Invoice": {
+			Permissions: map[string]any{"update": []any{"clerk", "manager"}},
+			Actions: map[string]any{
+				"create": roles("system"),
+				"update": roles("manager"),
+				"delete": roles(),
+				"read":   roles("system"),
+			},
+		},
+	}})
+	for _, tc := range []struct {
+		operation, role string
+		allowed         bool
+	}{
+		{"create", "customer", false},
+		{"create", "", false},
+		{"create", "system", true},
+		{"update", "clerk", false},
+		{"update", "manager", true},
+		{"delete", "customer", true}, // It names no role.
+		{"read", "customer", true},   // An action called "read" is not the reading of records.
+	} {
+		got := eng.CanOperate("Invoice", tc.operation, &ActorContext{Roles: []string{tc.role}}, nil)
+		if got.Allowed != tc.allowed || (!got.Allowed && got.Code != "PERMISSION_DENIED") {
+			t.Errorf("%s by %q: got %+v, want allowed %v", tc.operation, tc.role, got, tc.allowed)
+		}
+	}
+	if got := eng.CanOperate("Invoice", "create", nil, nil); got.Allowed {
+		t.Error("a create for a role is open to no actor at all")
+	}
+}

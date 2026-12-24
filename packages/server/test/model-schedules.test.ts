@@ -24,6 +24,7 @@ const model = (schedules: Record<string, object>, rest: Record<string, unknown> 
         actions: {
           remind: { input: { note: "string" }, do: [{ set: { reminders: "reminders + 1", note: "input.note" } }] },
           audit: { roles: ["clerk"], do: [{ set: { note: "audited" } }] },
+          report: { do: [{ create: { entity: "Report", values: { id: "concat('r-', id)", title: "status" } } }] },
         },
       },
       Report: { fields: { id: "string!", title: "string!" } },
@@ -31,6 +32,7 @@ const model = (schedules: Record<string, object>, rest: Record<string, unknown> 
         fields: { id: "string!", title: "string!", by: "string" },
         actions: { create: { roles: ["system"], do: [{ set: { by: "actor.id" } }] } },
       },
+      Refund: { fields: { id: "string!" }, actions: { create: { roles: ["clerk"] } } },
     },
     schedules,
     ...rest,
@@ -129,6 +131,14 @@ describe.each<[string, (kir: ReturnType<typeof model>) => Pick<ServerOptions, "s
     expect((await store.find("Digest")).items).toEqual([expect.objectContaining({ title: "Sales", by: "system" })]);
   });
 
+  it("store the records that an action makes", async () => {
+    const { server, store } = setup({ report: { ...NIGHTLY, run: "Invoice.report", for: "true" } });
+    await store.create("Invoice", invoice("a"));
+    await run(server, BEFORE);
+    await run(server, DUE);
+    expect((await store.find("Report")).items).toEqual([expect.objectContaining({ id: "r-a", title: "sent" })]);
+  });
+
   it("move a workflow on, and tell those who watch the records", async () => {
     const { server, store } = setup({ nightly: { ...NIGHTLY, run: "Invoice.expire", for: "true" } });
     await store.create("Invoice", invoice("a"));
@@ -158,6 +168,12 @@ describe("a schedule that cannot do what it says", () => {
     expect(done).toBe(2);
     expect(said).toEqual([expect.stringContaining("'Invoice.audit' was due on 'a' and is refused")]);
     expect(await server.runner.tick("2026-09-28T19:00:00.000Z")).toBe(0);
+  });
+
+  it("says that it may not create what the model has another role create", async () => {
+    const { said, store } = await start({ refund: { ...NIGHTLY, run: "Refund.create" } }, []);
+    expect(said).toEqual([expect.stringMatching(/'Refund\.create' was due .* refused.*PERMISSION_DENIED/)]);
+    expect((await store.find("Refund")).items).toEqual([]);
   });
 
   it("tries a record again that failed for another reason, and only that one", async () => {

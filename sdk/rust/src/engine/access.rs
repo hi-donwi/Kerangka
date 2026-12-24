@@ -104,6 +104,9 @@ impl Engine {
     /// Whether an actor may `create`, `read`, `update` or `delete` records of an entity. An operation
     /// that the model says nothing about is open to everyone.
     ///
+    /// The roles of an action that the model declares as `create`, `update` or `delete` count as well.
+    /// Its guard does not: ask [`Engine::can`] for it, with the input.
+    ///
     /// # Errors
     ///
     /// `PERMISSION_DENIED`, or `PERMISSION_NEEDS_RECORD` when the answer depends on the record and
@@ -117,9 +120,6 @@ impl Engine {
     ) -> Result<(), Refusal> {
         let name = entity;
         let entity = self.entity(name)?;
-        let Some(permission) = entity.permissions.get(operation) else {
-            return Ok(());
-        };
         let denied = |why: String| {
             Err(Refusal::new(
                 "PERMISSION_DENIED",
@@ -129,6 +129,17 @@ impl Engine {
         let roles = actor
             .map(|actor| actor.roles.as_slice())
             .unwrap_or_default();
+        let action = matches!(operation, "create" | "update" | "delete")
+            .then(|| entity.actions.get(operation))
+            .flatten();
+        if let Some(required) = action.map(|action| &action.gate.roles) {
+            if !required.is_empty() && !roles.iter().any(|role| required.contains(role)) {
+                return denied(format!("requires one of [{}]", required.join(", ")));
+            }
+        }
+        let Some(permission) = entity.permissions.get(operation) else {
+            return Ok(());
+        };
         let grants = match permission {
             Permission::Unknown => {
                 return denied("has a permission this engine cannot read".into())
@@ -299,13 +310,13 @@ impl Engine {
         })
     }
 
-    fn is_of_tenant(&self, entity: &Entity) -> bool {
+    pub(crate) fn is_of_tenant(&self, entity: &Entity) -> bool {
         self.model.tenant_field.is_some()
             || entity.fields.contains_key("tenantId")
             || entity.traits.iter().any(|name| name == "std:tenantScoped")
     }
 
-    fn tenant_field<'e>(&'e self, entity: &Entity) -> &'e str {
+    pub(crate) fn tenant_field<'e>(&'e self, entity: &Entity) -> &'e str {
         match &self.model.tenant_field {
             Some(field) if !entity.fields.contains_key("tenantId") => field,
             _ => "tenantId",
