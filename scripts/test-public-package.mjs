@@ -27,6 +27,15 @@ try {
   const declared = Object.keys({ ...installed.dependencies, ...installed.peerDependencies, ...installed.optionalDependencies });
   assert.deepEqual(declared.filter((name) => name.startsWith("@kerangka/")), [], "Unpublished workspace names are declared");
 
+  // The pages for the browser hold the runtime that the server's libraries come with.
+  const inPackage = (...path) => join(consumer, "node_modules", "kerangka", ...path);
+  const runtime = JSON.parse(readFileSync(inPackage("node_modules", "uidl-runtime", "package.json"), "utf8")).version;
+  for (const assets of [["lib", "server", "dist", "app", "assets"], ["lib", "studio-server", "dist", "public", "assets"]]) {
+    const scripts = readdirSync(inPackage(...assets)).filter((name) => name.endsWith(".js"));
+    const built = scripts.some((name) => new RegExp(`(["'\`])${runtime.replaceAll(".", "\\.")}\\1`).test(readFileSync(inPackage(...assets, name), "utf8")));
+    assert.ok(built, `${assets.join("/")} was not built with uidl-runtime ${runtime}`);
+  }
+
   // The declarations must resolve too: a broken re-export leaves the module without its names.
   writeFileSync(join(consumer, "types.ts"), [
     'import { compile } from "kerangka/compiler";',

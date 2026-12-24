@@ -383,7 +383,7 @@ export class UIDLGenerator {
               {
                 id: `${viewId}-search`,
                 type: "TextField" as const,
-                props: { label: "Search", placeholder: "Search records" },
+                props: { label: "Search", placeholder: "Search records", value: { $bind: "state.search" } },
                 events: { onChange: [{ setState: { path: "state.search", value: null } }] },
               },
               {

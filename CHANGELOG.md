@@ -6,6 +6,25 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The app page, Studio, the projector, the kitchen sink, the React example and what `kerangka scaffold` writes run
+  on `uidl-runtime` 0.4.0. A document that shows more than 100,000 nodes is refused there; no screen that Kerangka
+  makes comes near it.
+
+### Fixed
+
+- The app page and the preview of Studio in the npm package 0.3.0 held `uidl-runtime` 0.2.1, not the 0.3.0 that
+  this file says. A document there still saw `server` for a failure with a code of its own. The package is now
+  refused when the installed packages are not the locked ones, or when a page was built with another runtime.
+- What is typed into a screen that `kerangka uidl` or `kerangka scaffold` writes for React arrives. The fields of
+  a form kept their old value and saving sent the form without the change; the search and the page controls of a
+  list did nothing. These screens write `state.form.title`, which `uidl-runtime` read as another place than the
+  binding of that name up to 0.3.0. An existing project needs `uidl-runtime` `^0.4.0`.
+- The search field of such a list shows what is typed. It had no `value`, so it emptied itself at each key, and
+  the list was searched for the last one. In an existing project, write the screens again, or add
+  `"value": { "$bind": "state.search" }` to the `props` of the field.
+
 ## [0.3.0] - 2026-12-24
 
 What a model asks for is done now, or refused with a code. Several parts of a model were passed over in

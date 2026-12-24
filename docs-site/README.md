@@ -75,7 +75,7 @@ shadow a released version. See
 | React | 19.3.1 | MIT |
 | Vite (portal toolchain) | 8.4.5 | MIT |
 | Vite (kitchen sink) | 6.4.6 | MIT |
-| `uidl-runtime` | 0.3.0 | MIT |
+| `uidl-runtime` | 0.4.0 | MIT |
 | Playwright | 1.64.1 | Apache-2.0 |
 
 Kerangka itself is Apache-2.0. Content is authored in this repository; no third-party
