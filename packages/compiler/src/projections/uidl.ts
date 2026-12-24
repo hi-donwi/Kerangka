@@ -94,6 +94,9 @@ export interface RefusedDashboard {
   message: string;
 }
 
+/** Holds while a save or a transition is in flight; `==` is part of the expression vocabulary. */
+const whileWriting = () => ({ $expr: { "==": [{ path: "state.mutation.status" }, { literal: "loading" }] } });
+
 /** The widget types a form may use, from the reference registry only. */
 type FormWidgetType = "TextField" | "Select" | "Checkbox";
 
@@ -212,7 +215,9 @@ export class UIDLGenerator {
             mergedChildren.push(bChild);
           }
         }
-        mergedChildren.push(...overlayChildren);
+        // What an overlay adds goes to the end, but in a form above the row with its Save button.
+        const end = mergedChildren.length - (mergedChildren.at(-1)?.id.endsWith("-save-row") ? 1 : 0);
+        mergedChildren.splice(end, 0, ...overlayChildren);
         merged.children = mergedChildren;
       }
     } else if (baseNode.children) {
@@ -444,10 +449,7 @@ export class UIDLGenerator {
       props: {
         label: UIDLGenerator.capitalize(actionName),
         variant: actionName === "delete" || actionName === "void" ? "primary" : "secondary",
-        // Disabled while a mutation is in flight; `==` is part of the expression vocabulary.
-        disabled: {
-          $expr: { "==": [{ path: "state.mutation.status" }, { literal: "loading" }] },
-        },
+        disabled: whileWriting(),
       },
       events: {
         onClick: [
@@ -531,7 +533,7 @@ export class UIDLGenerator {
                 type: "Form" as const,
                 props: { className: hasLineTable ? "uidl-admin-form uidl-admin-form-wide" : "uidl-admin-form" },
                 style: { ...COLUMN_STYLE, gap: "gap-6", width: "w-full", maxWidth: hasLineTable ? "max-w-full" : "max-w-2xl" },
-                children: sectionNodes,
+                children: [...sectionNodes, ...UIDLGenerator.formSaveRow(viewId, sectionNodes)],
                 // Submitting the form sends the whole editable form state as the command
                 // payload — a bridge command, not a datasource mutation, so bidirectional
                 // bridges keep owning the write path and record queries stay read-only.
@@ -541,6 +543,9 @@ export class UIDLGenerator {
                       command: {
                         name: `${entityName.toLowerCase()}.save`,
                         payload: { form: { $expr: { path: "state.form" } } },
+                        statusPath: "mutation.status",
+                        resultPath: "mutation.result",
+                        errorPath: "mutation.error",
                       },
                     },
                   ],
@@ -582,6 +587,31 @@ export class UIDLGenerator {
             props: { className: "uidl-admin-actions" },
             style: ROW_STYLE,
             children: actionButtons,
+          },
+        ],
+      },
+    ];
+  }
+
+  /**
+   * The button that saves a form, or nothing for a form in which nothing can be changed. It has no
+   * action of its own: a submit button inside the `Form` runs its `onSubmit`, and with one in the
+   * form the Enter key does too.
+   */
+  private static formSaveRow(viewId: string, sectionNodes: UIDLNode[]): UIDLNode[] {
+    const editable = sectionNodes.some((section) => section.children?.some((node) => node.events?.onChange));
+    if (!editable) return [];
+    return [
+      {
+        id: `${viewId}-save-row`,
+        type: "Row" as const,
+        props: { className: "uidl-admin-actions" },
+        style: ROW_STYLE,
+        children: [
+          {
+            id: `${viewId}-save`,
+            type: "Button" as const,
+            props: { label: "Save", variant: "primary", type: "submit", disabled: whileWriting() },
           },
         ],
       },

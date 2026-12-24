@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { compile, verifyDocument } from "@kerangka/compiler";
+import { compile, generateUIDL, verifyDocument } from "@kerangka/compiler";
 import { CodeGenerator } from "../src/codegen/index.js";
 import { Engine } from "@kerangka/engine-ts";
 
@@ -84,6 +84,9 @@ describe("Polyglot Showcase End-to-End Validation", () => {
     expect(formScreen.version).toBe("1.0.0");
     expect(formScreen.id).toBe("task-form");
     expect(formScreen.root.type).toBe("Container");
+
+    // Both frontends show these files, so they are what the generator writes for the model today.
+    expect({ "task-list": listScreen, "task-form": formScreen }).toEqual(JSON.parse(JSON.stringify(generateUIDL(compile(model)))));
   });
 
   it("executes state machine transitions in Engine correctly", async () => {
