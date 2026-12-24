@@ -208,7 +208,10 @@ export class MemoryStore implements StorePort {
     id: string | number,
     options?: { tenantId?: string }
   ): Promise<T | null> {
-    return this.gate.enter(() => this.read<T>(entityName, id, options), this.scope);
+    return this.gate.enter(() => {
+      const record = this.read<Record<string, unknown>>(entityName, id, options);
+      return record?.deleted === true ? null : (record as T | null);
+    }, this.scope);
   }
 
   private read<T = Record<string, unknown>>(
@@ -386,14 +389,7 @@ export class MemoryStore implements StorePort {
       throw new Error(`Record not found in ${entityName} with id '${id}'`);
     }
 
-    if (options?.expectedVersion !== undefined) {
-      const currentVersion = Number(existing.version ?? 0);
-      if (currentVersion !== options.expectedVersion) {
-        throw new VersionConflictError(
-          `Record '${entityName}:${id}' version conflict: expected version ${options.expectedVersion}, got ${currentVersion}`
-        );
-      }
-    }
+    this.assertVersion(entityName, id, existing, options?.expectedVersion);
 
     const updated: Record<string, unknown> = {
       ...existing,
@@ -414,10 +410,25 @@ export class MemoryStore implements StorePort {
     return structuredClone(updated) as T;
   }
 
+  private assertVersion(
+    entityName: string,
+    id: string | number,
+    existing: Record<string, unknown>,
+    expectedVersion: number | undefined
+  ): void {
+    if (expectedVersion === undefined) return;
+    const currentVersion = Number(existing.version ?? 0);
+    if (currentVersion !== expectedVersion) {
+      throw new VersionConflictError(
+        `Record '${entityName}:${id}' version conflict: expected version ${expectedVersion}, got ${currentVersion}`
+      );
+    }
+  }
+
   async delete(
     entityName: string,
     id: string | number,
-    options?: { tenantId?: string; soft?: boolean; actor?: { id?: string } }
+    options?: { tenantId?: string; soft?: boolean; actor?: { id?: string }; expectedVersion?: number }
   ): Promise<boolean> {
     return this.gate.enter(() => this.remove(entityName, id, options), this.scope);
   }
@@ -425,10 +436,11 @@ export class MemoryStore implements StorePort {
   private remove(
     entityName: string,
     id: string | number,
-    options?: { tenantId?: string; soft?: boolean; actor?: { id?: string } }
+    options?: { tenantId?: string; soft?: boolean; actor?: { id?: string }; expectedVersion?: number }
   ): boolean {
-    const existing = this.read(entityName, id, options);
+    const existing = this.read<Record<string, unknown>>(entityName, id, options);
     if (!existing) return false;
+    this.assertVersion(entityName, id, existing, options?.expectedVersion);
 
     if (options?.soft) {
       const updated = {

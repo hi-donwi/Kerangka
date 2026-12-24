@@ -205,6 +205,21 @@ export function createStoreTestKit(
       ).toHaveLength(2);
     });
 
+    it("deletes the record the caller read, and not one that changed since", async () => {
+      for (const soft of [false, true]) {
+        const id = (await store.create("Inventory", { sku: `SKU-95-${soft}`, qty: 1 })).id as string;
+        const read = (await store.get<Record<string, unknown>>("Inventory", id))?.version as number;
+        const { version } = await store.update<Record<string, unknown>>("Inventory", id, { qty: 2 });
+
+        await expect(store.delete("Inventory", id, { soft, expectedVersion: read })).rejects.toThrow(VersionConflictError);
+        expect((await store.get<Record<string, unknown>>("Inventory", id))?.qty).toBe(2);
+
+        expect(await store.delete("Inventory", id, { soft, expectedVersion: version as number })).toBe(true);
+        expect(await store.get("Inventory", id)).toBeNull();
+      }
+      expect(await store.delete("Inventory", "no-such-id", { expectedVersion: 1 })).toBe(false);
+    });
+
     it.skipIf(options.withoutModel ?? false)("gives a text back as the text it was, also when it looks like something else", async () => {
       const texts = ["[1, 2]", "{\"a\": 1}", "null", "", " x "];
       for (const name of texts) {

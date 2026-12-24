@@ -673,7 +673,7 @@ export class SqliteStore implements StorePort {
   async delete(
     entityName: string,
     id: string | number,
-    options?: { tenantId?: string; soft?: boolean; actor?: { id?: string } }
+    options?: { tenantId?: string; soft?: boolean; actor?: { id?: string }; expectedVersion?: number }
   ): Promise<boolean> {
     return this.gate.enter(() => this.remove(entityName, id, options), this.scope);
   }
@@ -681,13 +681,25 @@ export class SqliteStore implements StorePort {
   private remove(
     entityName: string,
     id: string | number,
-    options?: { tenantId?: string; soft?: boolean; actor?: { id?: string } }
+    options?: { tenantId?: string; soft?: boolean; actor?: { id?: string }; expectedVersion?: number }
   ): boolean {
     const tableName = toSnakeCase(entityName);
     if (!this.tableExists(tableName)) return false;
 
     const pkCol = this.getPkColumn(entityName);
     const tenantCol = this.getTenantColumn();
+
+    // Asked for in the statement itself, because another process can write before it.
+    const counted = this.tableColumns(tableName)?.get("version")?.numeric ?? false;
+    const expected = counted ? options?.expectedVersion : undefined;
+    /** Whether a record was removed. One that is still there has another version than the caller decided on. */
+    const outcome = (changes: number | bigint): boolean => {
+      if (Number(changes) > 0) return true;
+      if (expected === undefined) return false;
+      const current = this.read<Record<string, unknown>>(entityName, id, { tenantId: options?.tenantId, includeSoftDeleted: true });
+      if (!current) return false;
+      throw new VersionConflictError(entityName, String(id), expected, (current.version as number | undefined) ?? 1);
+    };
 
     if (options?.soft) {
       if (!this.hasColumn(tableName, "deleted")) {
@@ -711,8 +723,12 @@ export class SqliteStore implements StorePort {
         sql += ` AND ${quoteIdentifier(tenantCol)} = ?`;
         params.push(options.tenantId);
       }
+      if (expected !== undefined) {
+        sql += ` AND COALESCE("version", 1) = ?`;
+        params.push(expected);
+      }
 
-      return this.statement(sql).run(...params).changes > 0;
+      return outcome(this.statement(sql).run(...params).changes);
     }
 
     let sql = `DELETE FROM ${quoteIdentifier(tableName)} WHERE ${quoteIdentifier(pkCol)} = ?`;
@@ -723,14 +739,14 @@ export class SqliteStore implements StorePort {
       sql += ` AND ${quoteIdentifier(tenantCol)} = ?`;
       params.push(options.tenantId);
     }
+    if (expected !== undefined) {
+      sql += ` AND COALESCE("version", 1) = ?`;
+      params.push(expected);
+    }
 
     // Nothing removed is an answer of its own: no such record, or not this tenant's.
     const stmt = this.statement(sql);
-    let removed = 0;
-    this.guardWrite("in-use", entityName, id, () => {
-      removed = Number(stmt.run(...params).changes);
-    });
-    return removed > 0;
+    return outcome(this.guardWrite("in-use", entityName, id, () => stmt.run(...params)).changes);
   }
 
   async transaction<R>(fn: (txStore: StorePort) => Promise<R>): Promise<R> {

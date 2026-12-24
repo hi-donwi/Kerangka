@@ -180,7 +180,7 @@ describe.each(Object.keys(stores))("the MCP tools over %s", (kind) => {
     expect(await store.get("Paper", "p-1", { tenantId: "acme" })).toMatchObject({ id: "p-1" });
     const remove = vi.spyOn(store, "delete");
     expect((await call("delete_paper", { id: "p-1", tenantId: "acme", actorId: "ana" })).isError).toBe(false);
-    expect(remove.mock.calls).toEqual([["Paper", "p-1", { tenantId: "acme", actor: { id: "ana" } }]]);
+    expect(remove.mock.calls).toEqual([["Paper", "p-1", { tenantId: "acme", actor: { id: "ana" }, expectedVersion: 1 }]]);
     expect(await store.get("Paper", "p-1", { tenantId: "acme" })).toBeNull();
   });
 

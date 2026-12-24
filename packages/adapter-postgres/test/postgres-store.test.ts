@@ -86,6 +86,14 @@ describe("PostgreSQL Query Builder & Store Adapter", () => {
     const softDel = builder.buildDelete("Todo", "td-1", { soft: true });
     expect(softDel.sql).toContain("UPDATE todo SET deleted = TRUE, deleted_at = CURRENT_TIMESTAMP WHERE id = $1");
     expect(softDel.values).toEqual(["td-1"]);
+
+    // A delete of the version that the caller read
+    const readDel = builder.buildDelete("Todo", "td-1", { expectedVersion: 2 });
+    expect(readDel.sql).toContain("DELETE FROM todo WHERE id = $1 AND version = $2");
+    expect(readDel.values).toEqual(["td-1", 2]);
+    const readSoftDel = builder.buildDelete("Todo", "td-1", { soft: true, expectedVersion: 2 });
+    expect(readSoftDel.sql).toContain("AND version = $2");
+    expect(readSoftDel.values).toEqual(["td-1", 2]);
   });
 
   it("builds outbox and timer parameterized queries", () => {

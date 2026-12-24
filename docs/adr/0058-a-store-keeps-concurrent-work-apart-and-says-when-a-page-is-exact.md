@@ -38,7 +38,9 @@ whether or not its caller checks it. The servers pass the version they read as `
 it is no longer the version, the action, its guard and its input are evaluated again on the current
 record, up to eight times, and then answered with `409`. `RecordWrites` also runs the changes of one
 process to one record one after another, so that a busy record does not spend its attempts. Events
-and effects follow from the attempt that was stored, and from no other.
+and effects follow from the attempt that was stored, and from no other. A delete is a change too: it
+takes its turn, and removes the record its permission and its guard were decided on. (Since
+2026-12-24. Before, a draft that was closed at the same time could be deleted as if it were open.)
 
 **3. A store may answer a page itself, when it can say that the answer is exact.** The caller passes
 `exactPage: { limit, offset }` next to `where`. A store that translated the whole predicate, with the
@@ -64,8 +66,8 @@ every order, so records that sort the same are neither repeated nor skipped betw
 
 - A custom `StorePort` that ignores all of this keeps working: `exactPage` is optional, and a store
   that never answers `exact` is asked for every candidate. To be safe for concurrent requests it has
-  to count versions on every update and to keep its transactions apart. The certification kit in
-  `@kerangka/ports/test-kits` now asks for both.
+  to count versions on every update, to check `expectedVersion` in an update and in a delete, and to
+  keep its transactions apart. The certification kit in `@kerangka/ports/test-kits` asks for all of it.
 - `planPredicate` in `@kerangka/ports` is the one translation. A store says which of its columns hold
   a field in its declared type, and gets a predicate and whether it is exact.
 - What is exact is decided by an answer and not by reasoning: `packages/server/test/store-parity.test.ts`

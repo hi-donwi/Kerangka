@@ -271,11 +271,14 @@ export interface StorePort {
 
   /**
    * Deletes a record by ID (supports soft delete if configured in entity model).
+   *
+   * With `expectedVersion`, only the record that the caller decided on is deleted: one that has
+   * another version by now is refused with a `VersionConflictError`, as in an update.
    */
   delete(
     entityName: string,
     id: string | number,
-    options?: { tenantId?: string; soft?: boolean; actor?: { id?: string } }
+    options?: { tenantId?: string; soft?: boolean; actor?: { id?: string }; expectedVersion?: number }
   ): Promise<boolean>;
 
   /**
