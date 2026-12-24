@@ -4,7 +4,7 @@
   "entities": {
     "Reservation": {
       "fields": {
-        "orderId": "uuid!",
+        "orderId": "string!",
         "active": "bool = true"
       },
       "actions": {

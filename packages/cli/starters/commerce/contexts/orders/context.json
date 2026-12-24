@@ -21,6 +21,6 @@
     }
   },
   "events": {
-    "OrderPlaced": { "orderId": "uuid!" }
+    "OrderPlaced": { "orderId": "string!" }
   }
 }

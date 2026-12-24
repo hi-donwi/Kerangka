@@ -23,8 +23,8 @@ interface Schedule {
 const JOB = "schedule";
 const PAGE = 500;
 
-/** The same parts give the same id, on every server, so each run is planned once. */
-function idOf(...parts: unknown[]): string {
+/** The same parts give the same id, on every server, so what it names is planned once. */
+export function idOf(...parts: unknown[]): string {
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 32);
 }
 

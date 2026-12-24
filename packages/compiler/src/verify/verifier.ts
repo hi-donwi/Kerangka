@@ -529,9 +529,10 @@ export function verifyPermissions(
 }
 
 /**
- * Verifies that every policy runs an action or transition that actually exists.
- * A policy pointing at a missing operation fails silently at run time, so it is an error
- * here: the reaction is built, dispatched, and refused.
+ * Verifies that every policy runs an action or transition that actually exists, on a record.
+ * A policy pointing at a missing operation does nothing at run time but leave a line in a log,
+ * so it is an error here. One without a `target` is a warning, because a host of the sidecar may
+ * run it on the record in its input.
  */
 export function verifyPolicyTargets(
   doc: KIRDocument | Record<string, unknown>,
@@ -577,6 +578,18 @@ export function verifyPolicyTargets(
         line: policyPos?.line,
         column: policyPos?.column,
         hint: `Declare action '${entityName}.${opName}' or correct the policy target.`,
+      });
+    } else if (opName !== "create" && policyDef.target === undefined) {
+      const policyPtr = pointer("policies", policyName);
+      const policyPos = locator?.locate(policyPtr);
+      findings.push({
+        severity: "warning",
+        code: "POLICY_NO_TARGET",
+        message: `Policy '${policyName}' runs '${target}' and names no ${entityName} to run it on.`,
+        path: policyPtr,
+        line: policyPos?.line,
+        column: policyPos?.column,
+        hint: `Add "target" with the key of the record, such as "event.data.id".`,
       });
     }
   }

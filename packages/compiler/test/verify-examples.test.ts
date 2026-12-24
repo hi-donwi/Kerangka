@@ -69,6 +69,22 @@ describe("keranga verify on the shipped examples", () => {
     });
 
     const result = verifyDocument(JSON.parse(source), source);
-    expect(result.findings.filter((f) => f.code === "POLICY_UNKNOWN_ACTION")).toEqual([]);
+    expect(result.findings.filter((f) => f.code.startsWith("POLICY_"))).toEqual([]);
+  });
+
+  it("warns about a policy that names no record to run on", () => {
+    const policy = { on: "OrderPlaced", run: "Order.archive" };
+    const source = JSON.stringify({
+      kerangka: "0.1",
+      app: "policy-without-target",
+      events: { OrderPlaced: { orderId: "uuid!" } },
+      entities: { Order: { fields: { archived: "bool = false" }, actions: { archive: { do: [{ set: { archived: true } }] } } } },
+      policies: { lost: policy, found: { ...policy, target: "event.data.orderId" } },
+    });
+
+    const result = verifyDocument(JSON.parse(source), source);
+    expect(result.findings.filter((f) => f.code.startsWith("POLICY_"))).toEqual([
+      expect.objectContaining({ code: "POLICY_NO_TARGET", severity: "warning", path: "/policies/lost" }),
+    ]);
   });
 });

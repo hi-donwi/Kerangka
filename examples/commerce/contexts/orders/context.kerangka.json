@@ -46,12 +46,12 @@
   },
   "events": {
     "OrderPlaced": {
-      "orderId": "uuid!",
+      "orderId": "string!",
       "customerId": "uuid!",
       "amount": "decimal(12,2)!"
     },
     "OrderCancelled": {
-      "orderId": "uuid!"
+      "orderId": "string!"
     }
   }
 }

@@ -27,6 +27,10 @@ const model = (schedules: Record<string, object>, rest: Record<string, unknown> 
         },
       },
       Report: { fields: { id: "string!", title: "string!" } },
+      Digest: {
+        fields: { id: "string!", title: "string!", by: "string" },
+        actions: { create: { roles: ["system"], do: [{ set: { by: "actor.id" } }] } },
+      },
     },
     schedules,
     ...rest,
@@ -116,6 +120,13 @@ describe.each<[string, (kir: ReturnType<typeof model>) => Pick<ServerOptions, "s
     expect((await store.find<{ id: string }>("Invoice")).items.map((item) => item.id)).toEqual(["b"]);
     await run(server, NEXT);
     expect(await titles()).toEqual(["Sales", "Sales"]);
+  });
+
+  it("create a record with the action that the model declares for it", async () => {
+    const { server, store } = setup({ digest: { ...NIGHTLY, run: "Digest.create", input: { title: "Sales" } } });
+    await run(server, BEFORE);
+    await run(server, DUE);
+    expect((await store.find("Digest")).items).toEqual([expect.objectContaining({ title: "Sales", by: "system" })]);
   });
 
   it("move a workflow on, and tell those who watch the records", async () => {
