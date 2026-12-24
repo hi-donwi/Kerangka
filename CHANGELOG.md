@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-24
+
+Four fixes to the MCP tools of `KerangkaServer`: delete works, an action gets its input, a name may hold an underscore,
+and a change shows in an open list. A project on `^0.5.0` takes this version with its next update. **Read the first
+entry if you connect an assistant**, because it can delete records from now on.
+
 ### Fixed
 
 - The MCP tool `delete_<entity>` deletes the record. `KerangkaServer` listed it and answered that it is not recognized.
