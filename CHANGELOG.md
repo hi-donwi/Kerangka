@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- The MCP tool `delete_<entity>` deletes the record. `KerangkaServer` listed it and answered that it is not recognized.
+  It asks for what `DELETE /api/<entity>/<id>` asks for: the permission, the roles and the `when` of a `delete` that the
+  model declares, and the tenant. An assistant that you connect can now delete what these let it delete, for good.
+- An update, an action or a transition over MCP reaches the change stream of its entity, so a list that is open in a
+  browser shows it, as after a change over REST. Only a create did.
+
 ## [0.5.0] - 2026-12-24
 
 The server does what a model says about the records that follow from others: it runs `policies`, it stores what a
