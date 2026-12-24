@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-24
+
+The server does what a model says about the records that follow from others: it runs `policies`, it stores what a
+`create` statement makes, and an action called `create`, `update` or `delete` holds for every such request. A model that
+has none of the three works as before, and no database changes. **Read "Changed" before you upgrade a model with such an
+action**, because it now refuses callers that 0.4.0 let in, and `enablePolicies` if your own code reacts to
+the events. A project on `^0.4.0` does not take this version by itself: raise it there.
+
 ### Added
 
 - **The server runs the `policies` of a model** (ADR-0063). An event was emitted and nothing followed: in the `commerce`
