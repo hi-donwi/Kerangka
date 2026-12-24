@@ -12,6 +12,13 @@ All notable changes to this project are documented here. The format follows
   places the children of rows and bars where the document says, and shows the icon of a badge. A project that you have
   keeps its version until you raise it.
 
+### Fixed
+
+- The app page shows the message of an action that failed as a failure: an exclamation mark in red, where it had the
+  green check of a confirmation. A screen reader says it at once. A test that looks for this message by the role
+  `status` needs `alert`. The app page, Studio, the projector, the kitchen sink, the React example and new React
+  projects run on `uidl-runtime` 0.4.2.
+
 ## [0.8.0] - 2026-12-24
 
 A security release for code that calls the TypeScript engine itself. **Upgrade if your code calls `run`, `plan` or `can`
