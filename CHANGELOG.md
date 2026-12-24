@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-24
+
+A security release. **Upgrade if your application runs on `KerangkaServer`, or calls the TypeScript engine with input from
+outside**, and it can be reached without a signed-in caller: up to 0.6.0 such a request could name its own roles. Before
+you upgrade, look for an action called `delete` in your model. From now on it deletes the record, as "Changed" says.
+Nothing changes for a database. A project on `^0.6.0` does not take this version by itself: raise it there.
+
 ### Security
 
 - **The input of an action never says who calls it.** The TypeScript engine took an input with a `roles` property for the
