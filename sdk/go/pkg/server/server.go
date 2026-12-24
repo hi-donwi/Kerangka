@@ -379,7 +379,11 @@ func actorRoles(r *http.Request) []string {
 func (s *Server) authorize(w http.ResponseWriter, entity, operation string, actor *engine.ActorContext) bool {
 	decision := s.engine.Authorize(entity, operation, actor.Roles)
 	if decision.Allowed {
-		return true
+		reason := s.engine.UnsupportedAction(entity, operation)
+		if reason == "" {
+			return true
+		}
+		decision = engine.Decision{Code: "UNSUPPORTED", Reason: reason}
 	}
 	if decision.Code == "UNSUPPORTED" {
 		writeProblem(w, http.StatusNotImplemented, "UNSUPPORTED", "Not Supported By This Engine", decision.Reason)

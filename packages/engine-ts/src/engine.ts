@@ -32,6 +32,8 @@ import {
   AvailableOperation,
   CanResult,
   CloudEvent,
+  CreatedRecord,
+  CreatedRecordsDecision,
   DecisionHitPolicy,
   DecisionResult,
   DecisionRule,
@@ -42,6 +44,8 @@ import {
   ExecutionPlan,
   ExecutionResult,
   ExecutionTrace,
+  NewRecordContext,
+  NewRecordDecision,
   PolicyInvocation,
   QueryPlan,
   ReactionResult,
@@ -63,6 +67,9 @@ interface NormalizedArgs {
 
 /** How deep `if` and `transition` statements may nest before the model is refused. */
 const MAX_STATEMENT_DEPTH = 8;
+
+/** The operations every entity has. An action of the same name is that operation, as the model wants it. */
+const BUILT_IN_WRITES: ReadonlySet<string> = new Set(["create", "update", "delete"]);
 
 interface StatementContext {
   entityName: string;
@@ -1762,9 +1769,9 @@ export class Engine {
   }
 
   /**
-   * `{"create": {"entity": "X", "values": {…}}}`. The new aggregate is computed and
-   * validated before it is handed to the host as a `persist` effect, so a created
-   * record is never invalid.
+   * `{"create": {"entity": "X", "values": {…}}}`. The new aggregate gets the tenant of the run
+   * and its defaults, is computed and validated before it is handed to the host as a `persist`
+   * effect, so a created record is never invalid.
    */
   private applyCreate(
     declared: { entity?: string; values?: Record<string, unknown> },
@@ -1786,8 +1793,12 @@ export class Engine {
     for (const [k, v] of Object.entries(declared.values ?? {})) {
       values[k] = this.resolveCell(v, ctx.record, { input: ctx.input, actor: ctx.actor, now: ctx.nowIso });
     }
+    if (ctx.actor?.tenantId && this.isTenantScoped(entityName)) {
+      const field = this.tenantField(entityName);
+      if (values[field] === undefined || values[field] === null || values[field] === "") values[field] = ctx.actor.tenantId;
+    }
 
-    const projected = this.compute(entityName, values, ctx.nowIso);
+    const projected = this.compute(entityName, this.applyDefaults(entityName, values, ctx.actor, ctx.nowIso), ctx.nowIso);
     const validation = this.validate(entityName, projected, ctx.nowIso);
     const first = validation.errors[0];
     if (first) {
@@ -2056,6 +2067,104 @@ export class Engine {
   }
 
   /**
+   * Whether the `update` or `delete` that the model declares as an action holds for a stored record
+   * now: its roles, and its guard with `input` (ADR-0064). An entity that declares none allows it.
+   * Ask it next to `canOperate`, which has no input to give a guard.
+   */
+  canChange(
+    entityName: string,
+    operation: "update" | "delete",
+    record: Record<string, unknown>,
+    input: Record<string, unknown>,
+    actor?: ActorContext,
+  ): CanResult {
+    if (this.ir.entities?.[entityName]?.actions?.[operation] === undefined) return { allowed: true };
+    return this.can(entityName, operation, record, input, actor);
+  }
+
+  /**
+   * The record to store for a create, or why there is none (ADR-0064).
+   *
+   * The one decision for every way in: who may create, what the caller may write (ADR-0056), the
+   * defaults, the `create` action where the model declares one, and the rules. What that action
+   * emits and asks for comes along, for the host to deliver as after any other run.
+   */
+  newRecord(entityName: string, input: Record<string, unknown>, context: NewRecordContext = {}): NewRecordDecision {
+    const { actor, tenantId, newKey, now = new Date() } = context;
+    const { key = "id", actions } = this.ir.entities?.[entityName] ?? {};
+    const declared = actions?.create;
+
+    // What the action asks for and the entity does not have is for its statements to read.
+    const ofAction = (name: string) => Object.hasOwn(declared?.input ?? {}, name) && !this.hasProperty(entityName, name);
+    const own = Object.fromEntries(Object.entries(input).filter(([name]) => !ofAction(name)));
+    const accepted = this.acceptWrite(entityName, own, { tenantId });
+    // A grant may depend on the record, which is what will be stored, not all that was sent.
+    const values = accepted.ok
+      ? { ...accepted.values, ...(tenantId ? { [this.tenantField(entityName)]: tenantId } : {}) }
+      : own;
+    const permitted = this.canOperate(entityName, "create", actor, values);
+    if (!permitted.allowed) {
+      return { ok: false, code: permitted.code ?? "PERMISSION_DENIED", reason: permitted.reason ?? "Permission denied.", errors: [] };
+    }
+    if (!accepted.ok) return accepted;
+
+    const named = values[key] !== undefined && values[key] !== null && values[key] !== "";
+    let record = this.applyDefaults(entityName, values, actor, now);
+    const events: CloudEvent[] = [];
+    const effects: Effect[] = [];
+    if (!named && newKey !== undefined) record[key] = newKey;
+    if (declared) {
+      const result = this.run(entityName, "create", record, input, actor, { now });
+      if (!result.ok) {
+        const code = result.code ?? "ACTION_FAILED";
+        return { ok: false, code, reason: result.message ?? code, errors: [] };
+      }
+      record = result.record ?? record;
+      events.push(...(result.events ?? []));
+      effects.push(...(result.effects ?? []));
+    }
+
+    if (tenantId && record[this.tenantField(entityName)] !== tenantId) {
+      return { ok: false, code: "PERMISSION_DENIED", reason: "A record belongs to the tenant of the request that creates it.", errors: [] };
+    }
+
+    // A key the model requires is the caller's to name: the host's does not stand in for it.
+    const { [key]: _made, ...unnamed } = record;
+    const validation = this.validate(entityName, named ? record : unnamed, now);
+    if (!validation.valid) {
+      const reason = "Record fails validation against entity rules and constraints";
+      return { ok: false, code: "INPUT_INVALID", reason, errors: validation.errors };
+    }
+    return { ok: true, record: this.compute(entityName, record, now), events, effects };
+  }
+
+  /**
+   * What a run makes besides its own record: the new aggregates its `create` statements ask for, in
+   * the tenant of the run, or why they cannot be stored there. A host stores them with the change of
+   * the run, as one commit. A run persists its own record last.
+   */
+  createdRecords(effects: readonly Effect[] | undefined, tenantId?: string): CreatedRecordsDecision {
+    const persisted = (effects ?? []).filter((effect) => effect.type === "persist");
+    const records: CreatedRecord[] = [];
+    for (const { entity, record } of persisted.slice(0, -1)) {
+      if (!this.isTenantScoped(entity)) {
+        records.push({ entity, record });
+        continue;
+      }
+      if (!tenantId) {
+        return { ok: false, code: "TENANT_REQUIRED", reason: `'${entity}' is tenant-scoped and the run that creates one names no tenant.` };
+      }
+      const field = this.tenantField(entity);
+      const named = record[field];
+      if (named !== undefined && named !== null && named !== "" && named !== tenantId) {
+        return { ok: false, code: "PERMISSION_DENIED", reason: "A record belongs to the tenant of the request that creates it." };
+      }
+      records.push({ entity, record: { ...record, [field]: tenantId } });
+    }
+    return { ok: true, records };
+  }
+
+  /**
    * The read predicate for an entity, or a refusal.
    *
    * One call, one decision. Splitting this into "is it allowed" and "what is the predicate" is
@@ -2192,15 +2301,26 @@ export class Engine {
       };
     }
 
+    // No actor, or an actor with no roles, satisfies nothing. Written out, because the whole
+    // point of ADR-0008 is that this branch is never accidentally permissive.
+    const roles = actor && Array.isArray(actor.roles) ? actor.roles : [];
+
+    // A model that declares `create`, `update` or `delete` as an action says who may do that, by
+    // whichever way it is asked for (ADR-0064).
+    const required: unknown = BUILT_IN_WRITES.has(operation) ? entity.actions?.[operation]?.roles : undefined;
+    if (Array.isArray(required) && required.length > 0 && !required.some((role) => roles.includes(role))) {
+      return {
+        allowed: false,
+        code: "PERMISSION_DENIED",
+        reason: `The action '${operation}' of '${entityName}' requires one of [${required.join(", ")}]`,
+      };
+    }
+
     const permissions = entity.permissions as Record<string, unknown> | undefined;
     if (!permissions || !Object.prototype.hasOwnProperty.call(permissions, operation)) {
       return { allowed: true };
     }
     const declared = permissions[operation];
-
-    // No actor, or an actor with no roles, satisfies nothing. Written out, because the whole
-    // point of ADR-0008 is that this branch is never accidentally permissive.
-    const roles = actor && Array.isArray(actor.roles) ? actor.roles : [];
 
     if (Array.isArray(declared)) {
       if (declared.length > 0 && declared.some((role) => roles.includes(role))) return { allowed: true };

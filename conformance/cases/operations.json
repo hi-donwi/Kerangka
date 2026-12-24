@@ -1203,6 +1203,204 @@
       }
     },
     {
+      "id": "op-create-defaults",
+      "description": "A created record has the defaults of the fields its values leave out, and an empty value is not one",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "actions": {
+                "go": {
+                  "do": [
+                    {
+                      "create": {
+                        "entity": "Ticket",
+                        "values": {
+                          "orderId": "id",
+                          "note": null
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "Ticket": {
+              "fields": {
+                "id": "string",
+                "orderId": "string!",
+                "status": "enum(open,done)! = open",
+                "openedOn": "datetime! = now()",
+                "openedBy": "string = actor.id",
+                "note": "string = none"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "go",
+        "record": {
+          "id": "o-1"
+        },
+        "now": "2026-03-01T10:00:00.000Z",
+        "actor": {
+          "id": "u-1",
+          "roles": []
+        }
+      },
+      "expect": {
+        "ok": true,
+        "effects": [
+          {
+            "type": "persist",
+            "entity": "Ticket",
+            "record": {
+              "orderId": "o-1",
+              "note": null,
+              "status": "open",
+              "openedOn": "2026-03-01T10:00:00.000Z",
+              "openedBy": "u-1"
+            }
+          },
+          {
+            "type": "persist",
+            "entity": "Order",
+            "record": {
+              "id": "o-1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "op-create-tenant",
+      "description": "A created record belongs to the tenant of the run, unless it names one",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "actions": {
+                "go": {
+                  "do": [
+                    {
+                      "create": {
+                        "entity": "Ticket",
+                        "values": {
+                          "orderId": "id"
+                        }
+                      }
+                    },
+                    {
+                      "create": {
+                        "entity": "Ticket",
+                        "values": {
+                          "orderId": "id",
+                          "tenantId": "'t-2'"
+                        }
+                      }
+                    },
+                    {
+                      "create": {
+                        "entity": "Memo",
+                        "values": {
+                          "orderId": "id"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "Ticket": {
+              "fields": {
+                "orderId": "string!",
+                "tenantId": "string!"
+              }
+            },
+            "Memo": {
+              "fields": {
+                "orderId": "string!"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "go",
+        "record": {
+          "id": "o-1"
+        },
+        "now": "2026-03-01T10:00:00.000Z",
+        "actor": {
+          "id": "u-1",
+          "roles": [],
+          "tenantId": "t-1"
+        }
+      },
+      "expect": {
+        "ok": true,
+        "effects": [
+          {
+            "type": "persist",
+            "entity": "Ticket",
+            "record": {
+              "orderId": "o-1",
+              "tenantId": "t-1"
+            }
+          },
+          {
+            "type": "persist",
+            "entity": "Ticket",
+            "record": {
+              "orderId": "o-1",
+              "tenantId": "t-2"
+            }
+          },
+          {
+            "type": "persist",
+            "entity": "Memo",
+            "record": {
+              "orderId": "o-1"
+            }
+          },
+          {
+            "type": "persist",
+            "entity": "Order",
+            "record": {
+              "id": "o-1"
+            }
+          }
+        ]
+      }
+    },
+    {
       "id": "op-create-invalid",
       "description": "A created record that its entity refuses refuses the operation",
       "input": {

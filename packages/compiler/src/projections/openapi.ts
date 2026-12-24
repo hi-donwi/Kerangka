@@ -7,6 +7,7 @@
 
 import { embeddedTargetsOf, toJsonSchemaField } from "./json-schema-field.js";
 import { actionResultSchema } from "./action-result.js";
+import { createInputs } from "./create-inputs.js";
 import { withOperationalRoutes } from "./operational-openapi.js";
 import { FieldDefinition, KIRDocument } from "../types.js";
 
@@ -82,6 +83,9 @@ export class OpenAPIGenerator {
           }
         }
       }
+      const inputProperties = Object.fromEntries(
+        createInputs(entity).map(([name, field]) => [name, fieldSchema(field)])
+      );
 
       schemas[entityName] = {
         type: "object",
@@ -94,7 +98,7 @@ export class OpenAPIGenerator {
         schemas[`Create${entityName}Request`] = {
           type: "object",
           description: `Payload for creating a new ${entityName}`,
-          properties: createProperties,
+          properties: { ...createProperties, ...inputProperties },
           required: createRequired.length > 0 ? createRequired : undefined
         };
 

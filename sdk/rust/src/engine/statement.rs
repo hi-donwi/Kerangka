@@ -5,7 +5,7 @@ use super::model::{Emit, Part, Timer};
 use super::plan::Run;
 use super::{Effect, Refusal};
 use crate::error::{EvalError, ModelError};
-use crate::value::Value;
+use crate::value::{Map, Value};
 
 /// How deep `if` and `transition` statements may nest.
 const MAX_DEPTH: usize = 8;
@@ -201,10 +201,23 @@ impl<'e> Run<'e> {
                 };
                 let value =
                     |(field, cell): &(String, Cell)| Ok((field.clone(), self.resolve(cell)?));
-                let values = values.iter().map(value).collect::<Result<_, EvalError>>()?;
-                let record = self
-                    .engine
-                    .computed(created, Value::Map(values), Some(&self.now))?;
+                let mut values = values
+                    .iter()
+                    .map(value)
+                    .collect::<Result<Map, EvalError>>()?;
+                if let Some(tenant) = self.tenant.as_deref().filter(|tenant| !tenant.is_empty()) {
+                    let field = self.engine.tenant_field(created);
+                    if self.engine.is_of_tenant(created)
+                        && values.get(field).is_none_or(Value::is_blank)
+                    {
+                        values.insert(field.into(), tenant.into());
+                    }
+                }
+                let now = Value::String(self.now.clone());
+                let values =
+                    self.engine
+                        .with_defaults(created, Value::Map(values), &self.actor, &now);
+                let record = self.engine.computed(created, values, Some(&self.now))?;
                 if let Some(first) = self
                     .engine
                     .violations(created, &record, Some(&self.now))

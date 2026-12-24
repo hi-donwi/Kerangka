@@ -232,6 +232,31 @@ class TestPermissionsAndCanOperate(unittest.TestCase):
         self.assertFalse(dec_other.allowed)
         self.assertEqual(dec_other.code, "PERMISSION_DENIED")
 
+    def test_roles_of_a_declared_action(self):
+        invoice = {
+            "permissions": {"update": ["clerk", "manager"]},
+            "actions": {
+                "create": {"roles": ["system"]},
+                "update": {"roles": ["manager"]},
+                "delete": {"roles": []},
+                "read": {"roles": ["system"]},
+            },
+        }
+        engine = ReferenceEngine({"entities": {"Invoice": invoice}})
+        for operation, role, allowed in (
+            ("create", "customer", False),
+            ("create", "system", True),
+            ("update", "clerk", False),
+            ("update", "manager", True),
+            ("delete", "customer", True),  # It names no role.
+            ("read", "customer", True),  # An action called "read" is not the reading of records.
+        ):
+            with self.subTest(operation=operation, role=role):
+                got = engine.can_operate("Invoice", operation, {"roles": [role]})
+                self.assertEqual(got.allowed, allowed)
+                self.assertEqual(got.code == "PERMISSION_DENIED", not allowed)
+        self.assertFalse(engine.can_operate("Invoice", "create").allowed)
+
 
 class TestAuthorizeReadAndReadFilter(unittest.TestCase):
     def setUp(self):

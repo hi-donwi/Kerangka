@@ -37,6 +37,7 @@ than skipped, because skipping would grant what the model forbids (ADR-0008, ADR
 | A rule with `versions` | The version of the record's `effectiveDate`, or of today without one. A date that no version covers is refused (`EFFECTIVE_VERSION_GAP` and the codes beside it) |
 | A rule or an invariant outside that subset, or one that reads a computed field this SDK leaves empty | `RULE_UNSUPPORTED` or `INVARIANT_UNSUPPORTED`; the server answers 501 to every write it applies to, and stores nothing |
 | A role-map permission with a condition (`"billing": "status == 'draft'"`) | 501 for that caller from the server. `CanOperate` decides it when it is given the record; roles mapped to `true` and role lists are enforced |
+| An action called `create`, `update` or `delete` | Its roles hold for the routes that write, and in `CanOperate` (ADR-0064). The rest of it is not run: a `when`, and for a create also `run`, `do`, `then` and `emit`, answer 501. `UnsupportedAction` names it |
 | A `readFilter` | Reads of that entity answer 501. `AuthorizeRead` and `EvalFilter` apply it to records you hold |
 | A computed field with an expression it does not compute | Left empty; a value the caller sends for it is ignored |
 

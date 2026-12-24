@@ -18,8 +18,25 @@ All notable changes to this project are documented here. The format follows
   `false` before you start the new version**, or each event is answered twice.
 - `kerangka verify` warns with `POLICY_NO_TARGET` about a policy that names no record to run on.
 
+### Changed
+
+- **An action called `create`, `update` or `delete` holds for every such request** (ADR-0064). In the `commerce` example
+  the `create` of an invoice is for `system`, and `POST /api/invoice` still made one for anyone, because it read
+  `permissions` only. Now the roles and the `when` of the action count too, over REST and MCP, in `KerangkaServer` and
+  in the Hono adapter, and a create runs what the action does and emits. **Before you upgrade, look for such actions in
+  your model:** who creates, updates or deletes these records needs a role of the action, and where `permissions` name
+  roles, one of those as well.
+- `canOperate` answers for the roles of such an action, in the TypeScript, Go, Python, Rust and Dart engines. The Go
+  server runs no actions, so it answers 501 where one has more than roles: a guard, or for a create also statements
+  or events.
+- OpenAPI, the MCP tools and GraphQL describe the inputs of a declared `create` with the fields of its entity.
+- `kerangka verify` and Studio point out a form that is shown to a role which a declared `create` does not name.
+
 ### Fixed
 
+- **What a `create` statement makes is stored** (ADR-0064). An action or a transition with one answered 200 and the
+  record was gone, in `KerangkaServer` and in the Hono adapter. It is stored with the change of the run, or neither
+  is, in the tenant of the run. It has the defaults of its entity, also in the Rust engine.
 - A schedule that runs a `create` which the model declares makes the record. It did nothing.
 - In the `commerce` example and starter `orderId` is a text, as the key of an order is. It was a `uuid`, so the
   invoice of an order could not be stored.

@@ -119,9 +119,19 @@ impl Engine {
         now: Option<&str>,
     ) -> Result<Record, Refusal> {
         let entity = self.entity(entity)?;
-        let mut record = self.decoded(entity, record);
         let actor = actor.map_or(Value::Null, Actor::to_value);
         let now = Value::String(now.map_or_else(|| Ok(temporal::clock()), temporal::normalize)?);
+        let record = self.with_defaults(entity, self.decoded(entity, record), &actor, &now);
+        Ok(super::to_record(&record))
+    }
+
+    pub(crate) fn with_defaults(
+        &self,
+        entity: &Entity,
+        mut record: Value,
+        actor: &Value,
+        now: &Value,
+    ) -> Value {
         for (name, field) in &entity.fields {
             let Some(default) = field.default.as_ref().filter(|_| !record.has(name)) else {
                 continue;
@@ -129,14 +139,14 @@ impl Engine {
             let value = match default {
                 Default::Literal(value) => value.clone(),
                 Default::Computed(expr, written) => {
-                    let names = [("actor", &actor), ("now", &now)];
+                    let names = [("actor", actor), ("now", now)];
                     let value = self.value_of(expr, &record, &names, None);
                     value.map_or_else(|_| written.clone(), |value| field.held(value))
                 }
             };
             record.set(name, value);
         }
-        Ok(super::to_record(&record))
+        record
     }
 
     /// A record with its computed fields. One whose formula fails, such as a division by zero, is null:

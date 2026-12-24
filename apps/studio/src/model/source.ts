@@ -62,6 +62,8 @@ export interface ModelEntity {
   permissions: Partial<Record<PermissionOperation, PermissionGrant>>;
   workflow?: ModelWorkflow;
   actions: string[];
+  /** The roles of an action declared as `create`, which every create asks for (ADR-0064). Absent where there are none. */
+  createRoles?: string[];
 }
 
 export interface ModelView {
@@ -167,11 +169,17 @@ function readEntity(name: string, value: unknown): ModelEntity {
     permissions,
     workflow: readWorkflow(entity.workflow),
     actions: isRecord(entity.actions) ? Object.keys(entity.actions) : [],
+    ...createRoles(isRecord(entity.actions) && isRecord(entity.actions.create) ? entity.actions.create.roles : undefined),
   };
 }
 
 /** The strings of a list, or undefined when the value is not a list. */
 const stringList = (value: unknown): string[] | undefined => (Array.isArray(value) ? strings(value) : undefined);
+
+const createRoles = (value: unknown): Pick<ModelEntity, "createRoles"> => {
+  const roles = stringList(value);
+  return roles?.length ? { createRoles: roles } : {};
+};
 
 function readViews(value: unknown): ModelView[] {
   if (!isRecord(value)) return [];
@@ -235,6 +243,7 @@ function fromInspection(inspection: Inspection | null): Model {
             }
           : undefined,
         actions: entity.operations.filter((item) => item.kind === "action").map((item) => item.name),
+        ...createRoles(entity.operations.find((item) => item.kind === "action" && item.name === "create")?.roles),
       };
     }),
   };

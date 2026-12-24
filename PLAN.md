@@ -461,7 +461,8 @@ Fields may be marked `sensitive` (never cached or stored offline), `personal` (p
 data: masked in logs and traces, recorded in the audit trail, later exportable and
 erasable), or carry `renamedFrom` (migrations). Rules and decision tables may carry
 `versions` with `validFrom` and `validTo` (§5.12). Every non-embedded entity gets implicit `create`, `update`,
-and `delete` actions, subject to its permissions.
+and `delete` actions, subject to its permissions. An action of one of these names says more about
+it: its `roles` and its `when` hold as well, and a declared `create` runs for every create (ADR-0064).
 
 ### 5.4 Shorthand and object form
 

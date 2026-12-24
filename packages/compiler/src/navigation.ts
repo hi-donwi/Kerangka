@@ -94,14 +94,19 @@ export function screenRequirement(view: unknown): ScreenRequirement | undefined 
  * Whether one role is granted an entity operation, read as the engine reads it: an operation
  * the permissions do not mention is open, a list grants the roles it names, and a map grants
  * a role mapped to `true`, or to a condition when `conditionalAllowed` says the condition is
- * decided later.
+ * decided later. With the `actions` of the entity, the roles of one that is declared as `create`,
+ * `update` or `delete` must include the role too (ADR-0064).
  */
 export function roleGranted(
   permissions: unknown,
   operation: string,
   role: string,
-  conditionalAllowed: boolean
+  conditionalAllowed: boolean,
+  actions?: unknown
 ): boolean {
+  const action = ["create", "update", "delete"].includes(operation) && isRecord(actions) ? actions[operation] : undefined;
+  const required = isRecord(action) ? action.roles : undefined;
+  if (Array.isArray(required) && required.length > 0 && !required.includes(role)) return false;
   if (!isRecord(permissions) || !Object.prototype.hasOwnProperty.call(permissions, operation)) return true;
   const declared = permissions[operation];
   if (Array.isArray(declared)) return declared.includes(role);

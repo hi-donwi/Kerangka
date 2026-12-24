@@ -106,6 +106,23 @@ describe("frontend flow (ADR-0052)", () => {
     expect(screenAccess({ requirement: undefined }, "manager", model)).toEqual({ kind: "open" });
   });
 
+  it("asks for the roles of a create that the model declares, in the source and in the inspection", () => {
+    const model = modelWith((document) => {
+      document.entities.Request.actions = { create: { roles: ["manager"] } };
+      document.entities.Request.permissions.create = ["employee", "manager"];
+    });
+    const form = buildFrontendFlow(screens, model).screens[1]!;
+    const refused = { kind: "refused", reason: "'employee' is not granted create on Request." };
+    expect(screenAccess(form, "employee", model)).toEqual(refused);
+    expect(screenAccess(form, "manager", model)).toEqual({ kind: "allowed" });
+
+    const operations = [{ name: "create", kind: "action", roles: ["manager"], guarded: false }];
+    const inspection = { roles: [], navigation: [], screens: [], entities: [{ name: "Request", fields: [], operations }] };
+    const inspected = readModel(undefined, inspection as unknown as Parameters<typeof readModel>[1]);
+    expect(screenAccess(form, "employee", inspected)).toEqual(refused);
+    expect(screenAccess(form, "manager", inspected)).toEqual({ kind: "allowed" });
+  });
+
   it("draws one role for a model that declares none", () => {
     const model = modelWith((document) => {
       delete document.roles;

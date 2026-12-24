@@ -17,6 +17,27 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const invoicingPath = path.resolve(__dirname, "../../../examples/invoicing.kerangka.json");
 const invoicingSource = fs.readFileSync(invoicingPath, "utf-8");
 
+it("a create is described with the inputs of the create action that the model declares", () => {
+  const kir = compile({
+    kerangka: "0.1",
+    app: "shop",
+    entities: {
+      Invoice: {
+        fields: { id: "string!", total: "int", note: "string" },
+        actions: { create: { input: { reason: "string", total: "int" }, do: [{ set: { note: "input.reason" } }] } },
+      },
+    },
+  } as never);
+  const names = ["id", "note", "reason", "total"];
+  const { schemas } = (generateOpenAPI(kir) as any).components;
+  expect(Object.keys(schemas.CreateInvoiceRequest.properties).sort()).toEqual(names);
+  expect(schemas.UpdateInvoiceRequest.properties).not.toHaveProperty("reason");
+  const tool = generateMcpTools(kir).find(({ name }) => name === "create_invoice")!;
+  expect(Object.keys(tool.inputSchema.properties).sort()).toEqual(names);
+  const input = generateGraphQL(kir).match(/input CreateInvoiceInput \{([^}]*)\}/)![1]!;
+  expect(input.match(/\w+(?=:)/g)!.sort()).toEqual(names);
+});
+
 describe("Kerangka Projections", () => {
   const kir = compile(invoicingSource);
 

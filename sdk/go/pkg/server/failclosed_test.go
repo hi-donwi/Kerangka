@@ -127,3 +127,47 @@ func TestAReadFilterIsRefusedNotSkipped(t *testing.T) {
 		t.Fatalf("get under read filter: expected 501, got %d", w.Code)
 	}
 }
+
+// A model may declare `create`, `update` or `delete` as an action. Its roles hold for the routes that
+// write records, and what this engine does not run of it is refused and not skipped (ADR-0064).
+func TestADeclaredActionHoldsForTheRoutesThatWrite(t *testing.T) {
+	today := map[string]any{"$expr": "today", "args": []any{}}
+	fields := map[string]any{"id": map[string]any{"type": "string", "required": true}, "by": map[string]any{"type": "string"}}
+	entity := func(actions map[string]any) kir.Entity { return kir.Entity{Fields: fields, Actions: actions} }
+	srv := server.New(&kir.Document{KIR: "0.1", App: "declared", Entities: map[string]kir.Entity{
+		"Invoice": entity(map[string]any{
+			"create": map[string]any{"roles": []any{"system"}},
+			"delete": map[string]any{"roles": []any{"admin"}},
+		}),
+		"Report": entity(map[string]any{
+			"create": map[string]any{"do": []any{map[string]any{"set": map[string]any{"by": "actor.id"}}}},
+		}),
+		"Letter": entity(map[string]any{
+			"create": map[string]any{"then": []any{map[string]any{"set": map[string]any{"by": "actor.id"}}}},
+		}),
+		"Lock": entity(map[string]any{
+			"update": map[string]any{"when": today},
+			"delete": map[string]any{"when": today},
+		}),
+	}}, server.NewMemoryStore())
+
+	for _, tc := range []struct {
+		method, path, role, body string
+		want                     int
+	}{
+		{"POST", "/api/Invoice", "customer", `{"id":"i-1"}`, http.StatusForbidden},
+		{"POST", "/api/Invoice", "", `{"id":"i-1"}`, http.StatusForbidden},
+		{"POST", "/api/Invoice", "system", `{"id":"i-1"}`, http.StatusCreated},
+		{"DELETE", "/api/Invoice/i-1", "customer", "", http.StatusForbidden},
+		{"DELETE", "/api/Invoice/i-1", "admin", "", http.StatusNoContent},
+		{"POST", "/api/Report", "admin", `{"id":"r-1"}`, http.StatusNotImplemented},
+		{"POST", "/api/Letter", "admin", `{"id":"r-1"}`, http.StatusNotImplemented},
+		{"POST", "/api/Lock", "admin", `{"id":"l-1"}`, http.StatusCreated},
+		{"PUT", "/api/Lock/l-1", "admin", `{"by":"u-1"}`, http.StatusNotImplemented},
+		{"DELETE", "/api/Lock/l-1", "admin", "", http.StatusNotImplemented},
+	} {
+		if got := do(t, srv, tc.method, tc.path, tc.role, tc.body); got.Code != tc.want {
+			t.Errorf("%s %s by %q: got %d, want %d: %s", tc.method, tc.path, tc.role, got.Code, tc.want, got.Body)
+		}
+	}
+}

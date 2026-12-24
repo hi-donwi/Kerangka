@@ -95,6 +95,10 @@ class ExecutionResult:
     events: List[Dict[str, Any]] = field(default_factory=list)
 
 
+# The operations every entity has. An action of the same name is that operation, as the model wants it.
+BUILT_IN_WRITES = frozenset({"create", "update", "delete"})
+
+
 class ReferenceEngine:
     """Pure in-memory reference execution engine for Kerangka models in Python."""
 
@@ -113,14 +117,27 @@ class ReferenceEngine:
         if not entity:
             return Decision(allowed=False, code="UNKNOWN_ENTITY", reason=f"Unknown entity '{entity_name}'")
 
+        roles = (actor or {}).get("roles", [])
+        if not isinstance(roles, list):
+            roles = []
+
+        # A model that declares `create`, `update` or `delete` as an action says who may do that,
+        # by whichever way it is asked for (ADR-0064).
+        actions = entity.get("actions")
+        action = actions.get(operation) if operation in BUILT_IN_WRITES and isinstance(actions, dict) else None
+        required = action.get("roles") if isinstance(action, dict) else None
+        if isinstance(required, list) and required and not any(r in roles for r in required):
+            return Decision(
+                allowed=False,
+                code="PERMISSION_DENIED",
+                reason=f"The action '{operation}' of '{entity_name}' requires one of {required}",
+            )
+
         permissions = entity.get("permissions")
         if not isinstance(permissions, dict) or operation not in permissions:
             return Decision(allowed=True)
 
         declared = permissions[operation]
-        roles = (actor or {}).get("roles", [])
-        if not isinstance(roles, list):
-            roles = []
 
         if isinstance(declared, list):
             if any(r in roles for r in declared):

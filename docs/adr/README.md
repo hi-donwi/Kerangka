@@ -67,3 +67,4 @@ This directory records all significant architectural, semantic, and structural d
 | [0061](0061-every-server-plans-the-schedules-of-its-model.md) | Every Server Plans the Schedules of Its Model | Accepted | 2026-12-23 |
 | [0062](0062-a-value-is-unique-within-its-tenant.md) | A Value Is Unique within Its Tenant | Accepted | 2026-12-23 |
 | [0063](0063-a-policy-reacts-through-the-job-queue.md) | A Policy Reacts through the Job Queue | Accepted | 2026-12-24 |
+| [0064](0064-a-declared-create-is-the-create-of-its-entity.md) | A Declared `create` Is the Create of Its Entity | Accepted | 2026-12-24 |

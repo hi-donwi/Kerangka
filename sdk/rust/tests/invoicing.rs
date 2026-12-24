@@ -109,3 +109,36 @@ fn threads_share_one_engine() -> Result<(), Box<dyn Error>> {
     });
     Ok(())
 }
+
+#[test]
+fn the_roles_of_a_declared_action_hold() {
+    let engine = Engine::load(
+        r#"{ "kir": "0.1", "app": "declared", "entities": { "Invoice": {
+            "fields": { "id": { "type": "string" } },
+            "permissions": { "update": ["clerk", "manager"] },
+            "actions": {
+                "create": { "roles": ["system"] },
+                "update": { "roles": ["manager"] },
+                "delete": { "roles": [] },
+                "read": { "roles": ["system"] }
+            }
+        } } }"#,
+    )
+    .expect("the model loads");
+    for (operation, role, allowed) in [
+        ("create", "customer", false),
+        ("create", "system", true),
+        ("update", "clerk", false),
+        ("update", "manager", true),
+        // It names no role.
+        ("delete", "customer", true),
+        // An action called "read" is not the reading of records.
+        ("read", "customer", true),
+    ] {
+        let actor = Actor::new("u-1").role(role);
+        let found = engine.can_operate("Invoice", operation, Some(&actor), None);
+        assert_eq!(found.is_ok(), allowed, "{operation} by {role}: {found:?}");
+    }
+    let nobody = engine.can_operate("Invoice", "create", None, None);
+    assert_eq!(nobody.unwrap_err().code, "PERMISSION_DENIED");
+}
