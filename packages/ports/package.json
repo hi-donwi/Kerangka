@@ -1,6 +1,6 @@
 {
   "name": "@kerangka/ports",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Standard runtime port interfaces and contracts for Kerangka",
   "type": "module",
   "main": "./dist/index.js",
@@ -24,7 +24,7 @@
     "dist"
   ],
   "dependencies": {
-    "@kerangka/k1": "0.7.0"
+    "@kerangka/k1": "0.8.0"
   },
   "peerDependencies": {
     "vitest": "^5.0.3"

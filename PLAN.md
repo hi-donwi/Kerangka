@@ -1,6 +1,6 @@
 # Kerangka — Project Plan
 
-> **Status:** Public implementation; latest release 0.7.0 (2026-12-24) · **Plan:** specification 0.1 toward 1.0
+> **Status:** Public implementation; latest release 0.8.0 (2026-12-24) · **Plan:** specification 0.1 toward 1.0
 
 Kerangka is a general-purpose, JSON-first framework for describing software with a
 portable model. It defines application data, rules, workflows, permissions, and interface

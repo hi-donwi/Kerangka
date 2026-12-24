@@ -11,8 +11,8 @@ from the core CLI's runtime requirements. CI selects the latest Node 22 patch.
 ```bash
 npm ci
 npm run audit:security
-npm run dev        # http://localhost:4321/Kerangka/docs/v0.7.0/
-npm run build      # static output under dist/Kerangka/docs/v0.7.0
+npm run dev        # http://localhost:4321/Kerangka/docs/v0.8.0/
+npm run build      # static output under dist/Kerangka/docs/v0.8.0
 npm run verify     # build, then check every internal link resolves
 npx playwright install chromium --only-shell
 npm run test:e2e    # built-site content, desktop/mobile navigation, and Pagefind search
@@ -42,15 +42,15 @@ development dependencies and fails on high/critical findings or scanner errors.
 
 ```json
 {
-  "version": "0.7.0",
+  "version": "0.8.0",
   "channel": "release",
-  "basePath": "/Kerangka/docs/v0.7.0",
-  "outDir": "./dist/Kerangka/docs/v0.7.0"
+  "basePath": "/Kerangka/docs/v0.8.0",
+  "outDir": "./dist/Kerangka/docs/v0.8.0"
 }
 ```
 
-The prepared release candidate is `v0.7.0`, with an artifact path of
-`/Kerangka/docs/v0.7.0/`. The published docs are `v0.2.0`, at
+The prepared release candidate is `v0.8.0`, with an artifact path of
+`/Kerangka/docs/v0.8.0/`. The published docs are `v0.2.0`, at
 `/Kerangka/docs/v0.2.0/`, and `/Kerangka/docs/latest/` points there. The docs of
 `v0.1.1` stay at `/Kerangka/docs/v0.1.1/`. Preview builds use a separate configured base path and must not
 shadow a released version. See
