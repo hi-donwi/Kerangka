@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A form that `kerangka uidl` or `kerangka scaffold` writes has a Save button, so on React its fields can be sent. The
+  button submits the form, which hands `<entity>.save` to your `commandHandler`, and so does the Enter key. It rests
+  while that runs, and the outcome is in `state.mutation`, as for a transition. A form in which nothing can be changed has none.
+  In an existing project, write the screens again. If an overlay of yours adds such a button, take it out, or
+  change this one: its id is that of the view with `-save` behind it.
+
 ## [0.3.1] - 2026-12-24
 
 The npm package 0.3.0 holds an app page and a Studio preview that were built with an old `uidl-runtime`. This

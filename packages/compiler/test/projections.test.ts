@@ -11,6 +11,7 @@ import {
   UIDLGenerator,
   OPERATIONAL_ROUTES,
 } from "../src/index.js";
+import type { UIDLNode } from "../src/projections/uidl.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const invoicingPath = path.resolve(__dirname, "../../../examples/invoicing.kerangka.json");
@@ -229,6 +230,41 @@ describe("Kerangka Projections", () => {
       expect(merged.layout?.container).toBe("constrained");
       expect(merged.state?.customFilter).toBe("active");
       expect(merged.state?.page).toBe(1);
+    });
+
+    it("puts what an overlay adds to a form above its Save button, and lets it change the button", () => {
+      const form = generateUIDL(kir)["invoice"]!;
+      const merged = UIDLGenerator.mergeOverlay(form, {
+        root: {
+          id: "root-invoice",
+          type: "Container",
+          children: [
+            {
+              id: "invoice-body",
+              type: "Column",
+              children: [
+                {
+                  id: "invoice-fields",
+                  type: "Form",
+                  children: [
+                    { id: "terms", type: "Text", props: { value: "Terms" } },
+                    {
+                      id: "invoice-save-row",
+                      type: "Row",
+                      children: [{ id: "invoice-save", type: "Button", props: { label: "Simpan" } }],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      });
+      const find = (node: UIDLNode, id: string): UIDLNode | undefined =>
+        node.id === id ? node : node.children?.map((child) => find(child, id)).find(Boolean);
+      const children = find(merged.root, "invoice-fields")!.children!.map((node) => node.id);
+      expect(children.slice(-2)).toEqual(["terms", "invoice-save-row"]);
+      expect(find(merged.root, "invoice-save")!.props).toMatchObject({ label: "Simpan", type: "submit" });
     });
 
     it("carries a version-pinned presentation preset reference without visual definitions", () => {

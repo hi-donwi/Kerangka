@@ -4,6 +4,11 @@
   "id": "task-form",
   "name": "Task Details",
   "route": "/task-form/:id",
+  "layout": {
+    "container": "constrained",
+    "maxWidth": "80rem",
+    "padding": "responsive"
+  },
   "state": {
     "params": {},
     "form": {},
@@ -42,18 +47,54 @@
     "type": "Container",
     "children": [
       {
+        "id": "task-form-navbar",
+        "type": "Navbar",
+        "children": [
+          {
+            "id": "task-form-brand",
+            "type": "Text",
+            "props": {
+              "value": "Polyglot Task Hub"
+            },
+            "style": {
+              "fontWeight": "font-semibold"
+            }
+          },
+          {
+            "id": "nav-task-list",
+            "type": "Button",
+            "props": {
+              "label": "Task-list",
+              "variant": "secondary"
+            },
+            "events": {
+              "onClick": [
+                {
+                  "navigate": {
+                    "route": "/task-list"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
         "id": "task-form-body",
         "type": "Column",
         "style": {
           "display": "flex",
           "flexDirection": "column",
-          "gap": "gap-2",
+          "gap": "gap-0",
           "padding": "p-4"
         },
         "children": [
           {
             "id": "task-form-header",
             "type": "Row",
+            "props": {
+              "className": "uidl-admin-header"
+            },
             "style": {
               "display": "flex",
               "flexDirection": "row",
@@ -67,12 +108,16 @@
                 "type": "Text",
                 "props": {
                   "value": "Task Details",
-                  "heading": 1
+                  "heading": 1,
+                  "className": "uidl-admin-title"
                 }
               },
               {
                 "id": "task-form-actions",
                 "type": "Row",
+                "props": {
+                  "className": "uidl-admin-actions"
+                },
                 "style": {
                   "display": "flex",
                   "flexDirection": "row",
@@ -85,153 +130,232 @@
           {
             "id": "task-form-fields",
             "type": "Form",
+            "props": {
+              "className": "uidl-admin-form uidl-admin-form-wide"
+            },
+            "style": {
+              "display": "flex",
+              "flexDirection": "column",
+              "gap": "gap-6",
+              "width": "w-full",
+              "maxWidth": "max-w-full"
+            },
             "children": [
               {
                 "id": "task-form-section-0",
-                "type": "Text",
+                "type": "Column",
                 "props": {
-                  "value": "Section 1",
-                  "heading": 2
-                }
-              },
-              {
-                "id": "field-title",
-                "type": "TextField",
-                "props": {
-                  "label": "Title",
-                  "readOnly": false,
-                  "value": {
-                    "$bind": "state.form.title"
-                  }
+                  "className": "uidl-admin-section"
                 },
-                "events": {
-                  "onChange": [
-                    {
-                      "setState": {
-                        "path": "state.form.title",
-                        "value": null
-                      }
-                    }
-                  ]
-                }
-              },
-              {
-                "id": "field-description",
-                "type": "TextField",
-                "props": {
-                  "label": "Description",
-                  "readOnly": false,
-                  "value": {
-                    "$bind": "state.form.description"
-                  }
+                "style": {
+                  "display": "flex",
+                  "flexDirection": "column",
+                  "gap": "gap-4"
                 },
-                "events": {
-                  "onChange": [
-                    {
-                      "setState": {
-                        "path": "state.form.description",
-                        "value": null
-                      }
+                "children": [
+                  {
+                    "id": "task-form-section-0-title",
+                    "type": "Text",
+                    "props": {
+                      "value": "Section 1",
+                      "heading": 2,
+                      "className": "uidl-admin-section-title"
                     }
-                  ]
-                }
-              },
-              {
-                "id": "field-priority",
-                "type": "Select",
-                "props": {
-                  "label": "Priority",
-                  "readOnly": false,
-                  "value": {
-                    "$bind": "state.form.priority"
                   },
-                  "options": [
-                    {
-                      "value": "low",
-                      "label": "Low"
+                  {
+                    "id": "field-title",
+                    "type": "TextField",
+                    "props": {
+                      "label": "Title",
+                      "readOnly": false,
+                      "value": {
+                        "$bind": "state.form.title"
+                      }
                     },
-                    {
-                      "value": "medium",
-                      "label": "Medium"
-                    },
-                    {
-                      "value": "high",
-                      "label": "High"
+                    "events": {
+                      "onChange": [
+                        {
+                          "setState": {
+                            "path": "state.form.title",
+                            "value": null
+                          }
+                        }
+                      ]
                     }
-                  ]
-                },
-                "events": {
-                  "onChange": [
-                    {
-                      "setState": {
-                        "path": "state.form.priority",
-                        "value": null
-                      }
-                    }
-                  ]
-                }
-              },
-              {
-                "id": "field-completed",
-                "type": "Checkbox",
-                "props": {
-                  "label": "Completed",
-                  "readOnly": false,
-                  "checked": {
-                    "$bind": "state.form.completed"
-                  }
-                },
-                "events": {
-                  "onChange": [
-                    {
-                      "setState": {
-                        "path": "state.form.completed",
-                        "value": null
-                      }
-                    }
-                  ]
-                }
-              },
-              {
-                "id": "field-dueAt",
-                "type": "TextField",
-                "props": {
-                  "label": "Due At",
-                  "readOnly": false,
-                  "value": {
-                    "$bind": "state.form.dueAt"
-                  }
-                },
-                "events": {
-                  "onChange": [
-                    {
-                      "setState": {
-                        "path": "state.form.dueAt",
-                        "value": null
-                      }
-                    }
-                  ]
-                }
-              },
-              {
-                "id": "field-tags",
-                "type": "DataTable",
-                "props": {
-                  "title": "Tags",
-                  "rows": {
-                    "$bind": "state.form.tags"
                   },
-                  "columns": [
-                    {
-                      "key": "tags",
-                      "label": "Tags"
+                  {
+                    "id": "field-description",
+                    "type": "TextField",
+                    "props": {
+                      "label": "Description",
+                      "readOnly": false,
+                      "value": {
+                        "$bind": "state.form.description"
+                      }
+                    },
+                    "events": {
+                      "onChange": [
+                        {
+                          "setState": {
+                            "path": "state.form.description",
+                            "value": null
+                          }
+                        }
+                      ]
                     }
-                  ],
-                  "paginate": false,
-                  "emptyMessage": "No entries"
-                }
+                  },
+                  {
+                    "id": "field-priority",
+                    "type": "Select",
+                    "props": {
+                      "label": "Priority",
+                      "readOnly": false,
+                      "value": {
+                        "$bind": "state.form.priority"
+                      },
+                      "options": [
+                        {
+                          "value": "low",
+                          "label": "Low"
+                        },
+                        {
+                          "value": "medium",
+                          "label": "Medium"
+                        },
+                        {
+                          "value": "high",
+                          "label": "High"
+                        }
+                      ]
+                    },
+                    "events": {
+                      "onChange": [
+                        {
+                          "setState": {
+                            "path": "state.form.priority",
+                            "value": null
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "field-completed",
+                    "type": "Checkbox",
+                    "props": {
+                      "label": "Completed",
+                      "readOnly": false,
+                      "checked": {
+                        "$bind": "state.form.completed"
+                      }
+                    },
+                    "events": {
+                      "onChange": [
+                        {
+                          "setState": {
+                            "path": "state.form.completed",
+                            "value": null
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "field-dueAt",
+                    "type": "TextField",
+                    "props": {
+                      "label": "Due At",
+                      "readOnly": false,
+                      "value": {
+                        "$bind": "state.form.dueAt"
+                      }
+                    },
+                    "events": {
+                      "onChange": [
+                        {
+                          "setState": {
+                            "path": "state.form.dueAt",
+                            "value": null
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "field-tags",
+                    "type": "DataTable",
+                    "props": {
+                      "title": "Tags",
+                      "rows": {
+                        "$bind": "state.form.tags"
+                      },
+                      "columns": [
+                        {
+                          "key": "tags",
+                          "label": "Tags"
+                        }
+                      ],
+                      "paginate": false,
+                      "emptyMessage": "No entries"
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "task-form-save-row",
+                "type": "Row",
+                "props": {
+                  "className": "uidl-admin-actions"
+                },
+                "style": {
+                  "display": "flex",
+                  "flexDirection": "row",
+                  "gap": "gap-2"
+                },
+                "children": [
+                  {
+                    "id": "task-form-save",
+                    "type": "Button",
+                    "props": {
+                      "label": "Save",
+                      "variant": "primary",
+                      "type": "submit",
+                      "disabled": {
+                        "$expr": {
+                          "==": [
+                            {
+                              "path": "state.mutation.status"
+                            },
+                            {
+                              "literal": "loading"
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                ]
               }
-            ]
+            ],
+            "events": {
+              "onSubmit": [
+                {
+                  "command": {
+                    "name": "task.save",
+                    "payload": {
+                      "form": {
+                        "$expr": {
+                          "path": "state.form"
+                        }
+                      }
+                    },
+                    "statusPath": "mutation.status",
+                    "resultPath": "mutation.result",
+                    "errorPath": "mutation.error"
+                  }
+                }
+              ]
+            }
           }
         ]
       }

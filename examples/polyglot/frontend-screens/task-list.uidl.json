@@ -4,6 +4,11 @@
   "id": "task-list",
   "name": "Task-list",
   "route": "/task-list",
+  "layout": {
+    "container": "constrained",
+    "maxWidth": "80rem",
+    "padding": "responsive"
+  },
   "state": {
     "page": 1,
     "pageSize": 20,
@@ -15,7 +20,6 @@
         "collection": "Task",
         "fields": [
           "title",
-          "description",
           "priority",
           "completed",
           "dueAt"
@@ -117,10 +121,6 @@
                 {
                   "key": "title",
                   "label": "Title"
-                },
-                {
-                  "key": "description",
-                  "label": "Description"
                 },
                 {
                   "key": "priority",

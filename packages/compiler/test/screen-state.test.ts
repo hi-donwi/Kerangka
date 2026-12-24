@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { ActionInterpreter, createDocumentState, resolvePath } from "uidl-runtime";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { ActionInterpreter, UIDocumentRenderer, createDocumentState, resolvePath, type UIDLDocument } from "uidl-runtime";
 import { compile, generateUIDL } from "../src/index.js";
 
 const examples = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../examples");
@@ -17,12 +19,18 @@ interface Node {
 const nodesOf = (node: Node): Node[] => [node, ...(node.children ?? []).flatMap(nodesOf)];
 
 /** Runs the actions of a screen in the runtime that shows it, as a widget does. */
-function open(document: { state?: Record<string, unknown>; root: unknown }) {
+function open(
+  document: { state?: Record<string, unknown>; root: unknown },
+  handle: () => Promise<void> = async () => undefined,
+) {
   const store = createDocumentState(structuredClone(document.state ?? {})).getState();
   const commands: unknown[] = [];
   const interpreter = new ActionInterpreter({
     stateStore: store,
-    commandHandler: async (command: unknown) => void commands.push(command),
+    commandHandler: async (command: unknown) => {
+      commands.push(command);
+      return handle();
+    },
   });
   const nodes = nodesOf(document.root as Node);
   const fire = (node: Node, event: string, value?: unknown) => {
@@ -80,5 +88,60 @@ describe("what is typed into a generated screen", () => {
     screen.fire(screen.nodes.find((node) => node.id === "field-title")!, "onChange", "Buy milk");
     screen.fire(screen.nodes.find((node) => node.events?.onSubmit)!, "onSubmit");
     expect(screen.commands).toMatchObject([{ name: "task.save", payload: { form: { title: "Buy milk" } } }]);
+  });
+});
+
+/** What a browser gets of a screen: its forms, each with the buttons that submit it. */
+function formsOf(document: unknown): { buttons: string[] }[] {
+  const html = renderToStaticMarkup(createElement(UIDocumentRenderer, { document: document as UIDLDocument }));
+  return [...html.matchAll(/<form\b.*?<\/form>/gs)].map(([form]) => ({
+    buttons: [...form.matchAll(/<button\b[^>]*type="submit"[^>]*>.*?<\/button>/gs)].map(([button]) => button),
+  }));
+}
+
+describe("the Save button of a generated form", () => {
+  const model = (fields: Record<string, unknown>) =>
+    compile(JSON.stringify({ kerangka: "0.1", app: "save-button", entities: { Note: { fields } } }));
+
+  it("submits the form it stands in, in every form of the examples", () => {
+    let forms = 0;
+    for (const name of ["polyglot/kerangka.json", "invoicing.kerangka.json"]) {
+      const documents = generateUIDL(compile(fs.readFileSync(path.join(examples, name), "utf8")));
+      for (const [id, document] of Object.entries(documents)) {
+        if (!nodesOf(document.root as Node).some((node) => node.events?.onSubmit)) continue;
+        const shown = formsOf(document);
+        expect(shown, id).toHaveLength(1);
+        expect(shown[0]!.buttons, id).toHaveLength(1);
+        expect(shown[0]!.buttons[0], id).toContain("Save");
+        forms += 1;
+      }
+    }
+    expect(forms).toBeGreaterThan(1);
+  });
+
+  it("has no action of its own, which would send the form twice", () => {
+    const save = nodesOf(generateUIDL(model({ title: "string" }))["note-form"]!.root as Node).find(
+      (node) => node.id === "note-form-save",
+    )!;
+    expect(save.props).toMatchObject({ type: "submit" });
+    expect(save.events).toBeUndefined();
+  });
+
+  it("rests while the form is being saved, and works again when that has failed", async () => {
+    const screen = open(generateUIDL(model({ title: "string" }))["note-form"]!, async () => {
+      throw new Error("the title is taken");
+    });
+    screen.fire(screen.nodes.find((node) => node.events?.onSubmit)!, "onSubmit");
+    expect(screen.read("state.mutation.status")).toBe("loading");
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(screen.read("state.mutation.status")).toBe("error");
+    expect(screen.read("state.mutation.error")).toBe("the title is taken");
+  });
+
+  it("is left out where nothing can be changed", () => {
+    const ids = (fields: Record<string, unknown>) =>
+      nodesOf(generateUIDL(model(fields))["note-form"]!.root as Node).map((node) => node.id);
+    expect(ids({ title: "string" })).toContain("note-form-save");
+    expect(ids({ total: { type: "integer", compute: "1 + 1" } })).not.toContain("note-form-save");
   });
 });
