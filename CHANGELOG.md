@@ -6,8 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-**Read the first entry if your application uses the Hono adapter and an assistant can reach `/api/mcp/call`**, because
-the tools change and delete records from now on.
+## [0.6.0] - 2026-12-24
+
+The MCP tools of the Hono adapter work, by the rules of its routes. Nothing changes for a model or a database. **Read
+the first entry of "Changed" before you upgrade an application on the Hono adapter where an assistant can reach
+`/api/mcp/call`**, because the tools change and delete records from now on. A project on `^0.5.0` does not take this
+version by itself: raise it there.
 
 ### Added
 

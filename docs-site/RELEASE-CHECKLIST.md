@@ -9,7 +9,7 @@ publishing; the publish step itself waits for the C3 review.
 |---|---|---|
 | C1 | Docs shell, first-model tutorial, sample contract | awaiting owner review |
 | C2 | Live execution required: disposable workers, bounded inputs/output, no host I/O, source-only fallback | awaiting owner review |
-| C3 | Pre-publication review: attribution, security limitations, versioned paths, artifact | awaiting owner review for v0.5.1; approved for v0.2.0 on 2026-12-23 |
+| C3 | Pre-publication review: attribution, security limitations, versioned paths, artifact | awaiting owner review for v0.6.0; approved for v0.2.0 on 2026-12-23 |
 
 ## Checks before a release
 
@@ -103,17 +103,17 @@ requirements and the latest audit result.
 
 The candidate of v0.1.11 (`9339484`, CI run `48764245447`) was never published. v0.2.0 replaced it.
 
-## Candidate release evidence (v0.5.1)
+## Candidate release evidence (v0.6.0)
 
-The candidates of v0.3.0, v0.3.1, v0.4.0 and v0.5.0 were never published. This release replaces them.
+The candidates of v0.3.0, v0.3.1, v0.4.0, v0.5.0 and v0.5.1 were never published. This release replaces them.
 
 | Item | Value |
 |---|---|
-| Release version | 0.5.1 |
-| Release commit | the commit of tag `v0.5.1`; C3 review pending |
+| Release version | 0.6.0 |
+| Release commit | the commit of tag `v0.6.0`; C3 review pending |
 | CI run id | to be recorded with the publication |
 | Security audit | 2026-12-24: no finding in the root, the docs site or the kitchen sink |
-| Artifact path | `docs-site/dist/Kerangka/docs/v0.5.1/` |
+| Artifact path | `docs-site/dist/Kerangka/docs/v0.6.0/` |
 | Published site | not published; `latest` points to v0.2.0 |
 | Pages branch | current published site remains on `gh-pages` at `fe63a6b` |
 | C1 review | awaiting owner review |
