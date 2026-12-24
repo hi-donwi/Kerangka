@@ -23,11 +23,14 @@ class PolyglotTasksApp extends StatelessWidget {
       ),
       home: Scaffold(
         body: SafeArea(
-          child: UidlRenderer(
-            document: screen,
-            // No records yet: return those of your backend here. `onNavigate` is told when a button
-            // leads to another screen, and `onCommand` when a form is saved.
-            onQuery: (target, params) async => const [],
+          // A screen can be higher than the window.
+          child: SingleChildScrollView(
+            child: UidlRenderer(
+              document: screen,
+              // No records yet: return those of your backend here. `onNavigate` is told when a
+              // button leads to another screen, and `onCommand` when a form is saved.
+              onQuery: (target, params) async => const [],
+            ),
           ),
         ),
       ),

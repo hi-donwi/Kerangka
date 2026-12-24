@@ -14,6 +14,21 @@ All notable changes to this project are documented here. The format follows
   In an existing project, write the screens again. If an overlay of yours adds such a button, take it out, or
   change this one: its id is that of the view with `-save` behind it.
 
+### Changed
+
+- The figures of a dashboard stand side by side as far as there is room for 180 pixels each. They were in one row
+  however many there were, so on a phone a long figure ran into the next one. They still take one row where they fit
+  in it.
+- The app page, Studio, the projector, the kitchen sink, the React example and what `kerangka scaffold` writes run on
+  `uidl-runtime` 0.4.1.
+
+### Fixed
+
+- A new Flutter frontend of `kerangka scaffold`, and that of the polyglot example, asks for `uidl_flutter` `^0.6.0`. It
+  asked for `^0.3.0`, which does not send a form and lets the rows of a form run past the edge of a phone.
+- Its page scrolls, so the end of a form that is higher than the window can be reached. In an existing project, raise the
+  version in `pubspec.yaml`, and put a `SingleChildScrollView` around the `UidlRenderer` in `lib/main.dart`.
+
 ## [0.3.1] - 2026-12-24
 
 The npm package 0.3.0 holds an app page and a Studio preview that were built with an old `uidl-runtime`. This
