@@ -1100,6 +1100,36 @@ export class KerangkaServer {
   }
 
   /**
+   * The entity and the action that a tool like `action_order_mark_paid` names. Either name may hold
+   * an underscore, so what the model declares says where the one ends and the other begins.
+   */
+  private toolTarget(tool: string, prefix: "action_" | "transition_"): { entityName: string; actionName: string } {
+    const rest = tool.slice(prefix.length);
+    const readings = Object.keys(this.kir.entities)
+      .filter((entityName) => rest.startsWith(`${entityName.toLowerCase()}_`))
+      .map((entityName) => ({ entityName, actionName: rest.slice(entityName.length + 1) }));
+    const declared = readings.find(({ entityName, actionName }) => {
+      const { actions, workflow } = this.kir.entities[entityName]!;
+      return Object.hasOwn(actions ?? {}, actionName) || Object.hasOwn(workflow?.transitions ?? {}, actionName);
+    });
+    const target = declared ?? readings[0];
+    if (!target) throw new RefusedError(`Unknown entity for tool: ${tool}`);
+    return target;
+  }
+
+  /**
+   * The input of an action by tool. The tool describes it as `input`; a call may also name the
+   * fields beside `id`, and there `input` can be a field that the action itself declares.
+   */
+  private toolInput(entityName: string, actionName: string, args: Record<string, unknown>): Record<string, unknown> {
+    const { id: _id, roles: _roles, actorId: _actorId, tenantId: _tenantId, ...beside } = args;
+    const { input: given, ...fields } = beside;
+    if (typeof given !== "object" || given === null || Array.isArray(given)) return beside;
+    const own = Object.hasOwn(this.kir.entities[entityName]?.actions?.[actionName]?.input ?? {}, "input");
+    return own && !Object.hasOwn(given, "input") ? beside : { ...fields, ...given };
+  }
+
+  /**
    * Runs an action or a transition for a tool on the record as it is, and stores what it makes of
    * it. What the run emits is queued, attempted and settled, and who watches is told, as for a route.
    */
@@ -1291,14 +1321,10 @@ export class KerangkaServer {
       }
 
       if (name.startsWith("action_")) {
-        const parts = name.replace("action_", "").split("_");
-        const actionName = parts.pop()!;
-        const entityKey = parts.join("_");
-        const entityName = Object.keys(this.kir.entities).find((k) => k.toLowerCase() === entityKey);
-        if (!entityName) throw new RefusedError(`Unknown entity for action tool: ${entityKey}`);
+        const { entityName, actionName } = this.toolTarget(name, "action_");
 
         this.mcpRequireTenant(entityName, actor);
-        const { id: _id, roles: _r, actorId: _a, tenantId: _t, ...input } = args;
+        const input = this.toolInput(entityName, actionName, args);
         const { result, record, undelivered } = await this.changeByTool(entityName, String(args.id), actionName, actor, (item) =>
           this.engine.run(entityName, actionName, item, input, actor)
         );
@@ -1324,11 +1350,7 @@ export class KerangkaServer {
       }
 
       if (name.startsWith("transition_")) {
-        const parts = name.replace("transition_", "").split("_");
-        const actionName = parts.pop()!;
-        const entityKey = parts.join("_");
-        const entityName = Object.keys(this.kir.entities).find((k) => k.toLowerCase() === entityKey);
-        if (!entityName) throw new RefusedError(`Unknown entity for transition tool: ${entityKey}`);
+        const { entityName, actionName } = this.toolTarget(name, "transition_");
 
         this.mcpRequireTenant(entityName, actor);
         // The caller supplies the actor's roles, as the HTTP path does with the request
