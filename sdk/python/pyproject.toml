@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "kerangka-sdk"
-version = "0.3.1"
+version = "0.4.0"
 description = "Kerangka SDK and runtime ports for Python"
 readme = "README.md"
 requires-python = ">=3.11"
