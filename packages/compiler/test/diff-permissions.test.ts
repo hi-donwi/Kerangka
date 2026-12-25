@@ -92,6 +92,21 @@ describe("a change of permissions", () => {
     );
   });
 
+  it("sees the permissions of a field, also where only another field had them", () => {
+    const paid = (permissions?: object) =>
+      model({ permissions: all, fields: { id: "string", owner: "string", status: "string", pay: { type: "int", ...(permissions ? { permissions } : {}) } } });
+    const [open, managers] = [paid(), paid({ read: ["manager"], create: "everyone" })];
+    expect(changes(open, managers)).toEqual([
+      "breaking read: Roles 'clerk', 'viewer' and callers without a role lost access to 'read' of 'Order.pay'.",
+    ]);
+    expect(changes(managers, paid({ read: { clerk: "owner == actor.id", manager: true } }))).toEqual([
+      "compatible read: Role 'clerk' gained access to 'read' of 'Order.pay', under the condition owner == actor.id && actor.id != null.",
+    ]);
+    expect(diffModels(open, managers).changes.map((change) => change.path)).toEqual(["entities.Order.fields.pay.permissions.read"]);
+    // A field that comes or goes is told as such.
+    expect(changes(model({ permissions: all }), managers)).toEqual([]);
+  });
+
   it("sees the roles of an action that is an operation", () => {
     const after = model({ permissions: all, actions: { create: { roles: ["manager"], do: [] } } });
     expect(changes(model({ permissions: all }), after)).toEqual(["breaking create: Role 'clerk' lost access to 'create' on 'Order'."]);

@@ -9,7 +9,7 @@ import { embeddedTargetsOf, toJsonSchemaField, valueTypeSchemas } from "./json-s
 import { actionResultSchema, cloudEventSchema, recordAfterSchema } from "./action-result.js";
 import { createInputs } from "./create-inputs.js";
 import { withOperationalRoutes } from "./operational-openapi.js";
-import { writtenFilter } from "../access.js";
+import { isAlwaysAnswered, writtenFilter, type FieldOperation } from "../access.js";
 import {
   accessSentences,
   describeAccess,
@@ -167,8 +167,12 @@ export class OpenAPIGenerator {
     // One mapping, shared with every JSON-shaped projection: the only thing this
     // document supplies is where its `$ref` pointers point.
     const embeddedTargets = embeddedTargetsOf(kir);
-    const fieldSchema = (field: FieldDefinition): Schema =>
-      toJsonSchemaField(field, { refBase: "#/components/schemas", embeddedTargets });
+    const fieldSchema = (field: FieldDefinition, ...operations: FieldOperation[]): Schema =>
+      toJsonSchemaField(field, {
+        refBase: "#/components/schemas",
+        embeddedTargets,
+        ...(operations.length > 0 ? { operations } : {}),
+      });
 
     const operation = (input: OperationInput): Record<string, unknown> => {
       const restricted = input.access.access !== "open" || input.access.readFilter;
@@ -241,19 +245,21 @@ export class OpenAPIGenerator {
         const kept = serverKept.has(fieldName) || fieldName === stateField;
         entityProperties[fieldName] = kept ? { ...propSchema, readOnly: true } : propSchema;
 
-        if (field.required) requiredFields.push(fieldName);
+        if (isAlwaysAnswered(field)) requiredFields.push(fieldName);
         if (serverKept.has(fieldName)) continue;
 
         // A create may name the state the workflow starts in, and no other.
+        const createSchema = fieldSchema(field, "create");
         if (fieldName === stateField) {
-          createProperties[fieldName] = shape.initialState ? { ...propSchema, enum: [shape.initialState] } : propSchema;
+          createProperties[fieldName] = shape.initialState ? { ...createSchema, enum: [shape.initialState] } : createSchema;
           continue;
         }
-        createProperties[fieldName] = propSchema;
+        createProperties[fieldName] = createSchema;
         if (field.required && field.default === undefined && fieldName !== entity.key) createRequired.push(fieldName);
         if (fieldName === entity.key) continue;
-        updateProperties[fieldName] = propSchema;
-        patchProperties[fieldName] = field.required ? propSchema : orNull(propSchema);
+        const updateSchema = fieldSchema(field, "update");
+        updateProperties[fieldName] = updateSchema;
+        patchProperties[fieldName] = field.required ? updateSchema : orNull(updateSchema);
       }
       // What every stored record carries, whether the model declares it or not.
       entityProperties.id ??= { type: "string", readOnly: true, description: "The id the record is read by." };
@@ -402,13 +408,13 @@ export class OpenAPIGenerator {
           FILTER_TYPES.has(field.type) && !embeddedTargets.has(field.type) && !embeddedTargets.has(field.target ?? "") &&
           !RESERVED_QUERY.has(name) && name !== tenantField)
         .map(([name, field]) => {
-          const { default: _default, readOnly: _readOnly, description, ...schema } = fieldSchema(field);
+          const { default: _default, readOnly: _readOnly, "x-kerangka-access": _access, description, ...schema } = fieldSchema(field, "read");
           return {
             name,
             in: "query",
             required: false,
             schema,
-            ...(field.description ?? description ? { description: field.description ?? description } : {})
+            ...(description ? { description } : {})
           };
         });
       const totalCount = {

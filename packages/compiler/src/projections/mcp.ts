@@ -7,6 +7,7 @@
 
 import { FieldDefinition, KIRDocument } from "../types.js";
 import { createInputs } from "./create-inputs.js";
+import { fieldAccessSchema } from "./openapi-access.js";
 
 export interface McpToolDefinition {
   name: string;
@@ -289,6 +290,9 @@ export class McpGenerator {
     }
 
     if (field.description) schema.description = field.description;
+    // One schema serves to create and to update, so it says who may do either.
+    const restricted = field.permissions && fieldAccessSchema(field, ["create", "update"]);
+    if (restricted) schema.description = [schema.description, restricted.description].filter(Boolean).join(" ");
     return schema;
   }
 }

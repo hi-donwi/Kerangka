@@ -51,6 +51,23 @@ class TestConformance(unittest.TestCase):
                     listed = [r["id"] for r in kept] if decision.allowed else decision.code
                     self.assertEqual(listed, expected["list"])
 
+    def test_field_access(self):
+        """Which fields an actor may read, set in a create and change."""
+        compiled = json.loads((CONFORMANCE / "compiled" / "models.json").read_text(encoding="utf-8"))
+        cases = read_suite("field-access")
+        self.assertTrue(cases)
+        for case in cases:
+            with self.subTest(case["id"]):
+                given, expected = case["input"], case["expect"]["fields"]
+                engine = ReferenceEngine(compiled["models"]["field-access"][case["id"]])
+                entity, operation, actor, record = (given.get(k) for k in ("entity", "operation", "actor", "record"))
+                fields = engine.entities[entity]["fields"]
+                allowed = [f for f in fields if engine.can_use_field(entity, f, operation, actor, record).allowed]
+                self.assertEqual(sorted(allowed), sorted(expected))
+                if operation == "read" and record is not None:
+                    shown = {name: value for name, value in record.items() if name in expected}
+                    self.assertEqual(engine.visible_record(entity, record, actor), shown)
+
     def test_workflow_transitions(self):
         """A case that asks for more than this engine does has to be refused as such."""
         compiled = json.loads((CONFORMANCE / "compiled" / "models.json").read_text(encoding="utf-8"))

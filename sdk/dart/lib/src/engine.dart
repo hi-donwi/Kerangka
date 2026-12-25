@@ -181,7 +181,72 @@ class ReferenceEngine {
       return const Decision(allowed: true);
     }
 
-    final declared = permissions[operation];
+    return _decideGrant(
+        entityName, permissions[operation], "'$operation' on '$entityName'", actor, record);
+  }
+
+  /// Whether the actor may `read` a field, or set it in a `create` or an `update` (ADR-0076).
+  ///
+  /// This narrows what [canOperate] answers for the record, so ask that first. A field that says
+  /// nothing is up to its entity. A condition is about the record, and without one the answer is
+  /// `PERMISSION_NEEDS_RECORD`.
+  Decision canUseField(
+    String entityName,
+    String fieldName,
+    String operation, {
+    Map<String, dynamic>? actor,
+    Map<String, dynamic>? record,
+  }) {
+    final field = _fieldsOf(entityName)[fieldName];
+    final permissions = field is Map ? field['permissions'] : null;
+    if (permissions is! Map || !permissions.containsKey(operation)) {
+      return const Decision(allowed: true);
+    }
+    return _decideGrant(entityName, permissions[operation],
+        "'$operation' of '$entityName.$fieldName'", actor, record);
+  }
+
+  /// The fields that the actor may not read of a record, of those it may read. Without a record, the
+  /// ones that it may not read of every record.
+  List<String> hiddenFields(
+    String entityName, {
+    Map<String, dynamic>? actor,
+    Map<String, dynamic>? record,
+  }) =>
+      [
+        for (final name in _fieldsOf(entityName).keys)
+          if (!canUseField(entityName, name, 'read', actor: actor, record: record).allowed) name
+      ];
+
+  /// The record as the actor may read it: without the fields that [hiddenFields] names.
+  Map<String, dynamic> visibleRecord(
+    String entityName,
+    Map<String, dynamic> record, [
+    Map<String, dynamic>? actor,
+  ]) {
+    final hidden = hiddenFields(entityName, actor: actor, record: record);
+    return {
+      for (final entry in record.entries)
+        if (!hidden.contains(entry.key)) entry.key: entry.value
+    };
+  }
+
+  Map<String, dynamic> _fieldsOf(String entityName) {
+    final entity = entities[entityName];
+    final fields = entity is Map ? entity['fields'] : null;
+    return fields is Map<String, dynamic> ? fields : const {};
+  }
+
+  /// What a grant of `permissions` answers the actor. The text [what] names what is asked for.
+  Decision _decideGrant(
+    String entityName,
+    Object? declared,
+    String what,
+    Map<String, dynamic>? actor,
+    Map<String, dynamic>? record,
+  ) {
+    final rawRoles = actor?['roles'];
+    final roles = rawRoles is List ? rawRoles.map((e) => e.toString()).toList() : const <String>[];
 
     if (declared is List) {
       if (declared.any((r) => roles.contains(r))) {
@@ -191,13 +256,13 @@ class ReferenceEngine {
         return Decision(
           allowed: false,
           code: 'PERMISSION_DENIED',
-          reason: "'$operation' on '$entityName' is granted to no role",
+          reason: "$what is granted to no role",
         );
       }
       return Decision(
         allowed: false,
         code: 'PERMISSION_DENIED',
-        reason: "'$operation' on '$entityName' requires one of $declared",
+        reason: "$what requires one of $declared",
       );
     }
 
@@ -218,11 +283,12 @@ class ReferenceEngine {
           return Decision(
             allowed: false,
             code: 'PERMISSION_NEEDS_RECORD',
-            reason: "'$operation' on '$entityName' is granted to this actor only under a condition on the record",
+            reason: "$what is granted to this actor only under a condition on the record",
           );
         }
+        final decoded = decodeRecord(entityName, record);
         for (final cond in conditions) {
-          final outcome = evalCondition(cond, record, actor);
+          final outcome = evalCondition(cond, decoded, actor);
           if (outcome.supported && truthy(outcome.value)) {
             return const Decision(allowed: true);
           }
@@ -230,21 +296,21 @@ class ReferenceEngine {
         return Decision(
           allowed: false,
           code: 'PERMISSION_DENIED',
-          reason: "'$operation' on '$entityName' condition evaluated to false or unsupported",
+          reason: "$what condition evaluated to false or unsupported",
         );
       }
 
       return Decision(
         allowed: false,
         code: 'PERMISSION_DENIED',
-        reason: "'$operation' on '$entityName' is not granted to this actor",
+        reason: "$what is not granted to this actor",
       );
     }
 
     return Decision(
       allowed: false,
       code: 'PERMISSION_DENIED',
-      reason: "'$operation' on '$entityName' has a permission this engine cannot read",
+      reason: "$what has a permission this engine cannot read",
     );
   }
 

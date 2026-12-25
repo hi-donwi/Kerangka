@@ -5,7 +5,7 @@
 #[path = "model/invoicing.rs"]
 mod model;
 
-use kerangka::{record, Actor, Effect, Engine, Operation, OperationKind};
+use kerangka::{record, Actor, Effect, Engine, Operation, OperationKind, Record};
 use model::{Invoice, InvoiceStatus, Line};
 use std::error::Error;
 
@@ -141,4 +141,79 @@ fn the_roles_of_a_declared_action_hold() {
     }
     let nobody = engine.can_operate("Invoice", "create", None, None);
     assert_eq!(nobody.unwrap_err().code, "PERMISSION_DENIED");
+}
+
+#[test]
+fn a_write_sets_what_its_actor_may_set() -> Result<(), Box<dyn Error>> {
+    let engine = Engine::load(
+        r#"{ "kir": "0.1", "app": "staff", "multitenancy": { "field": "orgId" }, "entities": { "Person": {
+            "fields": {
+                "id": { "type": "string", "required": true },
+                "ownerId": { "type": "string" },
+                "name": { "type": "string" },
+                "salary": { "type": "decimal", "precision": 12, "scale": 2, "permissions": {
+                    "read": { "hr": true, "clerk": "ownerId == actor.id && actor.id != null" },
+                    "create": { "clerk": "orgId == 'o-1' && salary < 5000" },
+                    "update": ["hr"]
+                } }
+            }
+        } } }"#,
+    )?;
+    let actor = |id: &str, role: &str| Actor {
+        tenant_id: Some("o-1".into()),
+        ..Actor::new(id).role(role)
+    };
+    let (hr, owner, other) = (
+        actor("ann", "hr"),
+        actor("bob", "clerk"),
+        actor("cid", "clerk"),
+    );
+    let object = |json: &str| serde_json::from_str::<Record>(json).expect("a record");
+    let accept = |input: &str, existing: Option<&Record>, actor: Option<&Actor>| {
+        engine.accept_write("Person", &object(input), existing, actor)
+    };
+    let refused = |found: Result<Record, kerangka::Refusal>| {
+        let refusal = found.expect_err("a field that is not theirs");
+        assert_eq!(refusal.code, "PERMISSION_DENIED");
+        let fields: Vec<_> = refusal.violations.iter().map(|v| v.field.clone()).collect();
+        assert_eq!(fields, [Some("salary".to_string())], "{refusal}");
+    };
+
+    // The condition to create asks the record to be stored, with the tenant of the actor.
+    accept(r#"{ "id": "p-1", "salary": "10.00" }"#, None, Some(&owner))?;
+    refused(accept(
+        r#"{ "id": "p-1", "salary": "9000.00" }"#,
+        None,
+        Some(&owner),
+    ));
+    refused(accept(r#"{ "id": "p-1", "salary": "10.00" }"#, None, None));
+
+    let stored = object(
+        r#"{ "id": "p-1", "orgId": "o-1", "ownerId": "bob", "name": "Bob", "salary": "4000.00" }"#,
+    );
+    let accepted = accept(
+        r#"{ "name": "Rob", "salary": "4000.00" }"#,
+        Some(&stored),
+        Some(&owner),
+    )?;
+    assert_eq!(accepted, object(r#"{ "name": "Rob" }"#));
+    // Who does not read the salary is not told whether a guess is right.
+    for salary in ["4000.00", "4001.00"] {
+        let input = format!(r#"{{ "salary": "{salary}" }}"#);
+        refused(accept(&input, Some(&stored), Some(&other)));
+        assert!(accept(&input, Some(&stored), Some(&hr)).is_ok());
+    }
+
+    assert_eq!(
+        engine.hidden_fields("Person", Some(&other), Some(&stored))?,
+        ["salary"]
+    );
+    assert_eq!(
+        engine.visible_record("Person", &stored, Some(&owner))?,
+        stored
+    );
+    let moved = accept(r#"{ "orgId": "o-2" }"#, Some(&stored), Some(&hr)).unwrap_err();
+    assert_eq!(moved.code, "PERMISSION_DENIED");
+    assert!(moved.violations.is_empty());
+    Ok(())
 }

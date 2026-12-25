@@ -6,7 +6,8 @@ description: Say who may read, change, and run what, with roles, conditions, and
 A model says who may do what. The engine decides it for every request, whichever server or language runs
 the model.
 
-Role maps, `"everyone"`, closed models, lists under a condition, and `kerangka access` need version 0.10.0.
+Role maps, `"everyone"`, closed models, lists under a condition, permissions of a field, and
+`kerangka access` need version 0.10.0.
 
 ## Roles
 
@@ -59,6 +60,44 @@ at a time and cannot list. `kerangka verify` tells you.
 Someone may change a record that they may not read, such as a visitor who sends in a report. The answer then
 has the key of the record and nothing else. The same goes for whoever hands a record over to someone else, and
 may not read it afterwards.
+
+## Fields
+
+Some fields are not for everyone who reads the record. Give such a field `permissions` of its own:
+
+```json
+"Employee": {
+  "permissions": { "create": ["clerk"], "read": ["clerk"], "update": ["clerk"], "delete": [] },
+  "fields": {
+    "id": "uuid!",
+    "name": "string!",
+    "accountId": "string",
+    "salary": {
+      "type": "decimal(12,2)",
+      "permissions": {
+        "read": { "hr": true, "clerk": "accountId == actor.id" },
+        "create": ["hr"],
+        "update": ["hr"]
+      }
+    }
+  }
+}
+```
+
+A clerk reads every employee, and only their own salary. The other records come without the field. In this
+model `hr` includes `clerk`, since a field only narrows what the entity allows.
+
+- A caller cannot filter or sort by a field that they may not read of every record, and a search does not
+  look in it.
+- A create or an update that sets a field its caller may not set is refused, and the answer names the field.
+  Sending back a value as it was read is fine.
+- An action may set the field for whoever may run it. A clerk could run `raise` and not see the new salary.
+- Lists, forms, tools, and dashboards leave out what their viewer may not read.
+- Leave out an operation, and the entity decides. Say who may set a field when you say who may read it:
+  `kerangka verify` warns if you forget, and also of a computed field that gives a hidden one away.
+
+A named query may sort or filter by a hidden field. Its author decided that, and the order tells its readers
+something.
 
 ## Read filters
 
@@ -134,7 +173,7 @@ signed-in user one role, and let the others include it:
 ## See who may do what
 
 `kerangka access` writes the model out as each caller meets it: every role, and a caller without one,
-against every operation, action, and transition.
+against every operation, action, and transition, and against each field that has permissions.
 
 ```sh
 npx kerangka access examples/invoicing.kerangka.json --entity Invoice

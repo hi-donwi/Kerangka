@@ -53,8 +53,9 @@ sends them. A decimal is a text in JSON, such as `"150.00"`, and is computed exa
 
 | To | Call |
 |---|---|
-| Check a record | `validate`, and `accept_write` for one that a caller sends |
-| Know what an actor may do | `can`, `available`, `can_operate` |
+| Check a record | `validate`, and `accept_write` for one that a caller sends, with the actor who sends it |
+| Know what an actor may do | `can`, `available`, `can_operate`, and `can_use_field` for one field |
+| Answer a record | `visible_record`, without the fields that the actor may not read, then `encode_record` |
 | Run a transition or an action | `run` |
 | Ask a decision table | `decide` |
 | Fill in and compute fields | `apply_defaults`, `compute` |

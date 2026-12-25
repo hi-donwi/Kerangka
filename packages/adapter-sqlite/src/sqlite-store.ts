@@ -338,7 +338,8 @@ export class SqliteStore implements StorePort {
       const entity = this.kir?.entities?.[entityName];
       const searchableFields = Object.entries(entity?.fields ?? {})
         .filter(([, field]) => ["string", "text", "enum", "ref"].includes(String((field as { type?: unknown }).type)))
-        .map(([field]) => field);
+        .map(([field]) => field)
+        .filter((field) => !options?.unsearched?.includes(field));
       if (entity?.key && !searchableFields.includes(entity.key)) searchableFields.push(entity.key);
       if (searchableFields.length > 0) {
         // `LIKE` takes no notice of case by itself, for the letters `LOWER` knows.

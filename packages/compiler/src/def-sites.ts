@@ -194,6 +194,13 @@ export function visitExpressions(doc: Obj, shared: Shared, visit: Visit): void {
     }
   };
 
+  /** A field of an entity or a trait, which may also say who may read and set it. */
+  const entityField = (holder: Obj, name: string, base: string, record: Site["record"]): void => {
+    const path = `${base}${pointer("fields", name)}`;
+    field(holder, name, path, record);
+    if (isObject(holder[name])) permissions(holder[name], path, record);
+  };
+
   /** One cell: a string, or an operation or a structure with strings in it (spec/semantics/cells.md). */
   const cell = (holder: unknown, key: string | number, site: Site): void => {
     const value = (holder as Record<string, unknown>)?.[key];
@@ -271,7 +278,7 @@ export function visitExpressions(doc: Obj, shared: Shared, visit: Visit): void {
     }
 
     for (const name of Object.keys(isObject(entity.fields) ? entity.fields : {})) {
-      field(entity.fields as Obj, name, `${base}${pointer("fields", name)}`, record);
+      entityField(entity.fields as Obj, name, base, record);
     }
     rules(entity, "rules", base, record);
     rules(entity, "invariants", base, record);
@@ -309,7 +316,7 @@ export function visitExpressions(doc: Obj, shared: Shared, visit: Visit): void {
     const base = pointer("traits", traitName);
     const record = { label: `the entities that use trait '${traitName}'`, fields };
     for (const name of Object.keys(isObject(trait.fields) ? trait.fields : {})) {
-      field(trait.fields as Obj, name, `${base}${pointer("fields", name)}`, record);
+      entityField(trait.fields as Obj, name, base, record);
     }
     for (const name of Object.keys(isObject(trait.defaults) ? trait.defaults : {})) {
       at(trait.defaults, name, { path: `${base}${pointer("defaults", name)}`, kind: "value", record, textual: canBeText(fields[name]) });

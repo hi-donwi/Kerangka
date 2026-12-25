@@ -7,6 +7,7 @@
  * of `read`, as a part of the read filter, which a list can apply (ADR-0072).
  */
 
+import { compileExpression, printExpression, type ExprNode } from "@kerangka/k1";
 import { holdsAnyRole, lowerReadFilter, ReadFilterLoweringError } from "./read-filter.js";
 import type { KIRDocument, RoleDefinition } from "./types.js";
 
@@ -15,6 +16,14 @@ export const EVERYONE = "everyone";
 
 /** What `permissions` of an entity decides. An action and a transition name their `roles` themselves. */
 export const PERMISSION_OPERATIONS = ["create", "read", "update", "delete"] as const;
+
+/** What `permissions` of a field decides. A record is deleted as a whole. */
+export const FIELD_PERMISSION_OPERATIONS = ["create", "read", "update"] as const;
+export type FieldOperation = (typeof FIELD_PERMISSION_OPERATIONS)[number];
+
+/** Whether every answer has the field: a record needs it, and who may read the record may read it. */
+export const isAlwaysAnswered = (field: { required?: unknown; permissions?: Record<string, unknown> }): boolean =>
+  Boolean(field.required) && field.permissions?.read === undefined;
 
 type Entity = KIRDocument["entities"][string];
 /** An action or a transition. Before this pass, `roles` may be the word `everyone`. */
@@ -72,6 +81,27 @@ function readScope(grants: Record<string, unknown>, fields: object): unknown {
     ...(always.length > 0 ? [holdsAnyRole(always)] : []),
     ...conditions.map(([role, condition]) => ["and", holdsAnyRole([role]), lowerReadFilter(condition, fields)]),
   ];
+}
+
+/**
+ * A condition by which an attribute that the actor does not have equals nothing, as in a list. The
+ * expression language has a missing value equal another: someone without a team would match every
+ * record without one.
+ */
+function withKnownActor(condition: string): string {
+  const isAttribute = (node: ExprNode): boolean => "$bind" in node && node.$bind.startsWith("actor.");
+  let changed = false;
+  const visit = (node: ExprNode): ExprNode => {
+    if (!("$expr" in node)) return node;
+    const same: ExprNode = { ...node, args: node.args.map(visit) };
+    if (node.$expr !== "==" || node.args.some((side) => "literal" in side)) return same;
+    return node.args.filter(isAttribute).reduce<ExprNode>((known, attribute) => {
+      changed = true;
+      return { $expr: "&&", args: [known, { $expr: "!=", args: [attribute, { literal: null }] }] };
+    }, same);
+  };
+  const known = visit(compileExpression(condition));
+  return changed ? printExpression(known) : condition;
 }
 
 /** The read filter that a model wrote: that of the IR, without what `readScope` added. */
@@ -141,12 +171,7 @@ export class AccessRules {
 
   entity(entity: Entity): Entity {
     const { permissions: declared = {}, actions, workflow } = entity;
-    const permissions: Record<string, unknown> = {};
-    const everyone: string[] = [];
-    for (const [operation, grant] of Object.entries(declared)) {
-      if (grant === EVERYONE) everyone.push(operation);
-      else permissions[operation] = Array.isArray(grant) ? this.widen(grant) : isRecord(grant) ? this.grants(grant) : grant;
-    }
+    const { permissions, everyone } = this.permissions(declared);
     // Nobody reaches the record of an embedded entity by itself.
     for (const operation of this.closed && !entity.embedded ? PERMISSION_OPERATIONS : []) {
       // The roles of an action called `create`, `update` or `delete` say who may do that (ADR-0064).
@@ -154,7 +179,7 @@ export class AccessRules {
       if (!answered) permissions[operation] = [];
     }
 
-    const written: Entity = { ...entity, permissions };
+    const written: Entity = { ...entity, permissions, fields: this.fields(entity.fields) };
     if (Object.keys(permissions).length === 0) delete written.permissions;
     const conditions = conditionsOf(permissions.read);
     const scope = conditions.length > 0 ? readScope(permissions.read as Record<string, unknown>, entity.fields) : undefined;
@@ -169,6 +194,37 @@ export class AccessRules {
       ...(workflow ? { workflow: { ...workflow, transitions: this.operations(workflow.transitions) } } : {}),
       ...(actions ? { actions: this.operations(actions, declared) } : {}),
     };
+  }
+
+  /** What each operation is granted to, and the operations that are for everyone. */
+  private permissions(declared: Record<string, unknown>): { permissions: Record<string, unknown>; everyone: string[] } {
+    const permissions: Record<string, unknown> = {};
+    const everyone: string[] = [];
+    for (const [operation, grant] of Object.entries(declared)) {
+      if (grant === EVERYONE) everyone.push(operation);
+      else permissions[operation] = Array.isArray(grant) ? this.widen(grant) : isRecord(grant) ? this.grants(grant) : grant;
+    }
+    return { permissions, everyone };
+  }
+
+  /**
+   * A field only narrows what its entity grants, so what it says nothing about, or gives to
+   * `everyone`, is left to the entity, also in a closed model (ADR-0076).
+   */
+  private fields(fields: Entity["fields"]): Entity["fields"] {
+    return Object.fromEntries(
+      Object.entries(fields).map(([name, field]) => {
+        if (field.permissions === undefined) return [name, field];
+        const { permissions: declared, ...rest } = field;
+        const { permissions, everyone } = this.permissions(declared);
+        for (const [operation, grants] of Object.entries(permissions)) {
+          const conditions = conditionsOf(grants).map(([role, condition]) => [role, withKnownActor(condition)]);
+          if (conditions.length > 0) permissions[operation] = { ...(grants as object), ...Object.fromEntries(conditions) };
+        }
+        const restricted = Object.keys(permissions).length > 0;
+        return [name, { ...rest, ...(restricted ? { permissions } : {}), ...(everyone.length > 0 ? { everyone } : {}) }];
+      })
+    );
   }
 
   /**

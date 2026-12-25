@@ -16,6 +16,7 @@
 
 import { normalizeField } from "../shorthand.js";
 import { FieldDefinition, KIRDocument } from "../types.js";
+import { isAlwaysAnswered } from "../access.js";
 import { embeddedTargetsOf, toJsonSchemaField, valueTypeSchemas } from "./json-schema-field.js";
 
 export const JSON_SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema";
@@ -109,7 +110,7 @@ export class JSONSchemaGenerator {
     }
 
     const required = Object.entries(fields)
-      .filter(([, field]) => field.required)
+      .filter(([, field]) => isAlwaysAnswered(field))
       .map(([fieldName]) => fieldName);
 
     const schema: Record<string, unknown> = {

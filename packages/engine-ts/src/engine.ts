@@ -6,7 +6,7 @@
  */
 
 import { filterForRoles } from "./read-scope.js";
-import { decideWrite, hasProperty, sameValue, type WriteContext, type WriteDecision } from "./write-boundary.js";
+import { decideWrite, hasProperty, sameValue, snakeCase, type WriteContext, type WriteDecision } from "./write-boundary.js";
 import {
   evaluate,
   compileExpression,
@@ -102,6 +102,9 @@ function holdsRole(required: unknown, held: readonly string[] | undefined): bool
   if (required === undefined || required === null) return true;
   return Array.isArray(required) && required.some((role) => held?.includes(role) ?? false);
 }
+
+/** What `permissions` of a field decide. */
+export type FieldOperation = "create" | "read" | "update";
 
 /** The statements that change the record they run on. */
 const OWN_WRITES = ["set", "append", "remove", "transition"];
@@ -2199,7 +2202,8 @@ export class Engine {
    *
    * Ask before `validate`: an update validates `{ ...existing, ...values }`, a create validates
    * `values` with their defaults. The answer never holds the tenant, the state of a stored record,
-   * or anything the store keeps itself.
+   * or anything the store keeps itself. A field with `permissions` is refused to an actor whom they
+   * do not name, and to a write without an actor (ADR-0076).
    */
   acceptWrite(entityName: string, input: Record<string, unknown>, context: WriteContext = {}): WriteDecision {
     const entity = this.ir.entities?.[entityName];
@@ -2207,12 +2211,26 @@ export class Engine {
       const reason = `Unknown entity '${entityName}'`;
       return { ok: false, code: "INPUT_INVALID", reason, errors: [{ message: reason, code: "UNKNOWN_ENTITY" }] };
     }
-    return withoutDecimals(
-      decideWrite(entity, this.tenantField(entityName), this.exactRecord(entityName, input), {
-        ...context,
-        ...(context.existing ? { existing: this.exactRecord(entityName, context.existing) } : {}),
-      }),
-    );
+    const { actor, tenantId } = context;
+    const existing = context.existing && this.exactRecord(entityName, context.existing);
+    const tenantField = this.tenantField(entityName);
+    const decided = decideWrite(entity, tenantField, this.exactRecord(entityName, input), {
+      tenantId,
+      existing,
+      hidden: existing && this.hiddenFields(entityName, actor, existing),
+    });
+    if (!decided.ok) return decided;
+
+    // As for the record as a whole: the one to be stored in a create, and the stored one in an update.
+    const record = existing ?? { ...decided.values, ...(tenantId ? { [tenantField]: tenantId } : {}) };
+    const errors = Object.keys(decided.values).flatMap((field) => {
+      const { allowed, reason = "" } = this.canUseField(entityName, field, existing ? "update" : "create", actor, record);
+      return allowed ? [] : [{ field, code: "PERMISSION_DENIED", message: reason }];
+    });
+    if (errors.length > 0) {
+      return { ok: false, code: "PERMISSION_DENIED", reason: errors.map(({ message }) => message).join("; "), errors };
+    }
+    return withoutDecimals(decided);
   }
 
   /**
@@ -2261,7 +2279,7 @@ export class Engine {
     // What the action asks for and the entity does not have is for its statements to read.
     const ofAction = (name: string) => Object.hasOwn(declared?.input ?? {}, name) && !this.hasProperty(entityName, name);
     const own = Object.fromEntries(Object.entries(input).filter(([name]) => !ofAction(name)));
-    const accepted = this.acceptWrite(entityName, own, { tenantId });
+    const accepted = this.acceptWrite(entityName, own, { tenantId, actor });
     // A grant may depend on the record, which is what will be stored, not all that was sent.
     const values = accepted.ok
       ? { ...accepted.values, ...(tenantId ? { [this.tenantField(entityName)]: tenantId } : {}) }
@@ -2500,8 +2518,58 @@ export class Engine {
     if (!permissions || !Object.prototype.hasOwnProperty.call(permissions, operation)) {
       return { allowed: true };
     }
-    const declared = permissions[operation];
+    return this.decideGrant(entityName, permissions[operation], `'${operation}' on '${entityName}'`, actor, record);
+  }
 
+  /**
+   * Whether the actor may read a field, or set it in a create or an update (ADR-0076).
+   *
+   * This narrows what `canOperate` answers for the record, so ask that first. A field that says
+   * nothing is up to the entity. A condition is about the record, as it is for the entity, and
+   * without a record the answer is `PERMISSION_NEEDS_RECORD`.
+   */
+  canUseField(
+    entityName: string,
+    fieldName: string,
+    operation: FieldOperation,
+    actor?: ActorContext,
+    record?: Record<string, unknown>
+  ): CanResult {
+    const fields = this.ir.entities?.[entityName]?.fields as Record<string, { permissions?: Record<string, unknown> }> | undefined;
+    // What a store keeps is also asked for by the name that a database gives it.
+    const name = fields && !Object.hasOwn(fields, fieldName) ? Object.keys(fields).find((field) => snakeCase(field) === fieldName) : fieldName;
+    const permissions = name === undefined ? undefined : fields?.[name]?.permissions;
+    if (!permissions || !Object.hasOwn(permissions, operation)) return { allowed: true };
+    return this.decideGrant(entityName, permissions[operation], `'${operation}' of '${entityName}.${name}'`, actor, record);
+  }
+
+  /**
+   * The fields that the actor may not read of a record, of those it may read. Without a record, the
+   * ones that it may not read of every record: those that a list cannot be filtered or sorted by.
+   */
+  hiddenFields(entityName: string, actor?: ActorContext, record?: Record<string, unknown>): string[] {
+    const fields = (this.ir.entities?.[entityName]?.fields ?? {}) as Record<string, { permissions?: Record<string, unknown> }>;
+    return Object.keys(fields).filter(
+      (name) => fields[name]?.permissions?.read !== undefined && !this.canUseField(entityName, name, "read", actor, record).allowed
+    );
+  }
+
+  /** The record as the actor may read it: without the fields that `hiddenFields` names. */
+  visibleRecord(entityName: string, record: Record<string, unknown>, actor?: ActorContext): Record<string, unknown> {
+    const hidden = this.hiddenFields(entityName, actor, record);
+    if (hidden.length === 0) return record;
+    return Object.fromEntries(Object.entries(record).filter(([name]) => !hidden.includes(name)));
+  }
+
+  /** What a grant of `permissions` answers the actor. `what` names what is asked for. */
+  private decideGrant(
+    entityName: string,
+    declared: unknown,
+    what: string,
+    actor: ActorContext | undefined,
+    record: Record<string, unknown> | undefined
+  ): CanResult {
+    const roles = actor && Array.isArray(actor.roles) ? actor.roles : [];
     if (Array.isArray(declared)) {
       if (declared.length > 0 && declared.some((role) => roles.includes(role))) return { allowed: true };
       return {
@@ -2509,8 +2577,8 @@ export class Engine {
         code: "PERMISSION_DENIED",
         reason:
           declared.length === 0
-            ? `'${operation}' on '${entityName}' is granted to no role`
-            : `'${operation}' on '${entityName}' requires one of [${declared.join(", ")}]`,
+            ? `${what} is granted to no role`
+            : `${what} requires one of [${declared.join(", ")}]`,
       };
     }
 
@@ -2526,7 +2594,7 @@ export class Engine {
           return {
             allowed: false,
             code: "PERMISSION_NEEDS_RECORD",
-            reason: `'${operation}' on '${entityName}' is granted to this actor only under a condition on the record`,
+            reason: `${what} is granted to this actor only under a condition on the record`,
           };
         }
         const decoded = this.exactRecord(entityName, record);
@@ -2548,7 +2616,7 @@ export class Engine {
       return {
         allowed: false,
         code: "PERMISSION_DENIED",
-        reason: `'${operation}' on '${entityName}' requires one of [${granted.join(", ")}]${conditions.length > 0 ? " under its condition" : ""}`,
+        reason: `${what} requires one of [${granted.join(", ")}]${conditions.length > 0 ? " under its condition" : ""}`,
       };
     }
 
@@ -2556,7 +2624,7 @@ export class Engine {
     return {
       allowed: false,
       code: "PERMISSION_DENIED",
-      reason: `'${operation}' on '${entityName}' has a permission this engine cannot read`,
+      reason: `${what} has a permission this engine cannot read`,
     };
   }
 

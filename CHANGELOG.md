@@ -69,6 +69,16 @@ All notable changes to this project are documented here. The format follows
 - A conformance suite, `access`: which records an actor may read, list, change and delete.
 - Studio shows who may do what as the model comes out, with included roles, traits and a closed model, and its forms
   have a box for everyone.
+- **A field may say who reads it and who sets it.** `"permissions": { "read": ["hr"], "update": ["hr"] }` on a field
+  narrows what its entity allows, with roles, a condition per role or `"everyone"` (ADR-0076). An answer leaves the field
+  out for a caller who may not read it, on every route, tool and screen. Such a caller cannot filter or sort by it, and a
+  search does not look in it. A write that sets it without the right to is 403 and names the field. The Node server, the
+  Hono adapter and the Go server do this. Each engine has the question for a host of your own, `canUseField`.
+- `verify` warns of a hidden field that a caller may still set (`PERMISSION_FIELD_SET_UNREAD`), and of a computed field
+  that tells what a hidden one holds (`PERMISSION_FIELD_DERIVED`). `kerangka access` and `kerangka diff` know fields too.
+- The OpenAPI document, JSON Schema and the MCP tools say who may read and set such a field. In them, in GraphQL and in
+  the generated types, a required field that not everyone reads is optional in an answer.
+- A conformance suite, `field-access`: which fields an actor may read, set and change.
 - Both hosts serve an API reference page at `/docs`, made from `/openapi.json`: who may call each operation, its
   parameters, schemas, examples and problem codes, and a form that sends a real request. It is one page with nothing
   to download, and `apiPage: false` turns it off (ADR-0071).
@@ -80,6 +90,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- `accept_write` of the Rust engine takes the actor where it took the tenant: `Some(&actor)` for `Some("t1")`, with the
+  tenant in `actor.tenant_id`. Without an actor it refuses a field that has `permissions` for the write.
 - `kerangka diff` reports an action that everyone could run and that now asks for a role as breaking. It said that the
   role gained access. It reports who may run a transition as well.
 - **The Hono adapter writes a decimal as the Node server does: a string at its declared scale,** `"12.50"`, where it
@@ -104,6 +116,8 @@ All notable changes to this project are documented here. The format follows
 - **An attribute that the actor does not have equals nothing in a list in the Dart engine too.** `evalFilter` let someone
   without a team have the records without one from `team == actor.team`. It also treats a flag that was never set as
   `false`, as the other engines do.
+- **A condition with `null` grants what it says in the Python and Dart engines.** `"clerk": "closedAt == null"` granted
+  nothing.
 - Studio tells a transition that everyone may run from one that nobody may, and its form has a box for everyone. Before,
   the form wrote an empty list for a transition without roles.
 - The transition form of Studio keeps what it does not show, such as `do` and `emit`. It removed them.

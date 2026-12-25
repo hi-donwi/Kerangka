@@ -84,8 +84,9 @@ describe("the model meta-schema", () => {
 
     it("knows every key FieldDefinition declares", () => {
       const declared = interfaceKeys("FieldDefinition");
-      // The field of a trait may declare every key, and any other field some of them.
-      const known = TRAIT_FIELD_KEYS as readonly string[];
+      // The field of a trait may declare every key, and any other field some of them. `everyone` is
+      // how the compiler writes the word that stands in `permissions`.
+      const known: readonly string[] = [...TRAIT_FIELD_KEYS, "everyone"];
       const missing = declared.filter((key) => !known.includes(key));
       expect(missing, `TRAIT_FIELD_KEYS is missing: ${missing.join(", ")}`).toEqual([]);
     });

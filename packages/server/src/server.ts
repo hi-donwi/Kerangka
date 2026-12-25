@@ -721,13 +721,13 @@ export class KerangkaServer {
         const limit = pageNumber(url.searchParams.get("limit"), "limit", 50);
         const offset = pageNumber(url.searchParams.get("offset"), "offset", 0);
         const sort = parseSortParam(url.searchParams.get("sort") ?? undefined);
-        const where = typedWhere(this.kir, this.engine, entityName, parseWhere(url.searchParams.get("where")));
+        const where = typedWhere(this.kir, this.engine, entityName, parseWhere(url.searchParams.get("where")), actor);
         const search = url.searchParams.get("search") || undefined;
         const filter: Record<string, unknown> = {};
         for (const [key, value] of url.searchParams.entries()) {
           if (!["limit", "offset", "sort", "tenantId", "where", "search"].includes(key)) filter[key] = value;
         }
-        assertQueryFields(this.engine, entityName, filter, sort);
+        assertQueryFields(this.engine, entityName, filter, sort, actor);
 
         const queryResult = await listMatching(this.store, this.kir, entityName, {
           where: bothOf(readScope.where, where),
@@ -735,12 +735,13 @@ export class KerangkaServer {
           filter: typedFilter(this.kir, entityName, filter),
           sort,
           search,
+          unsearched: this.engine.hiddenFields(entityName, actor),
           tenantId,
           limit,
           offset,
         });
         res.setHeader("X-Total-Count", String(queryResult.total));
-        this.sendJson(res, 200, queryResult.items.map((row) => this.engine.encodeRecord(entityName, row)));
+        this.sendJson(res, 200, queryResult.items.map((row) => this.access.shown(entityName, actor, row)));
         return;
       }
 
@@ -818,7 +819,7 @@ export class KerangkaServer {
           return;
         }
         if (!this.authorizeRecordRead(res, entityName, actor, item)) return;
-        this.sendJson(res, 200, this.engine.encodeRecord(entityName, item));
+        this.sendJson(res, 200, this.access.shown(entityName, actor, item));
         return;
       }
 
@@ -840,7 +841,7 @@ export class KerangkaServer {
           const sent = method === "PATCH" ? mergePatchWrite(existing, body) : body;
           if (!this.guard(res, entityName, "update", actor, existing, sent)) return;
 
-          const accepted = this.engine.acceptWrite(entityName, sent, { existing, tenantId });
+          const accepted = this.engine.acceptWrite(entityName, sent, { existing, tenantId, actor });
           if (!accepted.ok) {
             this.sendWriteRefusal(res, accepted);
             return;
@@ -1040,7 +1041,7 @@ export class KerangkaServer {
 
   /** Answers a create or an update that its caller may not make, or not with these values (ADR-0056). */
   private sendWriteRefusal(res: http.ServerResponse, { code, reason, errors }: Extract<NewRecordDecision, { ok: false }>): void {
-    if (code === "PERMISSION_DENIED") this.sendProblem(res, 403, "Forbidden", reason, code);
+    if (code === "PERMISSION_DENIED") this.sendProblem(res, 403, "Forbidden", reason, code, errors);
     else if (errors.length > 0) this.sendProblem(res, 422, "Validation Failed", reason, code, errors);
     else this.sendProblem(res, code === "GUARD_UNSUPPORTED" ? 501 : 422, "Action Execution Failed", reason, code);
   }
@@ -1098,10 +1099,14 @@ export class KerangkaServer {
     return false;
   }
 
-  /** Records that a tool was asked for, in their wire form, as REST answers them. */
-  private recordText(entityName: string, value: Record<string, unknown> | Record<string, unknown>[]): string {
-    const wire = (record: Record<string, unknown>) => this.engine.encodeRecord(entityName, record);
-    return JSON.stringify(Array.isArray(value) ? value.map(wire) : wire(value), null, 2);
+  /** Records that a tool was asked for, as REST answers them. */
+  private recordText(
+    entityName: string,
+    actor: ActorContext | undefined,
+    value: Record<string, unknown> | Record<string, unknown>[]
+  ): string {
+    const shown = (record: Record<string, unknown>) => this.access.shown(entityName, actor, record);
+    return JSON.stringify(Array.isArray(value) ? value.map(shown) : shown(value), null, 2);
   }
 
   /** The record that a tool changed, as far as its caller may read it. */
@@ -1121,7 +1126,7 @@ export class KerangkaServer {
     actor: ActorContext | undefined,
     existing?: Record<string, unknown>
   ): Record<string, unknown> {
-    const accepted = this.engine.acceptWrite(entityName, input, { existing, tenantId: actor?.tenantId });
+    const accepted = this.engine.acceptWrite(entityName, input, { existing, tenantId: actor?.tenantId, actor });
     if (accepted.ok) return this.scopeRecord(entityName, accepted.values, actor?.tenantId);
     const detail = accepted.errors.map((e) => e.message).join("; ") || accepted.reason;
     throw new RefusedError(`${accepted.code}: ${detail}`);
@@ -1223,7 +1228,7 @@ export class KerangkaServer {
         const limit = pageNumber(args.limit, "limit", 50);
         const offset = pageNumber(args.offset, "offset", 0);
         const sort = parseSortParam(String(args.sort ?? ""));
-        assertQueryFields(this.engine, entityName, args.filter, sort);
+        assertQueryFields(this.engine, entityName, args.filter, sort, actor);
         const { items } = await listMatching(this.store, this.kir, entityName, {
           where: scope.where,
           actor,
@@ -1234,7 +1239,7 @@ export class KerangkaServer {
           offset,
         });
         return {
-          content: [{ type: "text", text: this.recordText(entityName, items) }],
+          content: [{ type: "text", text: this.recordText(entityName, actor, items) }],
         };
       }
 
@@ -1243,7 +1248,7 @@ export class KerangkaServer {
         if (!item) throw new RefusedError(`${entityName} with id '${args.id}' not found.`);
         this.mcpRequire(this.access.mayRead(entityName, actor, item));
         return {
-          content: [{ type: "text", text: this.recordText(entityName, item) }],
+          content: [{ type: "text", text: this.recordText(entityName, actor, item) }],
         };
       }
 
@@ -1371,10 +1376,9 @@ export class KerangkaServer {
       };
     } catch (err: unknown) {
       if (!isRefusal(err) && !this.quiet) console.error(`[ERROR] MCP tool ${String(name)}:`, err);
-      return {
-        isError: true,
-        content: [{ type: "text", text: `Error: ${isRefusal(err) ? err.message : "The call could not be completed."}` }],
-      };
+      // A refused request names its code, as the other refusals do.
+      const said = err instanceof BadRequestError ? `${err.code}: ${err.message}` : isRefusal(err) && err.message;
+      return { isError: true, content: [{ type: "text", text: `Error: ${said || "The call could not be completed."}` }] };
     }
   }
 
@@ -1497,7 +1501,7 @@ export class KerangkaServer {
     }
     if (view.kind === "list") {
       if (!owner.authorize(res, view.entity, "read", actor, undefined, { listing: true })) return;
-      owner.sendJson(res, 200, owner.screens.list(viewId, viewerOf(actor)));
+      owner.sendJson(res, 200, owner.screens.list(viewId, { ...viewerOf(actor), ...owner.access.listFields(view.entity, actor) }));
       return;
     }
     // A conditional create grant is decided when the form is submitted, against what it sends.
@@ -1508,7 +1512,8 @@ export class KerangkaServer {
     }
     // The defaults the engine would apply on create, for this caller: `today()` is today's date.
     const defaults = owner.engine.encodeRecord(view.entity, owner.engine.applyDefaults(view.entity, {}, actor, new Date()));
-    owner.sendJson(res, 200, owner.screens.form(viewId, undefined, viewerOf(actor), defaults));
+    const viewer = { ...viewerOf(actor), ...owner.access.formFields(view.entity, actor) };
+    owner.sendJson(res, 200, owner.screens.form(viewId, undefined, viewer, defaults));
   }
 
   /**
@@ -1528,7 +1533,8 @@ export class KerangkaServer {
       }
       if (!readable.has(source.entity)) readable.set(source.entity, await this.readableRecords(source.entity, actor, tenantId));
       const records = readable.get(source.entity);
-      if (!records) {
+      // An aggregate of a field tells what the field holds, as a filter by it does.
+      if (!records || (source.field && !this.engine.canUseField(source.entity, source.field, "read", actor).allowed)) {
         results.push({ withheld: true });
         continue;
       }
@@ -1568,7 +1574,9 @@ export class KerangkaServer {
       return;
     }
     if (!owner.authorizeRecordRead(res, view.entity, actor, record)) return;
-    owner.sendJson(res, 200, owner.screens.form(viewId, { id, data: owner.engine.encodeRecord(view.entity, record), version: versionRead(record) }, viewerOf(actor)));
+    const data = owner.access.shown(view.entity, actor, record);
+    const viewer = { ...viewerOf(actor), ...owner.access.formFields(view.entity, actor, record) };
+    owner.sendJson(res, 200, owner.screens.form(viewId, { id, data, version: versionRead(record) }, viewer));
   }
 
   /** What a handler is given: the route it is serving, and the request's own parts. */

@@ -75,8 +75,17 @@ export interface ScreenReference {
  * Whom a screen is projected for. The viewer's roles filter the shell's navigation entries
  * (ADR-0052) and authorize nothing: the host has already decided whether this viewer may open
  * the screen. A screen projected without a viewer shows every entry.
+ *
+ * The host also decides what `permissions` of the fields say to this viewer (ADR-0076).
  */
-export type Viewer = NavigationViewer;
+export interface Viewer extends NavigationViewer {
+  /** Fields that the screen leaves out. */
+  hidden?: readonly string[];
+  /** Fields that a form shows and does not let change. */
+  locked?: readonly string[];
+  /** Fields that a list is not sorted by, because the viewer may not read them of every record. */
+  unsorted?: readonly string[];
+}
 
 /** One item of the shell's navigation: the view it opens and the route the shell links. */
 export interface NavigationItem {
@@ -199,14 +208,15 @@ export class RecipeProjector {
   list(viewId: string, viewer?: Viewer): Screen {
     const view = this.require(viewId, "list");
     const declared = (this.kir.views?.[viewId] ?? {}) as ViewDef;
-    const plan = this.columnsOf(view.entity, Array.isArray(declared.columns) ? (declared.columns as string[]) : undefined);
+    const { hidden = [], unsorted = hidden } = viewer ?? {};
+    const plan = this.columnsOf(view.entity, Array.isArray(declared.columns) ? (declared.columns as string[]) : undefined, hidden);
     // The first column the records themselves hold: a reference column cannot be sorted by.
-    const stored = plan.columns.find((key) => !key.includes(".")) ?? "id";
+    const stored = plan.columns.find((key) => !key.includes(".") && !unsorted.includes(key)) ?? "id";
     const meta: ListPageMeta = {
       name: view.entity,
       label: both(humanize(viewId)),
       titleField: stored,
-      fields: [...this.fieldsOf(view.entity), ...plan.extraFields],
+      fields: [...this.fieldsOf(view.entity).filter((field) => !hidden.includes(field.key)), ...plan.extraFields],
       columns: plan.columns.map((field) => ({ field })),
       defaultSort: { field: stored, dir: "asc" },
     };
@@ -236,16 +246,19 @@ export class RecipeProjector {
     const entity = this.kir.entities[view.entity]!;
     const declared = (this.kir.views?.[viewId] ?? {}) as ViewDef;
     const sections = Array.isArray(declared.sections) ? (declared.sections as string[][]) : undefined;
+    const { hidden = [], locked = [] } = viewer ?? {};
     // The audit and tenant fields are the server's. A form shows one only when its sections name it.
     const fields = this.fieldsOf(view.entity, sections, declared.sectionTitles as string[] | undefined, record ? undefined : defaults)
-      .filter((field) => sections !== undefined || !isSystem(entity.fields[field.key]))
+      .filter((field) => (sections !== undefined || !isSystem(entity.fields[field.key])) && !hidden.includes(field.key))
+      .map((field) => (locked.includes(field.key) ? { ...field, readOnly: true } : field))
       .map(startingBlank);
+    const states = this.statesOf(view.entity);
     const meta: FormPageMeta = {
       name: view.entity,
       label: both(humanize(view.entity)),
       titleField: fields[0]?.key ?? "id",
       fields,
-      ...(this.statesOf(view.entity) ? { states: this.statesOf(view.entity)! } : {}),
+      ...(states && !hidden.includes(states.field) ? { states } : {}),
     };
     const listView = this.listFor(view.entity);
     const document = compileFormPage(meta, record ? record.id : "new", {
@@ -267,7 +280,7 @@ export class RecipeProjector {
       else if (type === "datetime" || type === "instant") kinds.set(field.key, "datetime");
     }
     const picked = kinds.size > 0 ? withDateInputs(document, kinds) : document;
-    const editors = this.rowEditorsOf(entity, sections);
+    const editors = this.rowEditorsOf(entity, sections).filter(({ field }) => !hidden.includes(field) && !locked.includes(field));
     const rowed = editors.length > 0 ? withEmbeddedRows(picked, editors, sections?.flat(), record?.data) : picked;
     const titled = named ? withHeaderTitle(rowed, `${meta.label[this.lang]}: ${named}`) : rowed;
     return this.inShell(this.withPresentationPreset({ ...titled, route }, view.presentationPreset), listView ? `/${listView.id}` : route, viewer);
@@ -433,11 +446,12 @@ export class RecipeProjector {
    * The columns a list shows, as the keys its rows are read by. A column that names a field of a
    * reference (`customer.name`) is read from the target. A plain reference column is read from the
    * target's naming field when it has one, and shows the id when it has none. Any other dotted
-   * column is left out.
+   * column is left out, and so is one that reads a `hidden` field.
    */
   private columnsOf(
     entityName: string,
     declared?: string[],
+    hidden: readonly string[] = [],
   ): { columns: string[]; extraFields: FieldMeta[]; references: ScreenReference[] } {
     const entity = this.kir.entities[entityName]!;
     const columns: string[] = [];
@@ -462,7 +476,7 @@ export class RecipeProjector {
       if (!declared && columns.length >= 5) break;
       const [head = "", tail, ...deeper] = name.split(".");
       const field = entity.fields[head];
-      if (!field || field.type === "list" || deeper.length > 0) continue;
+      if (!field || field.type === "list" || deeper.length > 0 || hidden.includes(head)) continue;
       const target = field.type === "ref" && field.target && this.kir.entities[field.target] ? field.target : undefined;
       if (tail === undefined) {
         const naming = target ? labelFieldOf(this.kir.entities[target]!.fields) : "id";

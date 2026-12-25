@@ -150,7 +150,61 @@ class ReferenceEngine:
         if not isinstance(permissions, dict) or operation not in permissions:
             return Decision(allowed=True)
 
-        declared = permissions[operation]
+        return self._decide_grant(
+            entity_name, permissions[operation], f"'{operation}' on '{entity_name}'", actor, record
+        )
+
+    def can_use_field(
+        self,
+        entity_name: str,
+        field_name: str,
+        operation: str,
+        actor: Optional[Dict[str, Any]] = None,
+        record: Optional[Dict[str, Any]] = None,
+    ) -> Decision:
+        """Whether the actor may ``read`` a field, or set it in a ``create`` or an ``update``
+        (ADR-0076).
+
+        This narrows what ``can_operate`` answers for the record, so ask that first. A field that
+        says nothing is up to its entity. A condition is about the record, and without one the
+        answer is ``PERMISSION_NEEDS_RECORD``."""
+        field_def = self.entities.get(entity_name, {}).get("fields", {}).get(field_name)
+        permissions = field_def.get("permissions") if isinstance(field_def, dict) else None
+        if not isinstance(permissions, dict) or operation not in permissions:
+            return Decision(allowed=True)
+        what = f"'{operation}' of '{entity_name}.{field_name}'"
+        return self._decide_grant(entity_name, permissions[operation], what, actor, record)
+
+    def hidden_fields(
+        self,
+        entity_name: str,
+        actor: Optional[Dict[str, Any]] = None,
+        record: Optional[Dict[str, Any]] = None,
+    ) -> List[str]:
+        """The fields that the actor may not read of a record, of those it may read. Without a
+        record, the ones that it may not read of every record."""
+        fields = self.entities.get(entity_name, {}).get("fields", {})
+        return [name for name in fields if not self.can_use_field(entity_name, name, "read", actor, record).allowed]
+
+    def visible_record(
+        self, entity_name: str, record: Dict[str, Any], actor: Optional[Dict[str, Any]] = None
+    ) -> Dict[str, Any]:
+        """The record as the actor may read it: without the fields that ``hidden_fields`` names."""
+        hidden = self.hidden_fields(entity_name, actor, record)
+        return {name: value for name, value in record.items() if name not in hidden}
+
+    def _decide_grant(
+        self,
+        entity_name: str,
+        declared: Any,
+        what: str,
+        actor: Optional[Dict[str, Any]],
+        record: Optional[Dict[str, Any]],
+    ) -> Decision:
+        """What a grant of ``permissions`` answers the actor. ``what`` names what is asked for."""
+        roles = (actor or {}).get("roles", [])
+        if not isinstance(roles, list):
+            roles = []
 
         if isinstance(declared, list):
             if any(r in roles for r in declared):
@@ -159,12 +213,12 @@ class ReferenceEngine:
                 return Decision(
                     allowed=False,
                     code="PERMISSION_DENIED",
-                    reason=f"'{operation}' on '{entity_name}' is granted to no role",
+                    reason=f"{what} is granted to no role",
                 )
             return Decision(
                 allowed=False,
                 code="PERMISSION_DENIED",
-                reason=f"'{operation}' on '{entity_name}' requires one of {declared}",
+                reason=f"{what} requires one of {declared}",
             )
 
         if isinstance(declared, dict):
@@ -183,30 +237,31 @@ class ReferenceEngine:
                     return Decision(
                         allowed=False,
                         code="PERMISSION_NEEDS_RECORD",
-                        reason=f"'{operation}' on '{entity_name}' is granted to this actor only under a condition on the record",
+                        reason=f"{what} is granted to this actor only under a condition on the record",
                     )
+                decoded = self._exact_record(entity_name, record) or {}
                 for cond in conditions:
                     ok, node = parse_condition(cond) if isinstance(cond, str) else (True, cond)
                     if ok:
-                        ok, val = eval_node(self._known(node, entity_name, record), record, actor)
+                        ok, val = eval_node(self._known(node, entity_name, decoded), decoded, actor)
                     if ok and _truthy(val):
                         return Decision(allowed=True)
                 return Decision(
                     allowed=False,
                     code="PERMISSION_DENIED",
-                    reason=f"'{operation}' on '{entity_name}' condition evaluated to false or unsupported",
+                    reason=f"{what} condition evaluated to false or unsupported",
                 )
 
             return Decision(
                 allowed=False,
                 code="PERMISSION_DENIED",
-                reason=f"'{operation}' on '{entity_name}' is not granted to this actor",
+                reason=f"{what} is not granted to this actor",
             )
 
         return Decision(
             allowed=False,
             code="PERMISSION_DENIED",
-            reason=f"'{operation}' on '{entity_name}' has a permission this engine cannot read",
+            reason=f"{what} has a permission this engine cannot read",
         )
 
     def authorize(

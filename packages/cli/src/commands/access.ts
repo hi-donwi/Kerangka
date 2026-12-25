@@ -43,7 +43,7 @@ const TENANT = "held to the tenant of the caller";
 
 const callerName = (role: string | null): string => role ?? NO_ROLE;
 
-const rowName = (row: AccessRow): string => (row.kind === "operation" ? row.name : `${row.kind} ${row.name}`);
+const rowName = (row: AccessRow): string => (row.kind === "operation" || row.kind === "field" ? row.name : `${row.kind} ${row.name}`);
 
 /** Why everyone or nobody is answered so, where no role in the model says it. */
 function reason(row: AccessRow, closed: boolean): string {

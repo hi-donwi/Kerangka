@@ -295,6 +295,16 @@
         "compute": {
           "$ref": "#/$defs/expression",
           "description": "Deterministic computation expression."
+        },
+        "permissions": {
+          "$ref": "#/$defs/permissions",
+          "description": "Who may read the field and set it, of those who may do so with the record. What is not here is up to the entity."
+        },
+        "everyone": {
+          "type": "array",
+          "items": { "type": "string" },
+          "minItems": 1,
+          "description": "The operations that the model leaves to the entity in so many words."
         }
       }
     },

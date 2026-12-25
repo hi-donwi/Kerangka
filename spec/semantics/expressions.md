@@ -49,7 +49,7 @@ smaller language:
   conditions.
 
 Anything else is refused when the model is compiled, with `READ_FILTER_INVALID` or `QUERY_WHERE_INVALID`. In
-`permissions` it is allowed, and keeps the role from listing ([permissions.md](permissions.md), section 5).
+`permissions` it is allowed, and keeps the role from listing ([permissions.md](permissions.md), section 6).
 A missing value is treated as in section 3, with two additions:
 
 - A field compared with `false` is equal to it when it was never set: `archived == false` keeps the records

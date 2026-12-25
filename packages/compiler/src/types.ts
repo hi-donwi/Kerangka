@@ -82,6 +82,10 @@ export interface FieldDefinition {
   system?: boolean;
   /** One that also never changes. */
   immutable?: boolean;
+  /** Who may read the field and set it, of those who may do so with the record (ADR-0076). */
+  permissions?: Record<string, unknown>;
+  /** The operations that the model leaves to the entity by the word `everyone`. */
+  everyone?: string[];
 }
 
 /**

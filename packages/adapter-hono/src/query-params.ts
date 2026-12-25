@@ -10,19 +10,19 @@
  */
 
 import { conditionProblem, type KIRDocument } from "@kerangka/compiler";
-import { exactDecimal, isNumeric, type Engine } from "@kerangka/engine-ts";
+import { exactDecimal, isNumeric, type ActorContext, type Engine } from "@kerangka/engine-ts";
 import { decodeCursor, type CursorPayload } from "./cursor.js";
 
 /**
  * A request the caller sent wrongly before any rule of the model applies: a body that is not JSON,
- * a filter by a field the entity does not have. It is answered 400, or the status it names, and
- * never 500, because nothing failed on the server.
+ * a filter by a field the entity does not have, or by one the caller may not read. It is answered
+ * 400, or the status it names, and never 500, because nothing failed on the server.
  */
 export class BadRequestError extends Error {
   readonly code: string;
-  readonly status: 400 | 413;
+  readonly status: 400 | 403 | 413;
 
-  constructor(message: string, code: string, status: 400 | 413 = 400) {
+  constructor(message: string, code: string, status: 400 | 403 | 413 = 400) {
     super(message);
     this.name = "BadRequestError";
     this.code = code;
@@ -48,20 +48,46 @@ export function pageNumber(value: unknown, name: string, fallback: number): numb
   return number;
 }
 
-/** Refuses a filter or a sort by a name that is no property of the entity, or in no known order. */
+/**
+ * Refuses a filter or a sort by a name that is no property of the entity, in no known order, or by
+ * a field that the caller may not read. Without an actor the caller is nobody.
+ */
 export function assertQueryFields(
   engine: Engine,
   entityName: string,
   filter: Record<string, unknown> | null | undefined,
-  sort?: Record<string, unknown> | null
+  sort?: Record<string, unknown> | null,
+  actor?: ActorContext
 ): void {
-  for (const name of [...Object.keys(filter ?? {}), ...Object.keys(sort ?? {})]) {
+  assertSort(engine, entityName, sort, Object.keys(filter ?? {}));
+  assertReadableFields(engine, entityName, [...Object.keys(filter ?? {}), ...Object.keys(sort ?? {})], actor);
+}
+
+/** Refuses a sort by a name that is no property of the entity, or in no known order. */
+export function assertSort(
+  engine: Engine,
+  entityName: string,
+  sort: Record<string, unknown> | null | undefined,
+  alsoNamed: string[] = []
+): void {
+  for (const name of [...alsoNamed, ...Object.keys(sort ?? {})]) {
     if (engine.hasProperty(entityName, name)) continue;
     throw new BadRequestError(`'${name}' is not a field of '${entityName}'.`, "UNKNOWN_FIELD");
   }
   for (const [name, direction] of Object.entries(sort ?? {})) {
     if (direction === "asc" || direction === "desc") continue;
     throw new BadRequestError(`The sort direction of '${name}' must be asc or desc.`, "INPUT_INVALID");
+  }
+}
+
+/**
+ * Refuses a request to filter or sort by a field that the caller may not read of every record: the
+ * records that come back would tell what the field holds (ADR-0076).
+ */
+export function assertReadableFields(engine: Engine, entityName: string, names: string[], actor: ActorContext | undefined): void {
+  for (const name of names) {
+    const { allowed, reason = "" } = engine.canUseField(entityName, name, "read", actor);
+    if (!allowed) throw new BadRequestError(`A list cannot use '${name}': ${reason}.`, "PERMISSION_DENIED", 403);
   }
 }
 
@@ -160,12 +186,19 @@ const COMPARISONS = new Set(["==", "!=", "<>", "<", "<=", ">", ">=", "in"]);
  * The `where` of a request, held to the fields of the entity: each path names one, and a literal
  * compared with it is read as its type. The conditions of the model do not pass through here.
  */
-export function typedWhere(kir: KIRDocument, engine: Engine, entityName: string, where: unknown): unknown {
+export function typedWhere(
+  kir: KIRDocument,
+  engine: Engine,
+  entityName: string,
+  where: unknown,
+  actor?: ActorContext
+): unknown {
   /** What a path holds. `undefined` is a value nothing types: a system field, or inside `json`. */
   const at = (path: string[]): Held | undefined => {
     const refuse = () => new BadRequestError(`'${path.join(".")}' is not a field of '${entityName}'.`, "UNKNOWN_FIELD");
     const [first = "", ...members] = path;
     if (!engine.hasProperty(entityName, first)) throw refuse();
+    assertReadableFields(engine, entityName, [first], actor);
     let held = propertyOf(kir, entityName, first);
     for (const member of members) {
       if (held?.type === "json" || held?.type === "map") return undefined;

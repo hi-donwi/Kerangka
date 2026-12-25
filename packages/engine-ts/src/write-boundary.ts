@@ -10,7 +10,10 @@
  * guard ever being asked. This decides, property by property, whose it is to set (ADR-0056).
  */
 
-import type { ValidationErrorItem } from "./types.js";
+import type { ActorContext, ValidationErrorItem } from "./types.js";
+
+/** A name as a database writes it, under which a store also answers for what it keeps. */
+export const snakeCase = (name: string): string => name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
 
 /** The properties a store keeps for every record on its own account, whatever the model declares. */
 export const STORE_OWNED_PROPERTIES: readonly string[] = [
@@ -23,8 +26,6 @@ export const STORE_OWNED_PROPERTIES: readonly string[] = [
   "updatedBy",
 ];
 
-const snakeCase = (name: string): string => name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
-
 const STORE_OWNED: ReadonlySet<string> = new Set([...STORE_OWNED_PROPERTIES, ...STORE_OWNED_PROPERTIES.map(snakeCase)]);
 
 export interface WriteContext {
@@ -32,6 +33,8 @@ export interface WriteContext {
   existing?: Record<string, unknown>;
   /** The tenant the request acts in, which is the tenant of what it writes. */
   tenantId?: string;
+  /** Who writes, which `permissions` of a field ask for (ADR-0076). Nobody, where it is not given. */
+  actor?: ActorContext;
 }
 
 export type WriteDecision =
@@ -42,7 +45,7 @@ export type WriteDecision =
     }
   | {
       ok: false;
-      /** `PERMISSION_DENIED` for a record outside the caller's tenant, else `INPUT_INVALID`. */
+      /** `PERMISSION_DENIED` for another tenant or a field that is not the caller's, else `INPUT_INVALID`. */
       code: "PERMISSION_DENIED" | "INPUT_INVALID";
       reason: string;
       errors: ValidationErrorItem[];
@@ -92,10 +95,11 @@ function isTenantName(tenantField: string, name: string): boolean {
 }
 
 /**
- * Decides what of `input` may be written.
+ * Decides what of `input` may be written, before `permissions` of a field are asked.
  *
  * - A property that already has that value changes nothing, so it is dropped whatever it is: a
- *   client may send back the whole record it read.
+ *   client may send back the whole record it read. A `hidden` one it did not read, and dropping it
+ *   would tell a caller who guesses that the guess is right.
  * - The tenant is the request's. Another one is refused.
  * - The workflow's state starts at its first state and moves by a transition. Any other value is
  *   refused, not ignored: a caller that asked for an approval must not be told it succeeded.
@@ -108,18 +112,18 @@ export function decideWrite(
   entity: WritableEntity,
   tenantField: string,
   input: Record<string, unknown>,
-  context: WriteContext = {}
+  context: Omit<WriteContext, "actor"> & { hidden?: readonly string[] } = {}
 ): WriteDecision {
   const fields = entity.fields ?? {};
   const key = entity.key ?? "id";
-  const { existing } = context;
+  const { existing, hidden = [] } = context;
   const values: Record<string, unknown> = {};
   const errors: ValidationErrorItem[] = [];
 
   const stateField = entity.workflow ? (entity.workflow.field ?? "status") : undefined;
 
   for (const [name, value] of Object.entries(input)) {
-    if (existing && Object.hasOwn(existing, name) && sameValue(existing[name], value)) continue;
+    if (existing && Object.hasOwn(existing, name) && !hidden.includes(name) && sameValue(existing[name], value)) continue;
 
     if (isTenantName(tenantField, name)) {
       if (isBlank(value) || value === context.tenantId) continue;

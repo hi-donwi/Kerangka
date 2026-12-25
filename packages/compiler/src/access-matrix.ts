@@ -7,7 +7,7 @@
  */
 
 import { compileExpression } from "@kerangka/k1";
-import { PERMISSION_OPERATIONS, writtenFilter } from "./access.js";
+import { FIELD_PERMISSION_OPERATIONS, PERMISSION_OPERATIONS, writtenFilter } from "./access.js";
 import type { KIRDocument } from "./types.js";
 
 /** The operations of every entity, in the order of a row. */
@@ -31,7 +31,8 @@ export type AccessSource = "roles" | "nobody" | "everyone" | "unsaid";
 
 export type AccessNote = "guard" | "read-filter" | "deleted-hidden" | "conditions-cannot-list";
 
-export type AccessRowKind = "operation" | "action" | "transition";
+/** The name of a `field` row is that of the field and what is done to it: `salary.read`. */
+export type AccessRowKind = "operation" | "field" | "action" | "transition";
 
 export interface AccessRow {
   kind: AccessRowKind;
@@ -96,6 +97,16 @@ function source(declared: unknown[], everyone: boolean): AccessSource {
   return said.some(shutsOut) ? "nobody" : "roles";
 }
 
+/** What a grant of `permissions` answers a role. */
+function granted(declared: unknown, role: string | null): Decision {
+  if (role === null) return DENIED;
+  if (Array.isArray(declared)) return declared.includes(role) ? ALLOWED : DENIED;
+  if (!isRecord(declared) || !Object.hasOwn(declared, role)) return DENIED;
+  const grant = declared[role];
+  if (grant === true) return ALLOWED;
+  return typeof grant === "string" ? { answer: "conditional", condition: grant } : DENIED;
+}
+
 /** `create`, `read`, `update` or `delete` of an entity, as `canOperate` and the read filter answer it. */
 function operationRule(entity: Entity, operation: string): Rule {
   // An action of this name is the operation (ADR-0064). One called `read` is not.
@@ -106,14 +117,9 @@ function operationRule(entity: Entity, operation: string): Rule {
 
   const decide = (role: string | null): Decision => {
     if (!holds(action?.roles, role)) return DENIED;
-    if (declared === undefined) return ALLOWED;
-    if (role === null) return DENIED;
-    if (Array.isArray(declared)) return declared.includes(role) ? ALLOWED : DENIED;
-    if (!isRecord(declared) || !Object.hasOwn(declared, role)) return DENIED;
     // A condition for `read` that a list can apply is a part of the read filter (ADR-0072).
-    const grant = Object.hasOwn(conditions, role) ? conditions[role] : declared[role];
-    if (grant === true) return ALLOWED;
-    return typeof grant === "string" ? { answer: "conditional", condition: grant } : DENIED;
+    if (role !== null && Object.hasOwn(conditions, role)) return { answer: "conditional", condition: conditions[role]! };
+    return declared === undefined ? ALLOWED : granted(declared, role);
   };
 
   const notes: AccessNote[] = [];
@@ -157,9 +163,44 @@ function namedRule(entity: Entity, kind: "action" | "transition", name: string):
   };
 }
 
+/** What a field says about an operation, or nothing where it leaves it to the entity (ADR-0076). */
+const fieldGrant = (entity: Entity, field: string, operation: string): unknown => {
+  const permissions = entity.fields?.[field]?.permissions;
+  return permissions && Object.hasOwn(permissions, operation) ? permissions[operation] : undefined;
+};
+
+/** The operations that fields restrict. Who may not do it to the record may not do it to the field. */
+function fieldRules(entity: Entity): Rule[] {
+  return Object.keys(entity.fields ?? {}).flatMap((field) =>
+    FIELD_PERMISSION_OPERATIONS.flatMap((operation): Rule[] => {
+      const declared = fieldGrant(entity, field, operation);
+      if (declared === undefined) return [];
+      const record = operationRule(entity, operation);
+      return [
+        {
+          kind: "field",
+          name: `${field}.${operation}`,
+          source: source([declared], false),
+          notes: [],
+          decide: (role) => both(record.decide(role), granted(declared, role)),
+          named: namedBy(declared),
+        },
+      ];
+    })
+  );
+}
+
+function both(one: Decision, other: Decision): Decision {
+  if (one.answer === "denied" || other.answer === "denied") return DENIED;
+  const conditions = [...new Set([one.condition, other.condition].filter((condition) => condition !== undefined))];
+  if (conditions.length === 0) return ALLOWED;
+  return { answer: "conditional", condition: conditions.length === 1 ? conditions[0]! : conditions.map((condition) => `(${condition})`).join(" && ") };
+}
+
 function rulesOf(entity: Entity): Rule[] {
   return [
     ...ACCESS_OPERATIONS.map((operation) => operationRule(entity, operation)),
+    ...fieldRules(entity),
     ...Object.keys(entity.actions ?? {}).map((name) => namedRule(entity, "action", name)),
     ...Object.keys(entity.workflow?.transitions ?? {}).map((name) => namedRule(entity, "transition", name)),
   ];
@@ -196,6 +237,12 @@ export function accessMatrix(kir: KIRDocument): AccessMatrix {
 /** What `role` is answered for an operation of `entity`, also a role that this model does not know. */
 export function operationAccess(entity: Entity, operation: string, role: string | null): Omit<AccessCell, "role"> {
   return operationRule(entity, operation).decide(role);
+}
+
+/** What `role` is answered by a field for an operation, of a record for which it may do that. */
+export function fieldAccess(entity: Entity, field: string, operation: string, role: string | null): Omit<AccessCell, "role"> {
+  const declared = fieldGrant(entity, field, operation);
+  return declared === undefined ? ALLOWED : granted(declared, role);
 }
 
 /** A condition without what does not change its meaning: spacing, brackets, the order of `&&` and `||`. */

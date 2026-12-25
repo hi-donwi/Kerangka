@@ -128,6 +128,21 @@ describe("Kerangka Conformance Test Suite", () => {
               break;
             }
 
+            case "field-access": {
+              const engine = loadEngine(compile(tc.input.model));
+              const { entity, operation, record } = tc.input;
+              const actor = tc.input.actor ?? undefined;
+              const fields = Object.keys(engine.ir.entities[entity]!.fields);
+              const open = fields.filter((field) => engine.canUseField(entity, field, operation, actor, record).allowed);
+              expect(open.sort()).toEqual([...tc.expect.fields].sort());
+              if (operation === "read" && record !== undefined) {
+                expect(Object.keys(engine.visibleRecord(entity, record, actor)).sort()).toEqual(
+                  Object.keys(record).filter((field) => tc.expect.fields.includes(field)).sort()
+                );
+              }
+              break;
+            }
+
             case "decimal-output": {
               const kir = compile(tc.input.model);
               const engine = loadEngine(kir);

@@ -8,6 +8,8 @@ Pure reference execution engine and SDK for Kerangka models in Dart and Flutter 
 - **Computed fields:** Materializes reactive computed expressions and defaults.
 - **Invariant validation:** Validates required fields, types, and enum invariants.
 - **Workflow transitions:** Deterministic state machine execution with role enforcement and side effects.
+- **Access:** `canOperate` for a record, `canUseField` for one of its fields, and `visibleRecord` for the record
+  without what the actor may not read.
 
 ## Usage
 

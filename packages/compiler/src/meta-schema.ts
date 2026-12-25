@@ -31,7 +31,7 @@
  * asserts they agree, which is the only thing keeping them honest.
  */
 
-import { EVERYONE, PERMISSION_OPERATIONS, roleCycle, roleIncludes, roleNames } from "./access.js";
+import { EVERYONE, FIELD_PERMISSION_OPERATIONS, PERMISSION_OPERATIONS, roleCycle, roleIncludes, roleNames } from "./access.js";
 import { pointer, suggestion } from "./diagnostics.js";
 import type { CompilerDiagnostic } from "./types.js";
 
@@ -138,8 +138,11 @@ export const TRAIT_KEYS = [
   "readFilter"
 ] as const;
 
+/** The keys a field of an entity may declare: `permissions` says who may read and set it (ADR-0076). */
+export const ENTITY_FIELD_KEYS = [...FIELD_KEYS, "permissions"] as const;
+
 /** The keys a field of a trait may declare: `system` marks one that only the server sets (ADR-0056). */
-export const TRAIT_FIELD_KEYS = [...FIELD_KEYS, "system", "immutable"] as const;
+export const TRAIT_FIELD_KEYS = [...ENTITY_FIELD_KEYS, "system", "immutable"] as const;
 
 /** The keys an entry of an entity's `traits` may declare, where it is not the bare name. */
 export const TRAIT_USE_KEYS = ["trait", "name", "exclude"] as const;
@@ -850,7 +853,7 @@ class StructuralValidator {
       }
       this.checkReadFilter(entity.readFilter, at, `'${name}'`);
       this.validateTraitUses(entity, at);
-      this.validateFields(fields, at("fields"), name);
+      this.validateFields(fields, at("fields"), name, ENTITY_FIELD_KEYS);
       this.validateIndexes(entity.indexes, at("indexes"), name);
       this.validateWorkflow(entity.workflow, at, name);
       this.validateActions(entity.actions, at, name);
@@ -1111,8 +1114,9 @@ class StructuralValidator {
   private validatePermissions(
     permissions: unknown,
     entityAt: (key: string) => string,
-    elsewhere: { action?: unknown; transition?: unknown } = {}
+    elsewhere: { action?: unknown; transition?: unknown; operations?: readonly string[] } = {}
   ): void {
+    const { operations = PERMISSION_OPERATIONS } = elsewhere;
     if (permissions === undefined) return;
     const base = entityAt("permissions");
     if (!isPlainObject(permissions)) {
@@ -1127,7 +1131,7 @@ class StructuralValidator {
 
     for (const [operation, value] of Object.entries(permissions)) {
       const path = `${base}/${operation}`;
-      if (!(PERMISSION_OPERATIONS as readonly string[]).includes(operation)) {
+      if (!operations.includes(operation)) {
         const kind = (["action", "transition"] as const).find((name) => {
           const declared = elsewhere[name];
           return isPlainObject(declared) && Object.hasOwn(declared, operation);
@@ -1138,7 +1142,7 @@ class StructuralValidator {
           path,
           kind
             ? `The ${kind} '${operation}' says who may run it: write "roles" there.`
-            : suggestion(operation, PERMISSION_OPERATIONS, "operations")
+            : suggestion(operation, operations, "operations")
         );
         continue;
       }
@@ -1305,6 +1309,7 @@ class StructuralValidator {
     }
     const at = (key: string) => `${path}${key ? `/${key}` : ""}`;
     this.unknownKeys(definition, known, at, "field key");
+    if (known.includes("permissions")) this.validatePermissions(definition.permissions, at, { operations: FIELD_PERMISSION_OPERATIONS });
 
     // The one that used to throw. A field with no `type` reached the semantic layer as
     // `undefined` and produced `Cannot read properties of undefined (reading 'length')` —
@@ -1632,6 +1637,12 @@ export function modelSchema(): Record<string, unknown> {
     properties: Object.fromEntries(PERMISSION_OPERATIONS.map((operation) => [operation, grant])),
     additionalProperties: false
   } as const;
+  const fieldPermissions = {
+    type: "object",
+    description: "Who may read the field and set it, of those who may do so with the record. What is not here is up to the entity.",
+    properties: Object.fromEntries(FIELD_PERMISSION_OPERATIONS.map((operation) => [operation, grant])),
+    additionalProperties: false
+  } as const;
 
   return {
     $schema: "https://json-schema.org/draft/2020-12/schema",
@@ -1727,7 +1738,8 @@ export function modelSchema(): Record<string, unknown> {
                   computed: { type: "boolean" },
                   ref: { type: "string" },
                   items: { type: "object" },
-                  enum: { type: "array" }
+                  enum: { type: "array" },
+                  permissions: fieldPermissions
                 },
                 additionalProperties: true
               }

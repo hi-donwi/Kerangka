@@ -104,7 +104,7 @@ The use of `defs` (see `expressions.md`, section 5) is refused with one of these
 | `GUARD_FAILED` | Action `when` predicate evaluated to `false` or `null`, or cannot be evaluated |
 | `GUARD_UNSUPPORTED` | The engine cannot evaluate the `when` predicate, such as source text in a model that was not compiled; an HTTP server answers 501 |
 | `INVALID_STATE_TRANSITION` | Current entity state cannot transition via the requested action |
-| `PERMISSION_DENIED` | Requesting actor lacks role or row-level permission for the operation |
+| `PERMISSION_DENIED` | Requesting actor lacks role or row-level permission for the operation, or for a field that the request sets, filters or sorts by |
 | `FORBIDDEN` | An HTTP server refuses the request with 403 before the engine is asked |
 | `TENANT_REQUIRED` | The entity is tenant-scoped and the request established no tenant |
 | `IDEMPOTENCY_CONFLICT` | The `Idempotency-Key` was used before with a different payload |
@@ -134,10 +134,11 @@ The use of `defs` (see `expressions.md`, section 5) is refused with one of these
 | `ROLE_UNKNOWN` | A role includes one that `roles` does not have |
 | `ROLE_CYCLE` | Roles include each other in a circle |
 | `ROLE_RESERVED` | `everyone` is declared as a role, or stands in a list or a map of roles |
+| `PERMISSION_FIELD_INVALID` | A field has permissions that could decide nothing, such as the key, or who may set a computed field |
 
 ### 3.6 Verification (`kerangka verify`)
 
-What `verify` says about who may do what (ADR-0044, ADR-0068, ADR-0069). A warning does not fail the command.
+What `verify` says about who may do what (ADR-0044, ADR-0068, ADR-0069, ADR-0076). A warning does not fail the command.
 
 | Code | Severity | Description |
 |---|---|---|
@@ -149,6 +150,8 @@ What `verify` says about who may do what (ADR-0044, ADR-0068, ADR-0069). A warni
 | `PERMISSION_ROLE_CAN_DO_NOTHING` | warning | A role in `roles` that nothing names |
 | `PERMISSION_READ_NOT_LISTED` | warning | A condition for `read` is one that a list cannot evaluate, so the roles that have a condition cannot list |
 | `PERMISSION_INCLUDED_ROLE_MISSED` | warning | A condition asks `actor.roles` for a role that another one includes, and does not name the other |
+| `PERMISSION_FIELD_SET_UNREAD` | warning | A field says who may read it and not who may set it, so a caller who cannot read it may still set it |
+| `PERMISSION_FIELD_DERIVED` | warning | A computed field reads one that not everyone may read, and does not say who may read the result |
 
 ### 3.6 Expressions
 An expression that cannot be evaluated fails with one of these codes. Whoever asked for its value

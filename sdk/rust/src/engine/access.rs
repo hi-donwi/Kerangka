@@ -140,6 +140,115 @@ impl Engine {
         let Some(permission) = entity.permissions.get(operation) else {
             return Ok(());
         };
+        let record = record.map(|record| self.decoded(entity, record));
+        self.granted(
+            permission,
+            &format!("'{operation}' on '{name}'"),
+            actor,
+            record.as_ref(),
+        )
+    }
+
+    /// Whether an actor may `read` a field, or set it in a `create` or an `update` (ADR-0076). It
+    /// narrows what [`Engine::can_operate`] answers for the record, so ask that first. A field that
+    /// says nothing is up to its entity.
+    ///
+    /// # Errors
+    ///
+    /// `PERMISSION_DENIED`, or `PERMISSION_NEEDS_RECORD` when the answer depends on the record and
+    /// none was given.
+    pub fn can_use_field(
+        &self,
+        entity: &str,
+        field: &str,
+        operation: &str,
+        actor: Option<&Actor>,
+        record: Option<&Record>,
+    ) -> Result<(), Refusal> {
+        let declared = self.entity(entity)?;
+        let record = record.map(|record| self.decoded(declared, record));
+        self.field_granted(entity, field, operation, actor, record.as_ref())
+    }
+
+    /// The fields that an actor may not read of a record, of those it may read. Without a record,
+    /// the ones that it may not read of every record.
+    ///
+    /// # Errors
+    ///
+    /// `UNKNOWN_ENTITY` for an entity the model does not have.
+    pub fn hidden_fields(
+        &self,
+        entity: &str,
+        actor: Option<&Actor>,
+        record: Option<&Record>,
+    ) -> Result<Vec<&str>, Refusal> {
+        let declared = self.entity(entity)?;
+        let record = record.map(|record| self.decoded(declared, record));
+        self.hidden(entity, actor, record.as_ref())
+    }
+
+    /// A record as an actor may read it: without the fields that [`Engine::hidden_fields`] names.
+    ///
+    /// # Errors
+    ///
+    /// `UNKNOWN_ENTITY` for an entity the model does not have.
+    pub fn visible_record(
+        &self,
+        entity: &str,
+        record: &Record,
+        actor: Option<&Actor>,
+    ) -> Result<Record, Refusal> {
+        let hidden = self.hidden_fields(entity, actor, Some(record))?;
+        let mut visible = record.clone();
+        visible.retain(|name, _| !hidden.contains(&name.as_str()));
+        Ok(visible)
+    }
+
+    fn hidden(
+        &self,
+        entity: &str,
+        actor: Option<&Actor>,
+        record: Option<&Value>,
+    ) -> Result<Vec<&str>, Refusal> {
+        let names = self.entity(entity)?.fields.keys().map(String::as_str);
+        Ok(names
+            .filter(|field| {
+                self.field_granted(entity, field, "read", actor, record)
+                    .is_err()
+            })
+            .collect())
+    }
+
+    fn field_granted(
+        &self,
+        entity: &str,
+        field: &str,
+        operation: &str,
+        actor: Option<&Actor>,
+        record: Option<&Value>,
+    ) -> Result<(), Refusal> {
+        let declared = self.entity(entity)?.fields.get(field);
+        match declared.and_then(|field| field.permissions.get(operation)) {
+            None => Ok(()),
+            Some(permission) => {
+                let what = format!("'{operation}' of '{entity}.{field}'");
+                self.granted(permission, &what, actor, record)
+            }
+        }
+    }
+
+    /// Whether a permission grants an actor what `what` names, of a decoded record.
+    fn granted(
+        &self,
+        permission: &Permission,
+        what: &str,
+        actor: Option<&Actor>,
+        record: Option<&Value>,
+    ) -> Result<(), Refusal> {
+        let denied = |why: String| Err(Refusal::new("PERMISSION_DENIED", format!("{what} {why}")));
+        let roles = actor
+            .map(|actor| actor.roles.as_slice())
+            .unwrap_or_default();
         let grants = match permission {
             Permission::Unknown => {
                 return denied("has a permission this engine cannot read".into())
@@ -166,17 +275,14 @@ impl Engine {
         let mut conditions = conditions.peekable();
         if conditions.peek().is_some() {
             let Some(record) = record else {
-                let message = format!(
-                    "'{operation}' on '{name}' is granted to this actor only under a condition"
-                );
+                let message = format!("{what} is granted to this actor only under a condition");
                 return Err(Refusal::new("PERMISSION_NEEDS_RECORD", message));
             };
-            let record = self.decoded(entity, record);
             let actor = actor.map_or(Value::Null, Actor::to_value);
             let names = [("actor", &actor)];
             // A condition that cannot be evaluated grants nothing.
             let holds =
-                |condition| holds(condition, &self.tables(None).scope(&record, &names)) == Ok(true);
+                |condition| holds(condition, &self.tables(None).scope(record, &names)) == Ok(true);
             if conditions.any(holds) {
                 return Ok(());
             }
@@ -198,16 +304,19 @@ impl Engine {
     ///
     /// # Errors
     ///
-    /// `PERMISSION_DENIED` for a record of another tenant, and `INPUT_INVALID`, with a violation for
-    /// each field, for one that a caller cannot set or that the entity does not have.
+    /// `PERMISSION_DENIED` for a record of another tenant, or with a violation for each field that
+    /// this actor may not set, and `INPUT_INVALID`, with a violation for each field, for one that no
+    /// caller can set or that the entity does not have.
     pub fn accept_write(
         &self,
         entity: &str,
         input: &Record,
         existing: Option<&Record>,
-        tenant: Option<&str>,
+        actor: Option<&Actor>,
     ) -> Result<Record, Refusal> {
+        let entity_name = entity;
         let entity = self.entity(entity)?;
+        let tenant = actor.and_then(|actor| actor.tenant_id.as_deref());
         let input = self.decoded(entity, input);
         let existing = existing.map(|existing| self.decoded(entity, existing));
         let stored = |name: &str| {
@@ -222,10 +331,18 @@ impl Engine {
             .as_ref()
             .map(|workflow| workflow.field.as_str());
 
+        let hidden = match &existing {
+            None => Vec::new(),
+            existing => self.hidden(entity_name, actor, existing.as_ref())?,
+        };
+
         let mut accepted = Map::new();
         let mut violations = Vec::new();
         for (name, value) in input.as_map().into_iter().flatten() {
-            if stored(name).is_some_and(|stored| stored == value) {
+            // Dropping the value of a field that the actor may not read would confirm a guess.
+            if !hidden.contains(&name.as_str())
+                && stored(name).is_some_and(|stored| stored == value)
+            {
                 continue;
             }
             let mut refuse = |code: &'static str, problem: String| {
@@ -298,14 +415,46 @@ impl Engine {
                 refuse("UNKNOWN_FIELD", "is not a field of this entity".into());
             }
         }
+        if !violations.is_empty() {
+            return Err(Refusal {
+                violations,
+                ..Refusal::new(
+                    "INPUT_INVALID",
+                    "The record sets fields a caller cannot set",
+                )
+            });
+        }
+        // A condition asks the record to be stored in a create, and the stored one in an update.
+        let operation = if existing.is_some() {
+            "update"
+        } else {
+            "create"
+        };
+        let record = existing.unwrap_or_else(|| {
+            let mut record = accepted.clone();
+            if let Some(tenant) = tenant {
+                record.insert(tenant_field.to_owned(), tenant.into());
+            }
+            Value::Map(record)
+        });
+        for name in accepted.keys() {
+            let granted = self.field_granted(entity_name, name, operation, actor, Some(&record));
+            if let Err(refusal) = granted {
+                violations.push(Violation::new(
+                    "PERMISSION_DENIED",
+                    Some(name),
+                    refusal.message,
+                ));
+            }
+        }
         if violations.is_empty() {
             return Ok(to_record(&Value::Map(accepted)));
         }
         Err(Refusal {
             violations,
             ..Refusal::new(
-                "INPUT_INVALID",
-                "The record sets fields a caller cannot set",
+                "PERMISSION_DENIED",
+                "The record sets fields that this actor may not set",
             )
         })
     }

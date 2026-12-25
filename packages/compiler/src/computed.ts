@@ -6,6 +6,9 @@
 import { K1_ROW_AGGREGATES } from "@kerangka/k1";
 import type { FieldDefinition } from "./types.js";
 
+/** The fields of the record that an expression reads. */
+export const fieldsRead = (expression: unknown): Set<string> => reads(expression, false, new Set());
+
 /** Adds the fields of the record that an expression reads. A bare name in a row is one of the row. */
 function reads(node: unknown, inRow: boolean, found: Set<string>): Set<string> {
   if (!node || typeof node !== "object") return found;
@@ -32,7 +35,7 @@ export function computeOrder(fields: Record<string, FieldDefinition>): { order?:
   const computed = Object.keys(fields).filter((name) => fields[name]!.compute !== undefined);
   const needs = new Map(
     computed.map((name) => {
-      const read = reads(fields[name]!.compute, false, new Set());
+      const read = fieldsRead(fields[name]!.compute);
       return [name, computed.filter((other) => read.has(other))];
     })
   );

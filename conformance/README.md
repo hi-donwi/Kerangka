@@ -24,6 +24,7 @@ conformance/
 │   ├── decision-tables.json           # Which rows match, and what the table answers
 │   ├── decimal-output.json            # Decimals written as wire strings at the declared scale
 │   ├── access.json                    # Which records an actor may read, list, change and delete
+│   ├── field-access.json              # Which fields of a record an actor may read, set and change
 │   └── modules.json                   # Multi-file model composition
 ├── compiled/
 │   └── models.json                    # The models of the cases, compiled, for engines without a compiler
@@ -54,14 +55,15 @@ compiler, of which there is one (ADR-0002).
 | `operations` | 63 | yes | yes | no | no |
 | `decision-tables` | 24 | yes | yes | yes | yes |
 | `decimal-output` | 8 | yes | yes | no | no |
-| `access` | 30 | yes | yes | partly | partly |
+| `access` | 31 | yes | yes | partly | partly |
+| `field-access` | 24 | yes | yes | yes | yes |
 | `shorthand-expansion` | 40 | yes | compiler | compiler | compiler |
 | `modules` | 6 | yes | compiler | compiler | compiler |
 
 Partly means that the engine refuses a case that asks for more than it does: a transition by the name of
 what it lacks, and a condition of a grant by granting nothing.
 
-The Dart SDK runs `access`, partly. The Java SDK runs none.
+The Dart SDK runs `field-access`, and `access` partly. The Java SDK runs none.
 
 ## Adding an Engine
 

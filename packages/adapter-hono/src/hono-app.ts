@@ -70,9 +70,18 @@ import {
   typedWhere,
 } from "./query-params.js";
 
-/** Whom a screen is projected for: the actor's roles, which filter its navigation (ADR-0052). */
+/**
+ * Whom a screen is projected for: the actor's roles, which filter its navigation (ADR-0052), and
+ * what `permissions` of the fields say to this actor (ADR-0076).
+ */
 export interface ScreenViewer {
   roles: readonly string[];
+  /** Fields that the screen leaves out. */
+  hidden?: readonly string[];
+  /** Fields that a form shows and does not let change. */
+  locked?: readonly string[];
+  /** Fields that a list is not sorted by. */
+  unsorted?: readonly string[];
 }
 
 export interface ScreensProjectorLike {
@@ -392,11 +401,12 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     body: Record<string, unknown>,
     existing?: Record<string, unknown>
   ): Record<string, unknown> | Response {
-    const decision = engine.acceptWrite(entityName, body, { existing, tenantId: getTenantId(c) });
-    if (decision.ok) return scopeRecord(c, entityName, decision.values);
-    return decision.code === "PERMISSION_DENIED"
-      ? sendProblem(c, 403, decision.code, decision.reason)
-      : sendProblem(c, 422, decision.code, decision.reason, decision.errors);
+    const decision = engine.acceptWrite(entityName, body, {
+      existing,
+      tenantId: getTenantId(c),
+      actor: getActorContext(c),
+    });
+    return decision.ok ? scopeRecord(c, entityName, decision.values) : sendRefusal(c, decision);
   }
 
   function idempotencyKey(c: Context<KerangkaHonoEnv>): string | undefined {
@@ -605,17 +615,18 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
       if (scope instanceof Response) return scope;
       const filter = objectOf(args, "filter");
       const sort = parseSortParam(String(args.sort ?? ""));
-      assertQueryFields(engine, entityName, filter, sort);
+      const actor = getActorContext(c);
+      assertQueryFields(engine, entityName, filter, sort, actor);
       const { items } = await listMatching(store, kir, entityName, {
         where: scope.where,
-        actor: getActorContext(c),
+        actor,
         filter: typedFilter(kir, entityName, filter),
         sort,
         tenantId: getTenantId(c),
         limit: pageNumber(args.limit, "limit", 50),
         offset: pageNumber(args.offset, "offset", 0),
       });
-      return text(items.map((item) => engine.encodeRecord(entityName, item)));
+      return text(items.map((item) => access.shown(entityName, actor, item)));
     }
 
     if (target.operation === "create") {
@@ -683,7 +694,8 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
       }
       if (!readable.has(source.entity)) readable.set(source.entity, await readableRecords(source.entity, actor, tenantId));
       const records = readable.get(source.entity);
-      if (!records) {
+      // An aggregate of a field tells what the field holds, as a filter by it does.
+      if (!records || (source.field && !engine.canUseField(source.entity, source.field, "read", actor).allowed)) {
         results.push({ withheld: true });
         continue;
       }
@@ -719,7 +731,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
         if (!canRead.allowed) {
           return sendProblem(c, 403, canRead.code ?? "PERMISSION_DENIED", listDenial(canRead));
         }
-        return c.json(screens.list(viewId, viewerOf(actor)));
+        return c.json(screens.list(viewId, { ...viewerOf(actor), ...access.listFields(view.entity, actor) }));
       }
       if (view.entity) {
         const decision = engine.canOperate(view.entity, "create", actor);
@@ -727,7 +739,8 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
           return sendProblem(c, 403, decision.code ?? "PERMISSION_DENIED", decision.reason);
         }
       }
-      return c.json(screens.form(viewId, undefined, viewerOf(actor)));
+      const limits = view.entity ? access.formFields(view.entity, actor) : {};
+      return c.json(screens.form(viewId, undefined, { ...viewerOf(actor), ...limits }));
     });
 
     app.get("/screens/:viewId/:id", async (c) => {
@@ -746,8 +759,8 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
       const readCheck = access.mayRead(view.entity!, actor, record);
       if (!readCheck.allowed) return sendProblem(c, 403, readCheck.code, readCheck.reason);
       const version = typeof record.version === "number" ? record.version : 1;
-      const data = engine.encodeRecord(view.entity!, record);
-      return c.json(screens.form(viewId, { id, data, version }, viewerOf(actor)));
+      const data = access.shown(view.entity!, actor, record);
+      return c.json(screens.form(viewId, { id, data, version }, { ...viewerOf(actor), ...access.formFields(view.entity!, actor, record) }));
     });
   }
 
@@ -809,7 +822,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     const limit = pageNumber(c.req.query("limit"), "limit", 50);
     const sort = parseSortParam(c.req.query("sort"));
     const search = c.req.query("search")?.trim() || undefined;
-    const requestedWhere = typedWhere(kir, engine, entityName, parseWhere(c.req.query("where")));
+    const requestedWhere = typedWhere(kir, engine, entityName, parseWhere(c.req.query("where")), actor);
     const combinedWhere = bothOf(readScope.where, requestedWhere);
     const cursor = pageCursor(c.req.query("cursor"));
 
@@ -824,7 +837,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
       filter[k] = v;
     }
     // A cursor is opaque to an honest client and plain JSON to any other, so its sort is checked too.
-    assertQueryFields(engine, entityName, filter, effectiveSort);
+    assertQueryFields(engine, entityName, filter, effectiveSort, actor);
 
     const { items: records, total } = await listMatching(store, kir, entityName, {
       where: combinedWhere,
@@ -832,6 +845,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
       filter: typedFilter(kir, entityName, filter),
       sort: effectiveSort,
       search,
+      unsearched: engine.hiddenFields(entityName, actor),
       tenantId,
       limit,
       offset,
@@ -839,8 +853,9 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
 
     c.header("X-Total-Count", String(total));
 
+    const items = records.map((record) => access.shown(entityName, actor, record));
     const links = buildNextCursor({
-      items: records,
+      items,
       limit,
       total,
       offset,
@@ -849,7 +864,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     });
 
     return c.json({
-      items: records.map((record) => engine.encodeRecord(entityName, record)),
+      items,
       total,
       limit,
       offset,
@@ -971,7 +986,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     // 4. Its conditions and the read filter are about the record (ADR-0040 §4)
     const decided = access.mayRead(entityName, actor, item);
     if (!decided.allowed) return sendProblem(c, 403, decided.code, decided.reason);
-    return engine.encodeRecord(entityName, item);
+    return access.shown(entityName, actor, item);
   }
 
   app.on(["PUT", "PATCH"], "/api/:entity/:id", async (c) => {
