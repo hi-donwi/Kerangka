@@ -492,7 +492,7 @@
           "items": { "type": "string" }
         },
         "pageSize": { "type": "integer", "default": 20 },
-        "maxLimit": { "type": "integer", "default": 100, "description": "The largest page that a caller may ask for." }
+        "maxLimit": { "type": "integer", "description": "The largest page that a caller may ask for. Without it, 100, or `pageSize` where that is larger." }
       }
     },
     "order": {

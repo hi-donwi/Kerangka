@@ -2605,7 +2605,9 @@ export class Engine {
     }
 
     const pageSize = (queryDef as { pageSize?: number }).pageSize ?? queryDef.limit;
-    const limit = Math.min(Number(params.limit ?? pageSize ?? 20), (queryDef as { maxLimit?: number }).maxLimit ?? 100);
+    // Without a `maxLimit`, a page the model itself asks for is not cut down to the default of 100.
+    const maxLimit = (queryDef as { maxLimit?: number }).maxLimit ?? Math.max(100, Number(pageSize ?? 0));
+    const limit = Math.min(Number(params.limit ?? pageSize ?? 20), maxLimit);
     const page = Number(params.page ?? 1);
     const offset = Number(params.offset ?? (page > 1 ? (page - 1) * limit : 0));
 

@@ -5,7 +5,7 @@
  */
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { compile } from "@kerangka/compiler";
+import { compile, generateOpenAPI } from "@kerangka/compiler";
 import { createKerangkaHonoApp } from "@kerangka/adapter-hono";
 import { SqliteStore } from "@kerangka/adapter-sqlite";
 import { MemoryStore, type StorePort } from "@kerangka/ports";
@@ -38,7 +38,12 @@ const kir = compile({
       actions: { mark: { input: { actorId: "string!" }, roles: ["boss"], do: [{ set: { roles: "input.actorId" } }] } },
     },
   },
-  queries: { all: { from: "Item", orderBy: ["id"], pageSize: 1, maxLimit: 2 } },
+  queries: {
+    all: { from: "Item", orderBy: ["id"], pageSize: 1, maxLimit: 2 },
+    wide: { from: "Item", pageSize: 500 },
+    plain: { from: "Item" },
+    narrow: { from: "Item", pageSize: 500, maxLimit: 3 },
+  },
 } as never);
 
 type Answer = { status: number; body: any };
@@ -214,6 +219,18 @@ describe.each(cases)("the %s host over %s", (host, kind) => {
     expect(await listed("/api/Item?sort=-qty")).toEqual(["c", "b", "a"]);
   });
 
+  it.each([
+    ["wide", "", 500],
+    ["wide", "?limit=500", 500],
+    ["wide", "?limit=501", 500],
+    ["plain", "", 20],
+    ["plain", "?limit=500", 100],
+    ["narrow", "", 3],
+  ])("answers the query %s%s with a page of %i", async (name, search, limit) => {
+    const { status, body } = await ask("GET", `/api/Item/queries/${name}${search}`);
+    expect([status, body.limit]).toEqual([200, limit]);
+  });
+
   it("holds a named query to its maxLimit", async () => {
     const { body } = await ask("GET", "/api/Item/queries/all?limit=1000");
     expect([body.limit, body.items.length]).toEqual([2, 2]);
@@ -299,5 +316,62 @@ describe("the tenant of a tool call", () => {
     expect((await tool("create_note", { id: "x", tenantId: "globex" }, {})).isError).toBe(true);
     expect((await tool("create_note", { id: "mine", tenantId: "globex" }, acme)).isError).toBeFalsy();
     expect(await store.get("Note", "mine", { tenantId: "acme" })).toMatchObject({ tenantId: "acme" });
+  });
+});
+
+it("says in the document the pages a named query answers", () => {
+  const paths = (generateOpenAPI(kir) as any).paths;
+  const limitOf = (name: string) =>
+    paths[`/api/item/queries/${name}`].get.parameters.find((parameter: { name?: string }) => parameter.name === "limit");
+  expect([limitOf("wide").schema.default, limitOf("plain").schema.default, limitOf("narrow").schema.default]).toEqual([500, 20, 3]);
+  expect(limitOf("wide").description).toContain("500");
+  expect(limitOf("plain").description).toContain("100");
+  expect(JSON.stringify(paths["/api/item"].get)).toContain("QUERY_INVALID");
+});
+
+/** Who a model keeps out, or lets everyone in (ADR-0069), holds for tool calls and queries too. */
+const closed = compile({
+  kerangka: "0.1",
+  app: "closed",
+  access: "closed",
+  roles: ["clerk"],
+  entities: {
+    Note: {
+      fields: { id: "string!" },
+      permissions: { create: "everyone", read: "everyone" },
+      actions: { ping: { roles: "everyone", do: [] }, purge: { do: [] } },
+    },
+    Vault: { fields: { id: "string!" } },
+  },
+  queries: { notes: { from: "Note" }, vaults: { from: "Vault" } },
+} as never);
+
+describe.each(["node", "hono"])("a closed model on the %s host", (host) => {
+  let send: (path: string, init?: RequestInit) => Promise<Response>;
+  let server: KerangkaServer | undefined;
+
+  beforeAll(async () => {
+    const store = new MemoryStore();
+    await store.create("Note", { id: "n" });
+    if (host === "node") {
+      server = new KerangkaServer(closed, { port: 0, store, quiet: true });
+      await server.start();
+      send = (path, init) => fetch(`http://localhost:${server!.port}${path}`, init);
+    } else {
+      const app = createKerangkaHonoApp(closed, { store, trustContextHeaders: true });
+      send = async (path, init) => app.request(path, init);
+    }
+  });
+  afterAll(async () => server?.stop());
+
+  const call = async (name: string) =>
+    read(await send("/api/mcp/call", sent("POST", { name, arguments: { id: "n", roles: ["clerk"] } }, {})));
+
+  it("lets anyone do what is for everyone, and nobody what is not said", async () => {
+    expect((await call("action_note_ping")).body.isError).toBeUndefined();
+    expect((await call("action_note_purge")).body.isError).toBe(true);
+    expect((await read(await send("/api/Note/queries/notes"))).status).toBe(200);
+    expect((await read(await send("/api/Vault/queries/vaults", { headers: clerk }))).status).toBe(403);
+    expect((await read(await send(`/api/Vault?where=${encodeURIComponent('["==",["get","nope"],1]')}`))).status).toBe(403);
   });
 });

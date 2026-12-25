@@ -73,7 +73,7 @@ export async function answerNamedQuery(request: NamedQueryRequest): Promise<Name
     const plan = engine.queryPlan(queryName, given, actor);
 
     // The caller's limit, offset and cursor go before the defaults of the plan.
-    const { maxLimit = 100 } = kir.queries[queryName] as { maxLimit?: number };
+    const { maxLimit = Math.max(100, plan.limit ?? 0) } = kir.queries[queryName] as { maxLimit?: number };
     const limit = Math.min(pageNumber(params.limit, "limit", plan.limit ?? 20), maxLimit);
     const cursor = pageCursor(params.cursor);
     const offset = pageNumber(cursor ? cursor.offset : params.offset, "offset", plan.offset ?? 0);

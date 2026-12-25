@@ -231,7 +231,8 @@ const ROUTE_SPECS: Array<Omit<OperationalRoute, "pattern">> = [
     summary: "Invoke an MCP tool",
     description:
       "Runs a model action through the tool interface. The result is the same envelope an " +
-      "HTTP action returns, including `effectsFailed` when a host effect was not delivered.",
+      "HTTP action returns, including `effectsFailed` when a host effect was not delivered. " +
+      "Who calls is the principal of the request; `actorId`, `roles` and `tenantId` in the arguments name nobody.",
     requestBody: {
       required: true,
       content: {

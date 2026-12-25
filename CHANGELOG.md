@@ -74,7 +74,8 @@ All notable changes to this project are documented here. The format follows
   the type is 400 `INPUT_INVALID`.
 - A `where` that is not JSON was ignored and the whole list answered, and one with an unknown operator was a 500. Both
   are 400 `QUERY_INVALID`.
-- A named query answered more records than its `maxLimit` when a caller asked for them.
+- A named query answered more records than its `maxLimit` when a caller asked for them. Without a `maxLimit` a caller
+  may ask for 100, or for `pageSize` where that is larger, and a `pageSize` above 100 is no longer cut to 100.
 - A `cursor` that cannot be read was ignored. It is 400 `INPUT_INVALID`.
 - A `where` that named a field the entity does not have found nothing, or everything with `!=`. It is 400
   `UNKNOWN_FIELD`. A value compared with a field is read as its type, as a filter is: `"3"` for a number is 3, and a
