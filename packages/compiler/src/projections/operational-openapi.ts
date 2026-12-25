@@ -390,6 +390,23 @@ const ROUTE_SPECS: Array<Omit<OperationalRoute, "pattern">> = [
     }
   },
   {
+    path: "/docs",
+    method: "GET",
+    session: "not-needed",
+    handler: "handleApiPage",
+    operationId: "get_api_page",
+    tag: "meta",
+    summary: "The API reference page",
+    description:
+      "This document written out for a person, with a form that sends each request. A server started with `apiPage: false` answers 404.",
+    document: {
+      included: false,
+      reason:
+        "Serves an HTML page that is made from this document, for a person. A generated client " +
+        "method for it would return markup, which is not API surface."
+    }
+  },
+  {
     path: "/app",
     method: "GET",
     session: "not-needed",

@@ -37,6 +37,7 @@ import {
   SchedulerPort,
   StoreScheduler,
 } from "@kerangka/ports";
+import { createApiPage } from "./api-page.js";
 import { createProblemDetails, ProblemDetails } from "./problem.js";
 import {
   bothOf,
@@ -103,6 +104,8 @@ export interface KerangkaHonoOptions {
    */
   securitySchemes?: Record<string, Record<string, unknown>>;
   cors?: boolean;
+  /** Serve the API reference page of `/openapi.json` at `/docs` (ADR-0071). Default: true. */
+  apiPage?: boolean;
   screens?: ScreensProjectorLike;
   /** Resolve a verified principal for each request. A null result never falls back to headers. */
   resolveContext?: (request: Request) => Promise<ActorContext | null>;
@@ -485,6 +488,17 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
   app.get("/livez", (c) => c.json({ status: "ok" }));
 
   app.get("/openapi.json", (c) => c.json(openApiSpec));
+
+  if (options.apiPage !== false) {
+    const apiPage = createApiPage(openApiSpec);
+    app.get("/docs", (c) => {
+      const { html, contentSecurityPolicy } = apiPage();
+      c.header("Content-Security-Policy", contentSecurityPolicy);
+      c.header("X-Content-Type-Options", "nosniff");
+      c.header("Referrer-Policy", "no-referrer");
+      return c.html(html);
+    });
+  }
 
   app.get("/schema.graphql", (c) => {
     return c.text(graphqlSchema, 200, {

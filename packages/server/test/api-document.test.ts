@@ -46,7 +46,7 @@ const kir = compile({
 
 /** Routes of the Hono app that are not about the model, so its document leaves them out. */
 const HONO_UNDOCUMENTED = new Set([
-  "GET /health", "GET /livez", "GET /openapi.json", "GET /schema.graphql", "GET /api/mcp/tools",
+  "GET /health", "GET /livez", "GET /openapi.json", "GET /docs", "GET /schema.graphql", "GET /api/mcp/tools",
   "POST /api/mcp/call", "GET /uidl", "GET /uidl/:docId", "GET /screens", "GET /screens/:viewId",
   "GET /screens/:viewId/:id",
 ]);
