@@ -11,6 +11,12 @@
         "amount": "decimal(12,2)! >= 0",
         "status": "enum(draft, submitted, approved, rejected) = draft"
       },
+      "permissions": {
+        "create": ["employee"],
+        "read": ["employee", "manager"],
+        "update": { "employee": "status == 'draft'" },
+        "delete": { "employee": "status == 'draft'" }
+      },
       "workflow": {
         "use": "std:approval",
         "with": { "submitter": "employee", "approver": "manager" },

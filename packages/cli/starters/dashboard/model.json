@@ -12,6 +12,12 @@
         "stage": "enum(lead, qualified, won, lost) = lead",
         "closedOn": "date"
       },
+      "permissions": {
+        "create": ["sales", "manager"],
+        "read": ["sales", "manager"],
+        "update": ["sales", "manager"],
+        "delete": ["manager"]
+      },
       "workflow": {
         "field": "stage",
         "transitions": {

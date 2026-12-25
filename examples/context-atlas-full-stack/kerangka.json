@@ -10,6 +10,12 @@
         "title": "string!",
         "status": "enum(draft, submitted, approved) = draft"
       },
+      "permissions": {
+        "create": ["requester"],
+        "read": ["requester", "reviewer"],
+        "update": ["requester"],
+        "delete": ["requester"]
+      },
       "workflow": {
         "field": "status",
         "states": ["draft", "submitted", "approved"],

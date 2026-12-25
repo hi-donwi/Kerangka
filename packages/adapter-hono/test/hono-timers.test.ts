@@ -24,7 +24,7 @@ describe("Hono HTTP Adapter Timers and Schedules Integration", () => {
     // 1. Create a draft leave request
     const createRes = await app.request("/api/leaverequest", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "X-Actor-Roles": "employee" },
       body: JSON.stringify({
         id: "leave-77",
         employeeId: "emp-77",

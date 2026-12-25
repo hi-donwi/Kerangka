@@ -112,7 +112,91 @@
             "type": "array"
           },
           "permissions": {
-            "type": "object"
+            "type": "object",
+            "description": "Who may do what with a record. An operation that is not here is open to everyone.",
+            "properties": {
+              "create": {
+                "description": "The role names, or a map from a role to true, false or a condition on the record.",
+                "oneOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": [
+                        "boolean",
+                        "string"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "read": {
+                "description": "The role names, or a map from a role to true, false or a condition on the record.",
+                "oneOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": [
+                        "boolean",
+                        "string"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "update": {
+                "description": "The role names, or a map from a role to true, false or a condition on the record.",
+                "oneOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": [
+                        "boolean",
+                        "string"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "delete": {
+                "description": "The role names, or a map from a role to true, false or a condition on the record.",
+                "oneOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": [
+                        "boolean",
+                        "string"
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            "additionalProperties": false
           },
           "readFilter": {
             "type": "string"
@@ -198,7 +282,91 @@
             "type": "object"
           },
           "permissions": {
-            "type": "object"
+            "type": "object",
+            "description": "Who may do what with a record. An operation that is not here is open to everyone.",
+            "properties": {
+              "create": {
+                "description": "The role names, or a map from a role to true, false or a condition on the record.",
+                "oneOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": [
+                        "boolean",
+                        "string"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "read": {
+                "description": "The role names, or a map from a role to true, false or a condition on the record.",
+                "oneOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": [
+                        "boolean",
+                        "string"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "update": {
+                "description": "The role names, or a map from a role to true, false or a condition on the record.",
+                "oneOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": [
+                        "boolean",
+                        "string"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "delete": {
+                "description": "The role names, or a map from a role to true, false or a condition on the record.",
+                "oneOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": [
+                        "boolean",
+                        "string"
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            "additionalProperties": false
           },
           "traits": {
             "type": "array",

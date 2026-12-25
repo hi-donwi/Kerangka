@@ -112,6 +112,18 @@ export interface Diagnostic {
 | `TRAIT_PERMISSION_COLLISION` | An entity and a trait of it, or two traits, say who may do the same operation |
 | `TRAIT_EXCLUDE_UNKNOWN` | `exclude` names what no trait of the entity has |
 
+### 3.6 Verification (`kerangka verify`)
+
+What `verify` says about who may do what (ADR-0044, ADR-0068). A warning does not fail the command.
+
+| Code | Severity | Description |
+|---|---|---|
+| `PERMISSION_ACTION_NO_ROLE` | error | An action has an empty `roles`, so nobody can run it |
+| `PERMISSION_UNKNOWN_ROLE` | error | A permission or an action names a role that `roles` does not list |
+| `WORKFLOW_INVALID_ROLE` | error | A transition names a role that `roles` does not list |
+| `PERMISSION_OPERATION_OPEN` | warning | A model with roles leaves an operation, an action or a transition open to every caller |
+| `PERMISSION_ROLE_CAN_DO_NOTHING` | warning | A role in `roles` that nothing names |
+
 ### 3.6 Expressions
 An expression that cannot be evaluated fails with one of these codes. Whoever asked for its value
 decides what that means: a rule reports `RULE_EVALUATION_ERROR`, a guard does not hold, and a

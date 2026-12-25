@@ -118,6 +118,9 @@ export const FIELD_KEYS = [
   "values"
 ] as const;
 
+/** What `permissions` of an entity decides. An action and a transition name their `roles` themselves. */
+export const PERMISSION_OPERATIONS = ["create", "read", "update", "delete"] as const;
+
 /**
  * The keys a trait may declare. A trait adds to an entity, and an entity template is what
  * declares a whole one, so a workflow, an action or an index is no member of a trait.
@@ -745,7 +748,8 @@ class StructuralValidator {
       this.validateActions(entity.actions, at, name);
       this.validateRules(entity.rules, at, name);
       this.validateInvariants(entity.invariants, at, name);
-      this.validatePermissions(entity.permissions, at);
+      const operations = isPlainObject(entity.workflow) ? entity.workflow.transitions : undefined;
+      this.validatePermissions(entity.permissions, at, { action: entity.actions, transition: operations });
     }
   }
 
@@ -992,10 +996,14 @@ class StructuralValidator {
    * roles in it then counted as having no permissions, the opposite of what the document said.
    *
    * A permission that grants nothing is a security-shaped hole, so this closes both.
+   *
+   * So is one for an operation that nobody asks for. `raed` left `read` open to everyone, and the
+   * name of a transition here did not stop anyone from running it.
    */
   private validatePermissions(
     permissions: unknown,
-    entityAt: (key: string) => string
+    entityAt: (key: string) => string,
+    elsewhere: { action?: unknown; transition?: unknown } = {}
   ): void {
     if (permissions === undefined) return;
     const base = entityAt("permissions");
@@ -1011,6 +1019,21 @@ class StructuralValidator {
 
     for (const [operation, value] of Object.entries(permissions)) {
       const path = `${base}/${operation}`;
+      if (!(PERMISSION_OPERATIONS as readonly string[]).includes(operation)) {
+        const kind = (["action", "transition"] as const).find((name) => {
+          const declared = elsewhere[name];
+          return isPlainObject(declared) && Object.hasOwn(declared, operation);
+        });
+        this.error(
+          "UNKNOWN_KEY",
+          `'${operation}' is no operation that 'permissions' decides.`,
+          path,
+          kind
+            ? `The ${kind} '${operation}' says who may run it: write "roles" there.`
+            : suggestion(operation, PERMISSION_OPERATIONS, "operations")
+        );
+        continue;
+      }
 
       if (Array.isArray(value)) {
         value.forEach((role, index) => {
@@ -1483,6 +1506,19 @@ export function validateTraitStructure(traits: unknown): Diagnostic[] {
  */
 export function modelSchema(): Record<string, unknown> {
   const mapOfObjects = { type: "object", additionalProperties: { type: "object" } } as const;
+  const grant = {
+    description: "The role names, or a map from a role to true, false or a condition on the record.",
+    oneOf: [
+      { type: "array", items: { type: "string" } },
+      { type: "object", additionalProperties: { type: ["boolean", "string"] } }
+    ]
+  } as const;
+  const permissions = {
+    type: "object",
+    description: "Who may do what with a record. An operation that is not here is open to everyone.",
+    properties: Object.fromEntries(PERMISSION_OPERATIONS.map((operation) => [operation, grant])),
+    additionalProperties: false
+  } as const;
 
   return {
     $schema: "https://json-schema.org/draft/2020-12/schema",
@@ -1533,7 +1569,7 @@ export function modelSchema(): Record<string, unknown> {
             defaults: { type: "object" },
             rules: { type: "array" },
             invariants: { type: "array" },
-            permissions: { type: "object" },
+            permissions,
             readFilter: { type: "string" }
           },
           additionalProperties: true
@@ -1577,7 +1613,7 @@ export function modelSchema(): Record<string, unknown> {
             rules: { type: "array" },
             invariants: { type: "array" },
             workflow: { type: "object" },
-            permissions: { type: "object" },
+            permissions,
             traits: { type: "array", items: { type: ["string", "object"] } },
             exclude: { type: "array", items: { type: "string" } },
             extends: { type: "string" }

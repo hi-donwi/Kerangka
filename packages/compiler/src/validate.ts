@@ -21,6 +21,8 @@ export interface EntityOrigins {
   fields: Record<string, string>;
   rules: string[];
   invariants: string[];
+  /** By operation. */
+  permissions: Record<string, string>;
 }
 
 export type Report = (diagnostic: Omit<CompilerDiagnostic, "severity">) => void;
@@ -181,6 +183,9 @@ export class ModelValidator {
     });
 
     this.checkCondition(entity.readFilter, name, entity, at("readFilter"));
+    for (const [operation, grant] of Object.entries(entity.permissions ?? {})) {
+      if (isObject(grant)) this.checkGrants(grant, name, entity, origins.permissions[operation] ?? at("permissions", operation));
+    }
     this.checkIndexes(name, entity);
     this.checkTasks(name, entity);
 
@@ -444,6 +449,29 @@ export class ModelValidator {
           message: `'${String(task.onOverdue)}' is no transition of ${entityName}.`,
           path: at(taskName, "onOverdue"),
           hint: suggestion(String(task.onOverdue), operations, "transitions"),
+        });
+      }
+    }
+  }
+
+  /**
+   * The conditions of a permission. An engine evaluates them on the stored record, where a field
+   * that nobody declares is null, and `ownr != actor.id` would then hold for everyone.
+   */
+  private checkGrants(grants: Record<string, unknown>, entityName: string, entity: CompiledEntity, path: string): void {
+    const stored = [entity.key, this.model.tenantField, ...STORED_FIELDS].filter((name) => name !== undefined);
+    const fields = { ...Object.fromEntries(stored.map((name) => [name, { type: "string", required: false }])), ...entity.fields };
+    for (const [role, condition] of Object.entries(grants)) {
+      if (typeof condition !== "string") continue;
+      const at = `${path}${pointer(role)}`;
+      try {
+        this.checkExpression(compileExpression(condition), { label: entityName, fields }, at);
+      } catch (error) {
+        this.report({
+          code: "EXPRESSION_ERROR",
+          message: `The condition of '${role}' cannot be read: ${(error as Error).message}`,
+          path: at,
+          hint: "Expression syntax is in spec/k1.ebnf; string literals use single quotes.",
         });
       }
     }

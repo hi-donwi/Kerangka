@@ -16,11 +16,18 @@
         "lines": "list(OrderLine)",
         "totalAmount": { "type": "decimal(12,2)", "compute": "sum(lines, qty * price)" }
       },
+      "permissions": {
+        "create": ["customer"],
+        "read": ["customer", "admin"],
+        "update": ["customer"],
+        "delete": ["admin"]
+      },
       "workflow": {
         "field": "status",
         "transitions": {
           "place": {
             "from": "draft", "to": "placed",
+            "roles": ["customer"],
             "when": "count(lines) > 0 && totalAmount > 0",
             "then": [
               { "emit": "OrderPlaced", "data": { "orderId": "id", "customerId": "customerId", "amount": "totalAmount" } }
@@ -28,6 +35,7 @@
           },
           "cancel": {
             "from": ["draft", "placed"], "to": "cancelled",
+            "roles": ["customer", "admin"],
             "then": [
               { "emit": "OrderCancelled", "data": { "orderId": "id" } }
             ]

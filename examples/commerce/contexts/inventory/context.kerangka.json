@@ -13,16 +13,27 @@
         "status": "enum(active, fulfilled, cancelled) = active",
         "reservedAt": "datetime"
       },
+      "permissions": {
+        "read": ["admin", "system"],
+        "update": ["system"],
+        "delete": []
+      },
       "workflow": {
         "field": "status",
         "transitions": {
           "fulfill": {
             "from": "active",
-            "to": "fulfilled"
+            "to": "fulfilled",
+            "roles": [
+              "system"
+            ]
           },
           "cancel": {
             "from": "active",
-            "to": "cancelled"
+            "to": "cancelled",
+            "roles": [
+              "system"
+            ]
           }
         }
       },

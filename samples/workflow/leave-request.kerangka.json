@@ -33,6 +33,12 @@
         { "id": "valid-date-range", "check": "endDate >= startDate", "field": "endDate",
           "message": "End date must be on or after start date" }
       ],
+      "permissions": {
+        "create": ["employee"],
+        "read": ["employee", "team-lead", "department-manager", "hr-director", "admin"],
+        "update": { "employee": "status == 'draft'", "admin": true },
+        "delete": ["admin"]
+      },
       "workflow": {
         "field": "status",
         "tasks": {

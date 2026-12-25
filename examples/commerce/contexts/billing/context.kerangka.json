@@ -21,12 +21,20 @@
         "status": "enum(issued, paid, cancelled) = issued",
         "paidAt": "datetime"
       },
+      "permissions": {
+        "read": ["customer", "admin", "system"],
+        "update": ["system"],
+        "delete": []
+      },
       "workflow": {
         "field": "status",
         "transitions": {
           "markPaid": {
             "from": "issued",
             "to": "paid",
+            "roles": [
+              "system"
+            ],
             "then": [
               {
                 "set": {

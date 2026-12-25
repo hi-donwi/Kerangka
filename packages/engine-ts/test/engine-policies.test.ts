@@ -113,7 +113,7 @@ describe("Commerce as a modular monolith", () => {
       lines: [{ qty: 2, price: 100 }],
     };
 
-    const placed = engine.run("Order.place", order, {}, actor);
+    const placed = engine.run("Order.place", order, {}, { id: "c-1", roles: ["customer"] });
     expect(placed.ok).toBe(true);
     expect(placed.record?.status).toBe("placed");
     expect(placed.events?.[0]?.type).toBe("OrderPlaced");

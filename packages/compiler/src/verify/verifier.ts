@@ -7,7 +7,8 @@
  * Verifies workflows, decision tables, permissions, and events (PLAN.md §1731–1740 & §21).
  */
 
-import { pointer, SourceLocator } from "../diagnostics.js";
+import { pointer, SourceLocator, suggestion } from "../diagnostics.js";
+import { PERMISSION_OPERATIONS } from "../meta-schema.js";
 import { CompilerDiagnostic, KIRDocument } from "../types.js";
 import { roleGranted, screenRequirement } from "../navigation.js";
 
@@ -353,9 +354,9 @@ export function verifyWorkflows(
             column: transPos?.column,
             hint: `Specify at least one authorized role, or remove the empty 'roles' array to allow default authorization.`,
           });
-        } else if (appRoles.length > 0) {
+        } else {
           for (const role of transDef.roles) {
-            if (!appRoles.includes(role)) {
+            if (isUnknownRole(role, appRoles)) {
               findings.push({
                 severity: "error",
                 code: "WORKFLOW_INVALID_ROLE",
@@ -440,7 +441,62 @@ export function verifyWorkflows(
 }
 
 /**
- * Verifies permissions: actions that no role can execute, and roles that can do nothing.
+ * A role that the model does not register, which is a misspelled one as a rule: nobody has it. A
+ * model without a list registers none. `system` is who the host is when it runs a timer or a
+ * schedule, so it needs no entry.
+ */
+function isUnknownRole(role: unknown, appRoles: string[]): role is string {
+  return typeof role === "string" && appRoles.length > 0 && role !== "system" && !appRoles.includes(role);
+}
+
+/** `read, update and delete`. */
+function listed(words: readonly string[]): string {
+  return words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
+}
+
+/**
+ * Whether a read filter or a guard looks at who asks. One that hides archived records does not. A
+ * filter is compiled to `["actor", "id"]`, a guard to `{ "$bind": "actor.id" }`.
+ */
+function readsActor(condition: unknown): boolean {
+  if (typeof condition === "string") return /\bactor\b/.test(condition);
+  if (Array.isArray(condition)) return condition[0] === "actor" || condition.some((part) => typeof part === "object" && readsActor(part));
+  if (!isRecord(condition)) return false;
+  return typeof condition.$bind === "string" ? /^actor\b/.test(condition.$bind) : readsActor(condition.args);
+}
+
+/**
+ * The operations of an entity that every caller may do, whatever its roles (ADR-0044): neither
+ * the permissions, nor an action of that name (ADR-0064), nor a read filter says who.
+ */
+function openOperations(entity: Record<string, unknown>): string[] {
+  const permissions = isRecord(entity.permissions) ? entity.permissions : {};
+  const actions = isRecord(entity.actions) ? entity.actions : {};
+  return PERMISSION_OPERATIONS.filter((operation) => {
+    if (Object.hasOwn(permissions, operation)) return false;
+    if (operation === "read") return !readsActor(entity.readFilter);
+    const action = actions[operation];
+    return !(isRecord(action) && Array.isArray(action.roles) && action.roles.length > 0);
+  });
+}
+
+/** The actions and transitions of an entity. `create`, `update` and `delete` are operations. */
+function runnable(entityName: string, entity: Record<string, unknown>): ["action" | "transition", string, Record<string, unknown>, string][] {
+  const actions = isRecord(entity.actions) ? entity.actions : {};
+  const transitions = isRecord(entity.workflow) && isRecord(entity.workflow.transitions) ? entity.workflow.transitions : {};
+  return [
+    ...Object.entries(actions)
+      .filter(([name]) => !(PERMISSION_OPERATIONS as readonly string[]).includes(name))
+      .map(([name, action]) => ["action", name, action, pointer("entities", entityName, "actions", name)] as const),
+    ...Object.entries(transitions).map(
+      ([name, transition]) => ["transition", name, transition, pointer("entities", entityName, "workflow", "transitions", name)] as const
+    ),
+  ].flatMap(([kind, name, declared, path]) => (isRecord(declared) ? [[kind, name, declared, path]] : []));
+}
+
+/**
+ * Verifies permissions: actions that no role can execute, roles that nobody has or that can do
+ * nothing, and operations that a model with roles leaves open to everyone.
  */
 export function verifyPermissions(
   doc: KIRDocument | Record<string, unknown>,
@@ -452,8 +508,53 @@ export function verifyPermissions(
   const entities = (doc.entities || {}) as Record<string, any>;
 
   const activeRoles = new Set<string>();
+  const open: CompilerDiagnostic[] = [];
+  const example = JSON.stringify(appRoles[0] ?? "admin");
+  const known = (roles: string[], path: string, where: string) => {
+    for (const role of roles) {
+      if (!isUnknownRole(role, appRoles)) continue;
+      const position = locator?.locate(path);
+      findings.push({
+        severity: "error",
+        code: "PERMISSION_UNKNOWN_ROLE",
+        message: `${where} names the role '${role}', which 'roles' does not list.`,
+        path,
+        line: position?.line,
+        column: position?.column,
+        hint: suggestion(role, appRoles, "roles"),
+      });
+    }
+  };
 
   for (const [entityName, entity] of Object.entries(entities)) {
+    const operations = entity.embedded ? [] : openOperations(entity);
+    if (operations.length > 0) {
+      const path = pointer("entities", entityName, ...(entity.permissions ? ["permissions"] : []));
+      const position = locator?.locate(path);
+      open.push({
+        severity: "warning",
+        code: "PERMISSION_OPERATION_OPEN",
+        message: `Every caller may ${listed(operations)} '${entityName}', because nothing says who may.`,
+        path,
+        line: position?.line,
+        column: position?.column,
+        hint: `Name the roles under "permissions", such as "${operations[0]}": [${example}]. An empty list closes it.`,
+      });
+    }
+    for (const [kind, name, declared, path] of runnable(entityName, entity)) {
+      if (declared.roles !== undefined || readsActor(declared.when)) continue;
+      const position = locator?.locate(path);
+      open.push({
+        severity: "warning",
+        code: "PERMISSION_OPERATION_OPEN",
+        message: `Every caller may run the ${kind} '${entityName}.${name}', because nothing says who may.`,
+        path,
+        line: position?.line,
+        column: position?.column,
+        hint: `Name the roles, such as "roles": [${example}].`,
+      });
+    }
+
     const actions = entity.actions || {};
     for (const [actionName, actionDef] of Object.entries(actions)) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -476,6 +577,7 @@ export function verifyPermissions(
           for (const r of a.roles) {
             activeRoles.add(r);
           }
+          known(a.roles, `${actionPtr}/roles`, `Action '${entityName}.${actionName}'`);
         }
       }
     }
@@ -494,7 +596,9 @@ export function verifyPermissions(
 
     const perms = entity.permissions;
     if (perms && typeof perms === "object") {
-      for (const val of Object.values(perms)) {
+      for (const [operation, val] of Object.entries(perms)) {
+        const granted = Array.isArray(val) ? val : isRecord(val) ? Object.keys(val) : [];
+        known(granted, pointer("entities", entityName, "permissions", operation), `The permission to ${operation} '${entityName}'`);
         if (Array.isArray(val)) {
           for (const r of val) {
             if (typeof r === "string") activeRoles.add(r);
@@ -507,6 +611,9 @@ export function verifyPermissions(
       }
     }
   }
+
+  // A model that names no role has no access control to complete.
+  if (appRoles.length > 0 || activeRoles.size > 0) findings.push(...open);
 
   // Check roles that can do nothing
   for (const role of appRoles) {

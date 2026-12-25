@@ -134,6 +134,24 @@
      "required": false,
      "default": "standard"
     }
+   },
+   "permissions": {
+    "read": [
+     "admin",
+     "billing",
+     "viewer"
+    ],
+    "create": [
+     "admin",
+     "billing"
+    ],
+    "update": [
+     "admin",
+     "billing"
+    ],
+    "delete": [
+     "admin"
+    ]
    }
   },
   "Invoice": {

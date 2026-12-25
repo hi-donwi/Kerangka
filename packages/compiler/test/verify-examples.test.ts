@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { verifyDocument } from "@kerangka/compiler";
+import { compile, verifyDocument } from "@kerangka/compiler";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const examplesDir = path.resolve(__dirname, "../../../examples");
@@ -30,6 +30,21 @@ describe("keranga verify on the shipped examples", () => {
   it("has no findings against invoicing", () => {
     const result = verifyExample("invoicing.kerangka.json");
     expect(result.findings).toEqual([]);
+  });
+
+  it("leaves no operation open in a model that has roles", () => {
+    const files = ["kerangka.json", ".kerangka.json"].flatMap((suffix) =>
+      (fs.readdirSync(examplesDir, { recursive: true }) as string[]).filter(
+        (file) => file.endsWith(suffix) && (suffix[0] === "." || path.basename(file) === suffix)
+      )
+    );
+    const models = files.filter((file) => !/(^|[\\/])(contexts[\\/]|deploy\.)/.test(file));
+    expect(models.length).toBeGreaterThan(8);
+    for (const file of models) {
+      const sourcePath = path.join(examplesDir, file);
+      const { findings } = verifyDocument(compile(fs.readFileSync(sourcePath, "utf8"), { sourcePath }));
+      expect(findings.filter(({ code }) => /OPERATION_OPEN|UNKNOWN_ROLE/.test(code)), file).toEqual([]);
+    }
   });
 
   it("reports a policy that runs an action nobody declared", () => {

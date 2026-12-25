@@ -148,6 +148,7 @@ export {
   RULE_KEYS,
   INVARIANT_KEYS,
   VERSION_KEYS,
+  PERMISSION_OPERATIONS,
   TRAIT_KEYS,
   CONTEXT_KEYS
 } from "./meta-schema.js";

@@ -368,6 +368,7 @@ export class Compiler {
       ),
       rules: (entity.rules ?? []).map((_, i) => pointer("entities", entityName, "rules", i)),
       invariants: (entity.invariants ?? []).map((_, i) => pointer("entities", entityName, "invariants", i)),
+      permissions: {},
     };
 
     // `uses` is the other name of `traits`; an entity that writes both means both.
@@ -528,6 +529,7 @@ export class Compiler {
           continue;
         }
         mergedPermissions[operation] = grant;
+        origins.permissions[operation] = pointer("traits", traitName, "permissions", operation);
       }
 
       // Trait readFilter. Merged as predicates, not as text: the old `(${a}) && (${b})` produced a

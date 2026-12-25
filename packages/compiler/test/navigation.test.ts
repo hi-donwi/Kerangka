@@ -133,7 +133,8 @@ describe("navigation permission warning", () => {
   it("warns when a form is shown to a role that the declared create does not name", () => {
     const model = leave([{ view: "request", roles: ["employee", "manager"] }]);
     Object.assign(model.entities.Request, { actions: { create: { roles: ["manager"] }, read: { roles: ["manager"] } } });
-    expect(verifyDocument(compile(JSON.stringify(model))).warnings).toEqual([
+    const { warnings } = verifyDocument(compile(JSON.stringify(model)));
+    expect(warnings.filter(({ code }) => code.startsWith("NAVIGATION_"))).toEqual([
       expect.objectContaining({ code: "NAVIGATION_ROLE_CANNOT_OPEN", message: expect.stringContaining("role 'employee'") }),
     ]);
   });
