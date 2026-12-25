@@ -159,8 +159,8 @@ describe("what is generated from a field with permissions", () => {
     // An answer may leave it out.
     expect(required).toEqual(["id", "grade"]);
     expect(properties.salary!.description).toBe(
-      "Paid per month. Read by the roles `hr`, and by the roles `clerk` where a condition on the record allows it. " +
-        "Other callers get the record without it. Set in a create by the roles `hr`. No caller changes it.",
+      "Paid per month. Read by the role `hr`, and by the role `clerk` where a condition on the record allows it. " +
+        "Other callers get the record without it. Set in a create by the role `hr`. No caller changes it.",
     );
     expect(properties.salary!["x-kerangka-access"]).toEqual({
       read: { access: "roles", roles: ["hr"], conditionalRoles: ["clerk"] },
@@ -172,7 +172,7 @@ describe("what is generated from a field with permissions", () => {
 
   it("says in each request only what is asked for it", () => {
     expect(schema("CreatePersonRequest").required).toEqual(["salary", "grade"]);
-    expect(schema("CreatePersonRequest").properties.salary!.description).toBe("Paid per month. Set in a create by the roles `hr`.");
+    expect(schema("CreatePersonRequest").properties.salary!.description).toBe("Paid per month. Set in a create by the role `hr`.");
     expect(schema("CreatePersonRequest").properties.grade).toEqual({ type: "integer" });
     for (const name of ["UpdatePersonRequest", "PatchPersonRequest"]) {
       expect(schema(name).properties.salary!.description).toBe("Paid per month. No caller changes it.");

@@ -172,6 +172,10 @@ describe("the other way round", () => {
     expect(paths["/api/order/{id}/actions/retire"].post["x-kerangka-access"]).toEqual({ access: "none" });
     expect(paths["/api/order"].post.security).toEqual([{ ActorId: [], ActorRoles: [] }]);
     expect(paths["/api/customer"].post.security).toBeUndefined();
+    expect(paths["/api/order"].post.description).toContain("Who may call it: a caller with one of the roles `clerk`, `admin`.");
+    expect(paths["/api/order/{id}"].get.description).toContain(
+      "Who may call it: a caller with the role `admin`. Also the role `clerk`, only for the records that a condition allows."
+    );
     // The text of a condition or a guard is for no one who only has the document.
     expect(JSON.stringify(paths)).not.toMatch(/state == 'draft'|total > 0/);
   });
