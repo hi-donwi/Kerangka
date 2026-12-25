@@ -57,7 +57,7 @@ export interface AccessMatrix {
 }
 
 type Entity = KIRDocument["entities"][string];
-type Operation = { roles?: unknown; everyone?: true; when?: unknown; run?: object; do?: unknown; then?: unknown };
+type Operation = { roles?: unknown; everyone?: true; when?: unknown };
 type Decision = Omit<AccessCell, "role">;
 
 /** How one row answers a role. A further kind of row is another function that returns these. */
@@ -136,36 +136,16 @@ function operationRule(entity: Entity, operation: string): Rule {
   };
 }
 
-const OWN_WRITES = ["set", "append", "remove", "transition"];
-
-const changesRecord = (statements: unknown): boolean =>
-  Array.isArray(statements) &&
-  statements.some(
-    (statement) =>
-      isRecord(statement) &&
-      (OWN_WRITES.some((verb) => statement[verb] !== undefined) || changesRecord(statement.then) || changesRecord(statement.else))
-  );
-
-/** Whether a run of the action `delete` deletes the record, as `Engine.deletesRecord` says. */
-function deletesRecord(entity: Entity, action: Operation): boolean {
-  return (
-    entity.workflow?.transitions?.delete === undefined &&
-    Object.keys(action.run ?? {}).length === 0 &&
-    !changesRecord(action.do ?? action.then)
-  );
-}
-
 function namedRule(entity: Entity, kind: "action" | "transition", name: string): Rule {
   // `can` takes the transition where an action has its name.
   const action = entity.actions?.[name] as Operation | undefined;
   const transition = entity.workflow?.transitions?.[name] as Operation | undefined;
   const decides = (transition ?? action)!;
-  const own = kind === "action" ? action! : transition!;
   const notes: AccessNote[] = decides.when === undefined || decides.when === null ? [] : ["guard"];
 
-  // A host asks `permissions.delete` as well before it runs a `delete` that deletes.
-  if (kind === "action" && name === "delete" && deletesRecord(entity, own)) {
-    return { ...operationRule(entity, "delete"), kind, name, notes };
+  // An action with the name of an operation is that operation (ADR-0064). One called `read` is not.
+  if (transition === undefined && name !== "read" && ACCESS_OPERATIONS.includes(name)) {
+    return { ...operationRule(entity, name), kind, name, notes };
   }
   return {
     kind,

@@ -106,11 +106,11 @@ function decided(kir: KIRDocument, entity: string, kind: string, name: string, r
     return where(engine) === where(unconditioned) ? "allowed" : "conditional";
   };
 
-  if (kind === "operation") return operation(name);
+  // An action with the name of an operation is that operation, and `can` asks the same of it.
+  const isOperation = kind === "action" && ["create", "update", "delete"].includes(name) && !kir.entities[entity]!.workflow?.transitions?.[name];
+  if (kind === "operation" || isOperation) return operation(name);
   // Roles are asked first, so any other refusal means that they let the caller by.
-  const run = engine.can(entity, name, { status: "draft" }, {}, actor);
-  if (run.code === "PERMISSION_DENIED") return "denied";
-  return name === "delete" && engine.deletesRecord(entity, name) ? operation("delete") : "allowed";
+  return engine.can(entity, name, { status: "draft" }, {}, actor).code === "PERMISSION_DENIED" ? "denied" : "allowed";
 }
 
 describe.each(models)("the access matrix of %s", (_name, kir) => {

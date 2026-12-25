@@ -397,6 +397,18 @@ impl Engine {
                 "Actor lacks required role",
             ));
         }
+        // An action with the name of an operation is that operation, so `permissions` say too
+        // (ADR-0064).
+        if matches!(request.declared, Declared::Action(_))
+            && matches!(operation.name, "create" | "update" | "delete")
+        {
+            self.can_operate(
+                operation.entity,
+                operation.name,
+                operation.actor,
+                Some(operation.record),
+            )?;
+        }
         if let Declared::Transition(workflow, transition) = request.declared {
             let state = request.record.get(&workflow.field);
             if !transition.from.contains(state) {

@@ -4331,6 +4331,482 @@
         "ok": false,
         "error": "INVARIANT_FAILED"
       }
+    },
+    {
+      "id": "op-update-needs-permissions",
+      "description": "An action called `update` asks `permissions.update` as well as its roles",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "roles": [
+            "manager",
+            "clerk",
+            "system"
+          ],
+          "entities": {
+            "Note": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "body": "string"
+              },
+              "actions": {
+                "create": {
+                  "roles": [
+                    "manager",
+                    "clerk",
+                    "system"
+                  ],
+                  "run": {
+                    "body": "'made'"
+                  }
+                },
+                "update": {
+                  "roles": [
+                    "clerk",
+                    "system"
+                  ],
+                  "run": {
+                    "body": "'changed'"
+                  }
+                },
+                "delete": {
+                  "roles": [
+                    "clerk"
+                  ]
+                }
+              },
+              "permissions": {
+                "create": [
+                  "manager"
+                ],
+                "update": {
+                  "manager": true,
+                  "clerk": "ownerId == actor.id"
+                },
+                "delete": [
+                  "manager"
+                ]
+              }
+            }
+          }
+        },
+        "entity": "Note",
+        "operation": "update",
+        "record": {
+          "id": "n-1",
+          "ownerId": "bea"
+        },
+        "actor": {
+          "id": "ann",
+          "roles": [
+            "system"
+          ]
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": false,
+        "error": "PERMISSION_DENIED"
+      }
+    },
+    {
+      "id": "op-update-grant-holds",
+      "description": "A conditional grant of an action called `update` reads the stored record, before the change",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "roles": [
+            "manager",
+            "clerk",
+            "system"
+          ],
+          "entities": {
+            "Note": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "body": "string"
+              },
+              "actions": {
+                "create": {
+                  "roles": [
+                    "manager",
+                    "clerk",
+                    "system"
+                  ],
+                  "run": {
+                    "body": "'made'"
+                  }
+                },
+                "update": {
+                  "roles": [
+                    "clerk",
+                    "system"
+                  ],
+                  "run": {
+                    "body": "'changed'"
+                  }
+                },
+                "delete": {
+                  "roles": [
+                    "clerk"
+                  ]
+                }
+              },
+              "permissions": {
+                "create": [
+                  "manager"
+                ],
+                "update": {
+                  "manager": true,
+                  "clerk": "ownerId == actor.id"
+                },
+                "delete": [
+                  "manager"
+                ]
+              }
+            }
+          }
+        },
+        "entity": "Note",
+        "operation": "update",
+        "record": {
+          "id": "n-1",
+          "ownerId": "ann"
+        },
+        "actor": {
+          "id": "ann",
+          "roles": [
+            "clerk"
+          ]
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": true,
+        "record": {
+          "body": "changed"
+        }
+      }
+    },
+    {
+      "id": "op-update-grant-fails",
+      "description": "A conditional grant that does not hold refuses the action called `update`",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "roles": [
+            "manager",
+            "clerk",
+            "system"
+          ],
+          "entities": {
+            "Note": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "body": "string"
+              },
+              "actions": {
+                "create": {
+                  "roles": [
+                    "manager",
+                    "clerk",
+                    "system"
+                  ],
+                  "run": {
+                    "body": "'made'"
+                  }
+                },
+                "update": {
+                  "roles": [
+                    "clerk",
+                    "system"
+                  ],
+                  "run": {
+                    "body": "'changed'"
+                  }
+                },
+                "delete": {
+                  "roles": [
+                    "clerk"
+                  ]
+                }
+              },
+              "permissions": {
+                "create": [
+                  "manager"
+                ],
+                "update": {
+                  "manager": true,
+                  "clerk": "ownerId == actor.id"
+                },
+                "delete": [
+                  "manager"
+                ]
+              }
+            }
+          }
+        },
+        "entity": "Note",
+        "operation": "update",
+        "record": {
+          "id": "n-1",
+          "ownerId": "bea"
+        },
+        "actor": {
+          "id": "ann",
+          "roles": [
+            "clerk"
+          ]
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": false,
+        "error": "PERMISSION_DENIED"
+      }
+    },
+    {
+      "id": "op-delete-needs-permissions",
+      "description": "An action called `delete` asks `permissions.delete` as well as its roles",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "roles": [
+            "manager",
+            "clerk",
+            "system"
+          ],
+          "entities": {
+            "Note": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "body": "string"
+              },
+              "actions": {
+                "create": {
+                  "roles": [
+                    "manager",
+                    "clerk",
+                    "system"
+                  ],
+                  "run": {
+                    "body": "'made'"
+                  }
+                },
+                "update": {
+                  "roles": [
+                    "clerk",
+                    "system"
+                  ],
+                  "run": {
+                    "body": "'changed'"
+                  }
+                },
+                "delete": {
+                  "roles": [
+                    "clerk"
+                  ]
+                }
+              },
+              "permissions": {
+                "create": [
+                  "manager"
+                ],
+                "update": {
+                  "manager": true,
+                  "clerk": "ownerId == actor.id"
+                },
+                "delete": [
+                  "manager"
+                ]
+              }
+            }
+          }
+        },
+        "entity": "Note",
+        "operation": "delete",
+        "record": {
+          "id": "n-1",
+          "ownerId": "bea"
+        },
+        "actor": {
+          "id": "ann",
+          "roles": [
+            "clerk"
+          ]
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": false,
+        "error": "PERMISSION_DENIED"
+      }
+    },
+    {
+      "id": "op-delete-with-both-roles",
+      "description": "An actor with a role of the action and one of `permissions.delete` runs `delete`",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "roles": [
+            "manager",
+            "clerk",
+            "system"
+          ],
+          "entities": {
+            "Note": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "body": "string"
+              },
+              "actions": {
+                "create": {
+                  "roles": [
+                    "manager",
+                    "clerk",
+                    "system"
+                  ],
+                  "run": {
+                    "body": "'made'"
+                  }
+                },
+                "update": {
+                  "roles": [
+                    "clerk",
+                    "system"
+                  ],
+                  "run": {
+                    "body": "'changed'"
+                  }
+                },
+                "delete": {
+                  "roles": [
+                    "clerk"
+                  ]
+                }
+              },
+              "permissions": {
+                "create": [
+                  "manager"
+                ],
+                "update": {
+                  "manager": true,
+                  "clerk": "ownerId == actor.id"
+                },
+                "delete": [
+                  "manager"
+                ]
+              }
+            }
+          }
+        },
+        "entity": "Note",
+        "operation": "delete",
+        "record": {
+          "id": "n-1",
+          "ownerId": "bea"
+        },
+        "actor": {
+          "id": "ann",
+          "roles": [
+            "clerk",
+            "manager"
+          ]
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "id": "op-create-needs-permissions",
+      "description": "An action called `create` run by name asks `permissions.create` as well as its roles",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "roles": [
+            "manager",
+            "clerk",
+            "system"
+          ],
+          "entities": {
+            "Note": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "body": "string"
+              },
+              "actions": {
+                "create": {
+                  "roles": [
+                    "manager",
+                    "clerk",
+                    "system"
+                  ],
+                  "run": {
+                    "body": "'made'"
+                  }
+                },
+                "update": {
+                  "roles": [
+                    "clerk",
+                    "system"
+                  ],
+                  "run": {
+                    "body": "'changed'"
+                  }
+                },
+                "delete": {
+                  "roles": [
+                    "clerk"
+                  ]
+                }
+              },
+              "permissions": {
+                "create": [
+                  "manager"
+                ],
+                "update": {
+                  "manager": true,
+                  "clerk": "ownerId == actor.id"
+                },
+                "delete": [
+                  "manager"
+                ]
+              }
+            }
+          }
+        },
+        "entity": "Note",
+        "operation": "create",
+        "record": {
+          "id": "n-1",
+          "ownerId": "bea"
+        },
+        "actor": {
+          "id": "ann",
+          "roles": [
+            "clerk"
+          ]
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": false,
+        "error": "PERMISSION_DENIED"
+      }
     }
   ]
 }
