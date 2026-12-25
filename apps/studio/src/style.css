@@ -1671,8 +1671,9 @@ textarea {
   color: var(--ink-2);
 }
 
-.form input:not([type="checkbox"]),
-.form select {
+.form input:not([type="checkbox"], [type="radio"]),
+.form select,
+.filter input {
   width: 100%;
   min-width: 0;
   padding: 7px 9px;
@@ -1884,6 +1885,12 @@ textarea {
   border: 0;
 }
 
+.role-list,
+.usage-list {
+  list-style: none;
+  padding: 0;
+}
+
 .role-list li,
 .usage-list li {
   display: grid;
@@ -1892,7 +1899,8 @@ textarea {
   margin-bottom: 8px;
 }
 
-.usage-list code {
+.usage-list code,
+.cell-condition {
   overflow-wrap: anywhere;
 }
 

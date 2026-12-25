@@ -49,6 +49,9 @@ test("shows who may do what, in words, and why", async ({ page }) => {
   await cell(page, "Create", "employee").click();
   await expect(inspector(page)).toContainText("employeeId == actor.id && status == 'draft'");
   await expect(inspector(page)).toContainText("Named in the permissions of Request.");
+  // A long condition wraps, and a radio button stands beside its label.
+  expect(await inspector(page).evaluate((panel) => panel.scrollWidth <= panel.clientWidth)).toBe(true);
+  expect((await inspector(page).getByRole("radio", { name: "Allowed", exact: true }).boundingBox())!.width).toBeLessThan(30);
   await page.keyboard.press("ArrowRight");
   await expect(cell(page, "Create", "manager")).toBeFocused();
   await page.screenshot({ path: test.info().outputPath("access.png") });

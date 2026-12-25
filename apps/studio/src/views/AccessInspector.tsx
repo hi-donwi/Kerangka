@@ -47,8 +47,9 @@ export function CellInspector({
       </PanelHeader>
       <div className="panel-body">
         <p>
-          <Tag tone={cell === 0 ? "red" : cell === 1 ? "teal" : "orange"}>{cellSentence(cell)}</Tag>
+          <Tag tone={cell === 0 ? "red" : cell === 1 ? "teal" : "orange"}>{typeof cell === "string" ? "Allowed when" : cellSentence(cell)}</Tag>
         </p>
+        {typeof cell === "string" ? <code className="cell-condition">{cell}</code> : null}
         <ul className="plain-list detail-lines">
           {explainCell(info, entity, row, caller, workspace.model.closed).map((line) => (
             <li key={line}>{line}</li>
