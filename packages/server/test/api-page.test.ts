@@ -247,3 +247,31 @@ describe("the try-it form", () => {
     expect(page.answer.textContent).toContain("path parameters");
   });
 });
+
+describe("the search of operations", () => {
+  /** What the search leaves on the page, and what it says about it. */
+  function find(wanted: string) {
+    const operation = (search: string) => ({ tagName: "DETAILS", hidden: false, getAttribute: () => search });
+    const operations = [operation("get /api/invoice list invoice records"), operation("post /api/invoice/{id}/actions/pay run 'pay'")];
+    const found = { textContent: "" };
+    let input = () => {};
+    const search = { value: wanted, addEventListener: (_type: string, listener: () => void) => { input = listener; } };
+    runInNewContext(API_PAGE_SCRIPT, {
+      location: { pathname: "/docs", origin: "http://host", hash: "" },
+      document: {
+        querySelectorAll: (selector: string) => (selector === "[data-search]" ? operations : []),
+        getElementById: (id: string) => ({ search, found })[id] ?? null,
+      },
+      window: { addEventListener: () => {} },
+    });
+    input();
+    return { shown: operations.map((one) => !one.hidden), says: found.textContent };
+  }
+
+  it("finds each word anywhere in an operation, and says how many match", () => {
+    expect(find("Pay  invoice")).toEqual({ shown: [false, true], says: "1 operation" });
+    expect(find("invoice")).toEqual({ shown: [true, true], says: "2 operations" });
+    expect(find("refund")).toEqual({ shown: [false, false], says: "No operation matches." });
+    expect(find("  ")).toEqual({ shown: [true, true], says: "" });
+  });
+});

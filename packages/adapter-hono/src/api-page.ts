@@ -344,7 +344,7 @@ header{padding:20px 24px;border-bottom:1px solid var(--line)}
 h1{margin:0;font-size:1.5rem}h2{margin:32px 0 12px;font-size:1.25rem}h3{margin:20px 0 8px;font-size:1rem}h4{margin:14px 0 4px;font-size:.95rem}
 code,pre,input,textarea{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:.9em}
 .layout{display:grid;grid-template-columns:280px minmax(0,1fr);gap:24px;padding:0 24px 48px}
-nav{position:sticky;top:0;align-self:start;max-height:100vh;overflow:auto;padding:16px 0}
+nav{position:sticky;top:0;align-self:start;max-height:100vh;overflow:auto;margin:0 -6px;padding:16px 6px}
 nav ul{list-style:none;margin:0 0 12px;padding:0}
 nav a{display:block;padding:3px 0;text-decoration:none}
 input,textarea{width:100%;padding:8px;border:1px solid var(--muted);border-radius:6px;background:var(--surface);color:var(--text)}
@@ -362,6 +362,7 @@ details .body{padding:0 12px 16px}
 .scroll{overflow-x:auto}
 table{border-collapse:collapse;min-width:100%}
 th,td{border-bottom:1px solid var(--line);padding:6px 10px 6px 0;text-align:left;vertical-align:top;overflow-wrap:normal}
+th:last-child,td:last-child{min-width:14em}
 pre{background:var(--sunken);padding:10px;border-radius:6px;overflow:auto;max-height:24rem;white-space:pre-wrap}
 button{padding:8px 14px;border:1px solid var(--accent);border-radius:6px;background:var(--accent);color:var(--on-accent);font:inherit;cursor:pointer}
 button[data-copy]{background:transparent;color:var(--accent)}
@@ -444,9 +445,15 @@ export const API_PAGE_SCRIPT = `
 
   var search = document.getElementById("search");
   if (search) search.addEventListener("input", function () {
-    var wanted = search.value.trim().toLowerCase();
-    each(document, "[data-search]", function (node) { node.hidden = node.getAttribute("data-search").indexOf(wanted) === -1; });
+    var words = search.value.toLowerCase().split(/\\s+/), found = 0;
+    each(document, "[data-search]", function (node) {
+      var text = node.getAttribute("data-search");
+      node.hidden = !words.every(function (word) { return text.indexOf(word) !== -1; });
+      if (!node.hidden && node.tagName === "DETAILS") found += 1;
+    });
     each(document, "[data-group]", function (node) { node.hidden = !node.querySelector("[data-search]:not([hidden])"); });
+    document.getElementById("found").textContent =
+      !search.value.trim() ? "" : found === 0 ? "No operation matches." : found === 1 ? "1 operation" : found + " operations";
   });
 
   function reveal() {
@@ -485,7 +492,7 @@ function renderBody(document: Json): Rendered {
       const record = Object.hasOwn(schemas, tag) ? fieldRows(document, object(schemas[tag]), tag) : [];
       return `<section data-group aria-label="${esc(tag)}"><h2>${esc(tag)}</h2>` +
         (record.length > 0
-          ? `<details><summary>Fields of a ${esc(tag)} record</summary><div class="body">` +
+          ? `<details><summary>Fields of ${esc(tag)}</summary><div class="body">` +
             `${table(`${tag} fields`, ["Field", "Type", "Always present", "Notes"], record)}</div></details>`
           : "") +
         entries.map((entry) => operationView(document, entry, actorNames)).join("") +
@@ -512,7 +519,7 @@ function renderBody(document: Json): Rendered {
     actors.map(({ name, description }) => `<p class="muted"><code>${esc(name)}</code> ${inline(description)}</p>`).join("") +
     `</div></header>` +
     `<div class="layout"><nav aria-label="Operations"><label for="search">Search operations</label>` +
-    `<input id="search" type="search" autocomplete="off">${nav}</nav>` +
+    `<input id="search" type="search" autocomplete="off"><output id="found" for="search" class="muted"></output>${nav}</nav>` +
     `<main id="content" tabindex="-1">${sections}</main></div>`;
 
   return { title, main };
