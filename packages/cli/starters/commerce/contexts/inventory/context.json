@@ -7,6 +7,9 @@
         "orderId": "string!",
         "active": "bool = true"
       },
+      "permissions": {
+        "read": ["admin"]
+      },
       "actions": {
         "create": { "roles": ["system"] }
       }

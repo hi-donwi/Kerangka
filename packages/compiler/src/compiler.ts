@@ -8,6 +8,7 @@
 import * as path from "node:path";
 import { compileExpression, ExprNode } from "@kerangka/k1";
 import { parse as parseYaml } from "yaml";
+import { AccessRules } from "./access.js";
 import { offsetToPosition, pointer, SourceLocator, suggestion } from "./diagnostics.js";
 import { declaredDefs, nameDefs, resolveDefs } from "./defs.js";
 import { computeOrder } from "./computed.js";
@@ -303,6 +304,9 @@ export class Compiler {
       );
     }
 
+    // Write out who may do what, so that no engine knows of roles that include others (ADR-0069).
+    const access = new AccessRules(doc.roles, doc.access === "closed");
+
     // Assemble canonical KIR
     const nowIso = new Date().toISOString();
     const kir: KIRDocument = {
@@ -317,11 +321,11 @@ export class Compiler {
         compiledAt: nowIso,
         compilerVersion: COMPILER_VERSION,
       },
-      ...(doc.roles ? { roles: doc.roles } : {}),
+      ...access.header(),
       ...(doc.multitenancy ? { multitenancy: doc.multitenancy } : {}),
       ...(doc.packages ? { packages: doc.packages } : {}),
       ...(Object.keys(types.objects).length > 0 ? { types: types.objects } : {}),
-      entities: compiledEntities,
+      entities: Object.fromEntries(Object.entries(compiledEntities).map(([name, entity]) => [name, access.entity(entity)])),
       ...(Object.keys(queries).length > 0 ? { queries } : {}),
       ...(events ? { events: events as KIRDocument["events"] } : {}),
       ...(policies ? { policies } : {}),
@@ -329,7 +333,7 @@ export class Compiler {
       ...(doc.schedules ? { schedules: doc.schedules } : {}),
       ...(doc.extensions ? { extensions: doc.extensions } : {}),
       ...(doc.views ? { views: doc.views } : {}),
-      ...(doc.navigation ? { navigation: doc.navigation } : {}),
+      ...(doc.navigation ? { navigation: access.navigation(doc.navigation) } : {}),
       ...(doc.examples ? { examples: doc.examples } : {}),
     };
 
@@ -784,7 +788,8 @@ export class Compiler {
         const statements = (actionDef as { do?: unknown }).do ?? actionDef.then;
 
         compiledActions[actionName] = {
-          ...(actionDef.roles ? { roles: actionDef.roles } : {}),
+          // `everyone` is written out with the rest of the access rules, once the model is checked.
+          ...(actionDef.roles ? { roles: actionDef.roles as string[] } : {}),
           ...(Object.keys(inputDefs).length > 0 ? { input: inputDefs } : {}),
           ...(whenAst ? { when: whenAst } : {}),
           ...(Object.keys(runAssignments).length > 0 ? { run: runAssignments } : {}),
@@ -857,7 +862,7 @@ export class Compiler {
       compiledTransitions[transName] = {
         from: trans.from,
         to: trans.to,
-        ...(trans.roles ? { roles: trans.roles } : {}),
+        ...(trans.roles ? { roles: trans.roles as string[] } : {}),
         ...(whenAst ? { when: whenAst } : {}),
         ...(trans.then ? { then: trans.then } : {}),
         // `emit`, `after` and `timer` are read off the IR by the engine, and dropping them here

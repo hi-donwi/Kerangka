@@ -3,6 +3,7 @@
   "app": "${app}",
   "meta": { "title": "${app} Dashboard", "timezone": "UTC" },
   "roles": ["sales", "manager"],
+  "access": "closed",
   "entities": {
     "Deal": {
       "traits": ["std:auditable"],

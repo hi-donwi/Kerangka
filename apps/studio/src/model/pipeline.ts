@@ -46,9 +46,10 @@ const PERMISSION_FOR: Partial<Record<Endpoint["kind"], PermissionOperation>> = {
 
 /** A grant in words, for a card that has one line per role. */
 export function describeGrant(grant: PermissionGrant | undefined): string[] {
-  if (grant === undefined) return ["Not declared"];
+  if (grant === undefined) return ["Everyone: not declared"];
+  if (grant === "everyone") return ["Everyone"];
   if (Array.isArray(grant)) return grant.length ? [grant.join(", ")] : ["Nobody"];
-  const roles = Object.entries(grant);
+  const roles = Object.entries(grant).filter(([, condition]) => condition !== "false");
   if (!roles.length) return ["Nobody"];
   return roles.map(([role, condition]) => (condition === "true" ? role : `${role} if ${condition}`));
 }
@@ -88,9 +89,8 @@ function actionSteps(endpoint: Endpoint, entity: ModelEntity | undefined): Pipel
       },
     ];
   }
-  // Without `roles` any actor may run a transition, still bounded by its starting states and
-  // its guard. An empty list lets nobody.
-  const access = transition.roles ? transition.roles.join(", ") || "Nobody" : "Any role";
+  // Everyone is still bounded by the starting states and the guard. An empty list lets nobody.
+  const access = transition.runners === "everyone" ? "Everyone" : transition.runners.join(", ") || "Nobody";
   return [
     {
       kind: "access",
@@ -131,7 +131,7 @@ export function buildPipeline(endpoint: Endpoint, entity: ModelEntity | undefine
     steps.push({
       kind: "access",
       title: "Access",
-      detail: describeGrant(entity?.permissions[permission]),
+      detail: describeGrant(entity?.access[permission]),
       refusal: refusal(endpoint, "403", "401"),
       permission,
       editable: Boolean(entity),

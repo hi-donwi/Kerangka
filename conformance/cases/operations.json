@@ -3242,6 +3242,293 @@
       }
     },
     {
+      "id": "op-role-included",
+      "description": "A role may do what a role it includes may, at any depth",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "roles": {
+            "clerk": {},
+            "manager": {
+              "includes": [
+                "clerk"
+              ]
+            },
+            "director": {
+              "includes": [
+                "manager"
+              ]
+            }
+          },
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "actions": {
+                "go": {
+                  "do": [
+                    {
+                      "set": {
+                        "qty": 1
+                      }
+                    }
+                  ],
+                  "roles": [
+                    "clerk"
+                  ]
+                }
+              }
+            },
+            "Ticket": {
+              "fields": {
+                "id": "string",
+                "orderId": "string!",
+                "title": "string! <= 20",
+                "qty": "int >= 1"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "go",
+        "record": {
+          "id": "o-1"
+        },
+        "actor": {
+          "id": "u-1",
+          "roles": [
+            "director"
+          ]
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": true,
+        "record": {
+          "qty": 1
+        }
+      }
+    },
+    {
+      "id": "op-role-includes-one-way",
+      "description": "A role may not do what a role that includes it may",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "roles": {
+            "clerk": {},
+            "manager": {
+              "includes": [
+                "clerk"
+              ]
+            },
+            "director": {
+              "includes": [
+                "manager"
+              ]
+            }
+          },
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "actions": {
+                "go": {
+                  "do": [
+                    {
+                      "set": {
+                        "qty": 1
+                      }
+                    }
+                  ],
+                  "roles": [
+                    "manager"
+                  ]
+                }
+              }
+            },
+            "Ticket": {
+              "fields": {
+                "id": "string",
+                "orderId": "string!",
+                "title": "string! <= 20",
+                "qty": "int >= 1"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "go",
+        "record": {
+          "id": "o-1"
+        },
+        "actor": {
+          "id": "u-1",
+          "roles": [
+            "clerk"
+          ]
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": false,
+        "error": "PERMISSION_DENIED"
+      }
+    },
+    {
+      "id": "op-access-closed",
+      "description": "In a closed model nobody may run an action that names no role",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "roles": [
+            "clerk"
+          ],
+          "access": "closed",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "actions": {
+                "go": {
+                  "do": [
+                    {
+                      "set": {
+                        "qty": 1
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "Ticket": {
+              "fields": {
+                "id": "string",
+                "orderId": "string!",
+                "title": "string! <= 20",
+                "qty": "int >= 1"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "go",
+        "record": {
+          "id": "o-1"
+        },
+        "actor": {
+          "id": "u-1",
+          "roles": [
+            "clerk"
+          ]
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": false,
+        "error": "PERMISSION_DENIED"
+      }
+    },
+    {
+      "id": "op-everyone-in-a-closed-model",
+      "description": "In a closed model an action for everyone needs no role",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "roles": [
+            "clerk"
+          ],
+          "access": "closed",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "actions": {
+                "go": {
+                  "do": [
+                    {
+                      "set": {
+                        "qty": 1
+                      }
+                    }
+                  ],
+                  "roles": "everyone"
+                }
+              }
+            },
+            "Ticket": {
+              "fields": {
+                "id": "string",
+                "orderId": "string!",
+                "title": "string! <= 20",
+                "qty": "int >= 1"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "go",
+        "record": {
+          "id": "o-1"
+        },
+        "actor": {
+          "id": "u-1",
+          "roles": []
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": true,
+        "record": {
+          "qty": 1
+        }
+      }
+    },
+    {
       "id": "op-today-in-the-zone-of-the-application",
       "description": "`today()` is the day in the time zone of the application",
       "input": {

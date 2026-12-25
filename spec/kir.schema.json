@@ -37,6 +37,22 @@
       "uniqueItems": true,
       "description": "Declared security and authorization role names."
     },
+    "roleDefinitions": {
+      "type": "object",
+      "description": "The roles as the model wrote them, where it says more than their names. An engine does not need them: every grant already names the roles that include one it was given to.",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "description": { "type": "string" },
+          "includes": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "access": {
+      "const": "closed",
+      "description": "Nobody may do what the model says nothing about. It is written out as empty lists of roles, so an engine does not need it either."
+    },
     "multitenancy": {
       "type": "object",
       "required": ["strategy"],
@@ -219,6 +235,12 @@
         "permissions": {
           "$ref": "#/$defs/permissions"
         },
+        "everyone": {
+          "type": "array",
+          "items": { "type": "string" },
+          "minItems": 1,
+          "description": "The operations that the model opens to every caller. They are not in `permissions`, which would restrict them."
+        },
         "workflow": {
           "$ref": "#/$defs/workflow"
         },
@@ -371,6 +393,7 @@
               },
               "to": { "type": "string" },
               "roles": { "type": "array", "items": { "type": "string" } },
+              "everyone": { "$ref": "#/$defs/everyone" },
               "when": { "$ref": "#/$defs/expression" },
               "then": {
                 "type": "array",
@@ -393,11 +416,16 @@
         }
       }
     },
+    "everyone": {
+      "const": true,
+      "description": "The model says that every caller may run it, with or without a role. It then has no `roles`."
+    },
     "action": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "roles": { "type": "array", "items": { "type": "string" } },
+        "everyone": { "$ref": "#/$defs/everyone" },
         "input": {
           "type": "object",
           "additionalProperties": { "$ref": "#/$defs/field" }

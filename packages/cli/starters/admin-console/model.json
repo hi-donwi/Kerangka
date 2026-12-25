@@ -3,6 +3,7 @@
   "app": "${app}",
   "meta": { "title": "${app} Console", "timezone": "UTC" },
   "roles": ["staff", "approver", "admin"],
+  "access": "closed",
   "entities": {
     "Request": {
       "traits": ["std:auditable"],

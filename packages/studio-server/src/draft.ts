@@ -180,7 +180,7 @@ function applyFormSections(
 }
 
 /** A transition with its states, roles and guard replaced. What else it says, such as `do` and `emit`, stays. */
-function transitionJson(current: Record<string, unknown>, from: string[], to: string, roles?: string[], when?: string): string {
+function transitionJson(current: Record<string, unknown>, from: string[], to: string, roles?: string[] | "everyone", when?: string): string {
   // `stringify` leaves out what is undefined.
   return JSON.stringify({ ...current, from: from.length === 1 ? from[0] : from, to, roles, when: when || undefined });
 }
@@ -192,7 +192,7 @@ function applyTransition(
   transition: string,
   from: string[],
   to: string,
-  roles: string[] | undefined,
+  roles: string[] | "everyone" | undefined,
   when: string | undefined,
   diagnostics: StudioDiagnostic[],
 ): string | undefined {

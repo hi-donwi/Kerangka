@@ -3,6 +3,7 @@
   "app": "${app}",
   "meta": { "title": "${app} API", "description": "A REST API served from one Kerangka model", "timezone": "UTC" },
   "roles": ["admin", "member"],
+  "access": "closed",
   "entities": {
     "Project": {
       "traits": ["std:auditable", "std:softDelete"],

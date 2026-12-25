@@ -29,6 +29,7 @@ export * from "./workspace.js";
 export * from "./lint/linter.js";
 export * from "./verify/verifier.js";
 export * from "./navigation.js";
+export { EVERYONE, PERMISSION_OPERATIONS } from "./access.js";
 export * from "./packages/index.js";
 export { suggestion } from "./diagnostics.js";
 
@@ -148,7 +149,6 @@ export {
   RULE_KEYS,
   INVARIANT_KEYS,
   VERSION_KEYS,
-  PERMISSION_OPERATIONS,
   TRAIT_KEYS,
   CONTEXT_KEYS
 } from "./meta-schema.js";

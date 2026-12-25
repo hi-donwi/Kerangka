@@ -135,13 +135,15 @@ describe("canvas model edits", () => {
   it("sets an access grant as a role list or as per-role conditions", () => {
     const { result, json, errors } = run([
       { op: "setEntityPermission", entity: "Request", operation: "update", grant: ["manager"] },
-      { op: "setEntityPermission", entity: "Request", operation: "read", grant: { employee: "true", manager: "true" } },
+      { op: "setEntityPermission", entity: "Request", operation: "read", grant: { employee: "createdBy == actor.id", manager: "true", guest: "false" } },
+      { op: "setEntityPermission", entity: "Request", operation: "create", grant: "everyone" },
     ]);
     expect(errors).toEqual([]);
-    expect(result.applied).toEqual(["setEntityPermission Request.update", "setEntityPermission Request.read"]);
+    expect(result.applied).toEqual(["setEntityPermission Request.update", "setEntityPermission Request.read", "setEntityPermission Request.create"]);
     expect(json.entities.Request.permissions.update).toEqual(["manager"]);
-    expect(json.entities.Request.permissions.read).toEqual({ employee: "true", manager: "true" });
-    expect(json.entities.Request.permissions.create).toEqual({ employee: "true" });
+    // The text "true" would be a condition, which a list cannot apply.
+    expect(json.entities.Request.permissions.read).toEqual({ employee: "createdBy == actor.id", manager: true, guest: false });
+    expect(json.entities.Request.permissions.create).toBe("everyone");
   });
 
   it("creates the permissions block when an entity has none", () => {
@@ -192,5 +194,6 @@ describe("transition edits", () => {
   it("tells a transition for everyone from one for nobody", () => {
     expect(edit({})).not.toHaveProperty("roles");
     expect(edit({ roles: [] })).toHaveProperty("roles", []);
+    expect(edit({ roles: "everyone" })).toHaveProperty("roles", "everyone");
   });
 });

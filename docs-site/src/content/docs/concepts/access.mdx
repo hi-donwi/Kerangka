@@ -1,0 +1,125 @@
+---
+title: Access Control
+description: Say who may read, change, and run what, with roles, conditions, and a closed model
+---
+
+A model says who may do what. The engine decides it for every request, whichever server or language runs
+the model.
+
+Role maps, `"everyone"`, and closed models need version 0.10.0.
+
+## Roles
+
+List the roles, or describe them in a map. A role can include others:
+
+```json
+"roles": {
+  "clerk": { "description": "Prepares invoices" },
+  "manager": { "includes": ["clerk"] },
+  "auditor": {}
+}
+```
+
+A manager may do all that a clerk may. You name `clerk` at an operation, and never have to remember the
+manager there.
+
+## Operations
+
+`permissions` decides who may create, read, update, and delete the records of an entity:
+
+```json
+"Invoice": {
+  "permissions": {
+    "create": ["clerk"],
+    "read": ["clerk", "auditor"],
+    "update": { "clerk": "createdBy == actor.id", "manager": true },
+    "delete": []
+  }
+}
+```
+
+| Grant | Who may |
+|---|---|
+| `["clerk"]` | Whoever has one of the roles |
+| `{ "clerk": "<condition>" }` | A clerk, where the condition holds for the record |
+| `[]` | Nobody |
+| `"everyone"` | Any caller, with or without a role |
+
+A condition reads the fields of the record and the actor. A list cannot test each record, so a role that
+may read only under a condition cannot list. Use a read filter to say which records a list shows. It holds
+for every role:
+
+```json
+"readFilter": "createdBy == actor.id"
+```
+
+## Actions and transitions
+
+An action and a transition name their `roles`. A condition goes into `when`:
+
+```json
+"approve": {
+  "from": "submitted",
+  "to": "approved",
+  "roles": ["manager"],
+  "when": "createdBy != actor.id"
+}
+```
+
+## Close the model
+
+By default, everyone may do what the model says nothing about. `kerangka verify` warns of each such place
+in a model with roles. To turn it around, close the model:
+
+```json
+"access": "closed"
+```
+
+Now nobody may do what the model does not mention, and an entity that you add later starts closed. Open
+what is public with `"everyone"`:
+
+```json
+"permissions": { "read": "everyone", "create": ["clerk"] }
+```
+
+Close a new model from the start. In an existing one, set it and run `kerangka verify`: it names each
+action and transition that nobody can run anymore.
+
+## Permission sets
+
+Put permissions that several entities share into a trait:
+
+```json
+"traits": {
+  "clerical": {
+    "permissions": { "create": ["clerk"], "read": ["clerk", "auditor"], "update": ["clerk"], "delete": [] }
+  }
+},
+"entities": {
+  "Invoice": { "traits": ["clerical"], "fields": { "id": "uuid" } },
+  "Receipt": {
+    "traits": [{ "trait": "clerical", "exclude": ["permissions.delete"] }],
+    "permissions": { "delete": ["manager"] },
+    "fields": { "id": "uuid" }
+  }
+}
+```
+
+## Everyone who is signed in
+
+An engine knows the roles that your host gives an actor, and nothing about signing in. Give every
+signed-in user one role, and let the others include it:
+
+```json
+"roles": { "member": {}, "clerk": { "includes": ["member"] }, "manager": { "includes": ["clerk"] } }
+```
+
+## Who the caller is
+
+Your host authenticates a request and makes the actor: an `id`, `roles`, and a `tenantId`. The servers of
+Kerangka take it from the headers `X-Actor-Id` and `X-Actor-Roles`. Anyone can send those, so in
+production a trusted proxy or your own host has to set them, and to drop what a client sent.
+
+Including a role gives its permissions and not its name. A manager has the role `manager`, so a condition
+such as `contains(actor.roles, 'clerk')` does not hold for them. `verify` warns of it. Name both roles in
+the condition.

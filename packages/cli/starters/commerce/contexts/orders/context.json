@@ -8,12 +8,17 @@
         "customerId": "uuid!",
         "status": "enum(draft, placed) = draft"
       },
+      "permissions": {
+        "read": ["customer", "admin"],
+        "create": ["customer"]
+      },
       "workflow": {
         "field": "status",
         "transitions": {
           "place": {
             "from": "draft",
             "to": "placed",
+            "roles": ["customer"],
             "then": [{ "emit": "OrderPlaced", "data": { "orderId": "id" } }]
           }
         }

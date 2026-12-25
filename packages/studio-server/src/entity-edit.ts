@@ -1,4 +1,4 @@
-import type { EntityDraftOperation, RuleInput, SourceText, StudioDiagnostic } from "./contracts.js";
+import type { EntityDraftOperation, PermissionGrant, RuleInput, SourceText, StudioDiagnostic } from "./contracts.js";
 import { findPath, insertArrayItem, insertEntry, parseJson, removeArrayItem, removeEntry, setValue, type JsonNode } from "./json-edit.js";
 
 const pointer = (key: string) => key.replace(/~/g, "~0").replace(/\//g, "~1");
@@ -43,6 +43,13 @@ function lineIndent(text: string, position: number): string | undefined {
 function blockJson(value: unknown, indent: string | undefined): string {
   if (indent === undefined) return JSON.stringify(value);
   return JSON.stringify(value, null, 2).replace(/\n/g, `\n${indent}`);
+}
+
+/** A grant as the model writes it: a role that always may is `true`, and not a condition that a list cannot apply. */
+function grantValue(grant: PermissionGrant): string | string[] | Record<string, string | boolean> {
+  if (typeof grant === "string" || Array.isArray(grant)) return grant;
+  const plain: Record<string, boolean> = { true: true, false: false };
+  return Object.fromEntries(Object.entries(grant).map(([role, condition]) => [role, plain[condition] ?? condition]));
 }
 
 /** A flat object on one line, the way the reference models write rules and grants. */
@@ -160,8 +167,9 @@ export function applyEntityOperation(
   }
 
   const permissions = findPath(entity, ["permissions"]);
-  const grant = inlineJson(operation.grant);
-  if (!permissions) return insertEntry(text, entity, "permissions", inlineJson({ [operation.operation]: operation.grant }));
+  const value = grantValue(operation.grant);
+  const grant = typeof value === "string" ? JSON.stringify(value) : inlineJson(value);
+  if (!permissions) return insertEntry(text, entity, "permissions", inlineJson({ [operation.operation]: value }));
   if (permissions.kind !== "object") {
     return refuse("STUDIO_OPERATION_TARGET", `The access block of '${operation.entity}' is not an object.`, `${entityPath}/permissions`);
   }

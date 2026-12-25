@@ -119,7 +119,10 @@ export interface EntityInfo {
    * guessed from the transitions: the model says which one it is.
    */
   workflow?: { states: string[]; initial?: string; terminal: string[] };
+  /** Who may do what, with the roles that include others and the closed model written out. */
   permissions?: Record<string, unknown>;
+  /** The operations that the model opens to every caller (ADR-0069). */
+  everyone?: string[];
 }
 export interface JourneyInfo {
   id: string;
@@ -143,6 +146,8 @@ export interface Inspection {
   app: string;
   title: string;
   roles: string[];
+  /** The model is closed: nobody may do what it says nothing about (ADR-0069). */
+  closed?: boolean;
   /** The compiled navigation, normalized: `roles` is absent when every role sees the entry. */
   navigation?: Array<{ view: string; roles?: string[] }>;
   entities: EntityInfo[];
@@ -264,10 +269,10 @@ export interface RuleInput {
 export type PermissionOperation = "create" | "read" | "update" | "delete";
 
 /**
- * Who may run one operation: a list of roles, or a condition per role. An empty list
- * means nobody may.
+ * Who may run one operation: a list of roles, a condition per role, or every caller. An empty
+ * list means nobody may. A condition of `true` or `false` is a plain grant or a denial.
  */
-export type PermissionGrant = string[] | Record<string, string>;
+export type PermissionGrant = string[] | Record<string, string> | "everyone";
 
 /** Table, column, rule, and access edits the data and API canvases propose. */
 export type EntityDraftOperation =
@@ -287,8 +292,8 @@ export type DraftOperation =
   | { op: "setListColumns"; view: string; columns: string[] }
   /** A null `open` removes the key, so a row opens the entity's first form. */
   | { op: "setListOpen"; view: string; open: string | null }
-  /** Without `roles` everyone may run it, and with an empty list nobody. */
-  | { op: "setTransition"; entity: string; transition: string; from: string[]; to: string; roles?: string[]; when?: string }
+  /** Without `roles` the model says nothing of who may run it. With an empty list nobody may. */
+  | { op: "setTransition"; entity: string; transition: string; from: string[]; to: string; roles?: string[] | "everyone"; when?: string }
   | { op: "setNavigation"; entries: NavigationEntryInput[] }
   | JourneyDraftOperation
   | UidlDraftOperation;
