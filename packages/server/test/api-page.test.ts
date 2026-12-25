@@ -107,6 +107,22 @@ describe("the reference page", () => {
     expect(await (await hosts.node.off("/")).text()).not.toContain('href="/docs"');
   });
 
+  it("says who may call only where the document does, and lists only codes as codes", () => {
+    const operation = (extra: object) => ({ get: { responses: { "200": { description: "OK" } }, ...extra } });
+    const { html } = createApiPage({
+      paths: {
+        "/shut": operation({ "x-kerangka-access": { access: "none" } }),
+        "/unsaid": operation({}),
+        "/screen": operation({ responses: { "404": { description: "No screen, or no record." } } }),
+        "/list": operation({ responses: { "400": { description: "QUERY_INVALID, UNKNOWN_FIELD" } } }),
+      },
+    })();
+    expect(html.match(/class="access">[^<]*/g)).toEqual(['class="access">Nobody may call']);
+    expect(html).toContain("<p>No screen, or no record.</p>");
+    expect(html).toContain("<code>QUERY_INVALID</code> The query could not be run as asked.");
+    expect(html).toContain("<code>UNKNOWN_FIELD</code>");
+  });
+
   it("escapes every name a document can hold", () => {
     const { html } = createApiPage({
       info: { title: HOSTILE, version: HOSTILE },
@@ -129,6 +145,34 @@ describe("the reference page", () => {
       components: { securitySchemes: { X: { type: "apiKey", in: "header", name: HOSTILE, description: HOSTILE } } },
     })();
     expectInert(html);
+  });
+});
+
+describe.each(["node", "hono"] as const)("the reference page of a closed model on the %s host", (host) => {
+  it("shows who is kept out or let in, and the cap of a query", async () => {
+    const closed = compile({
+      kerangka: "0.1",
+      app: "closed",
+      access: "closed",
+      roles: ["clerk"],
+      entities: { Note: { fields: { id: "string" }, permissions: { read: "everyone", create: ["clerk"] } } },
+      queries: { open: { from: "Note", maxLimit: 7 } },
+    } as never);
+    const node = host === "node" ? new KerangkaServer(closed, { port: 0, quiet: true }) : undefined;
+    await node?.start();
+    try {
+      const html = node
+        ? await (await fetch(`http://localhost:${node.port}/docs`)).text()
+        : await (await createKerangkaHonoApp(closed).request("/docs")).text();
+      const badge = (id: string) => new RegExp(`id="${id}".*?class="access">([^<]*)`).exec(html)?.[1];
+      expect(badge("listNote")).toBe("Open to every caller");
+      expect(badge("createNote")).toBe("Roles: clerk");
+      expect(badge("deleteNote")).toBe("Nobody may call");
+      expect(html).toContain("A larger number than 7 is answered with 7;");
+      expect(html).toContain("<code>QUERY_INVALID</code>");
+    } finally {
+      await node?.stop();
+    }
   });
 });
 

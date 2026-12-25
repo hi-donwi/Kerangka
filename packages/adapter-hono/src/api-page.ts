@@ -114,6 +114,10 @@ const LIMITS: Record<string, string> = {
   "x-kerangka-default": "default",
 };
 
+/** Joins the parts of a cell, without the full stop of a sentence before the semicolon. */
+const joined = (parts: string[]): string =>
+  parts.filter(Boolean).map((part, index, all) => (index < all.length - 1 ? part.replace(/\.$/, "") : part)).join("; ");
+
 function notes(schema: Json): string {
   const out = Object.entries(LIMITS)
     .filter(([key]) => schema[key] !== undefined)
@@ -121,7 +125,7 @@ function notes(schema: Json): string {
   if (schema["x-kerangka-unique"]) out.push("unique");
   if (schema.readOnly) out.push("set by the server");
   if (schema.description) out.unshift(inline(schema.description));
-  return out.join("; ");
+  return joined(out);
 }
 
 /** A row for each field, the fields inside a field included as `lines[].sku`. `own` is not opened. */
@@ -218,9 +222,11 @@ function operationsOf(document: Json): Operation[] {
   });
 }
 
+/** Nothing where the document does not say: an operation without the key is not thereby open. */
 function accessBadge(access: Json): string {
   if (access.access === "none") return "Nobody may call";
-  if (access.access !== "roles") return "Open to every caller";
+  if (access.access === "open") return "Open to every caller";
+  if (access.access !== "roles") return "";
   const roles = [...array(access.roles), ...array(access.conditionalRoles).map((role) => `${String(role)} (conditional)`)];
   const also = array(access.alsoRequiresOneOf);
   return `Roles: ${roles.join(", ")}${also.length > 0 ? `; and one of: ${also.join(", ")}` : ""}`;
@@ -233,7 +239,10 @@ function answers(document: Json, { operation, tag, id }: Operation): string {
       const response = deref(document, value);
       const label = `${id} answer ${status}`;
       if (Number(status) >= 400) {
-        const codes = String(written.description ?? "").split(", ").map((code) =>
+        const said = String(written.description ?? "");
+        // The entity routes list codes there; the others say it in a sentence.
+        if (!/^[A-Z_]+(, [A-Z_]+)*$/.test(said)) return `<h4>${esc(status)} problem</h4>${prose(said)}`;
+        const codes = said.split(", ").map((code) =>
           `<li><code>${esc(code)}</code>${Object.hasOwn(CODES, code) ? ` ${inline(CODES[code])}` : ""}</li>`);
         return `<h4>${esc(status)} problem</h4><ul>${codes.join("")}</ul>`;
       }
@@ -301,15 +310,16 @@ function operationView(document: Json, entry: Operation, actorNames: ReadonlySet
     const schema = object(parameter.schema);
     return `<tr><th scope="row"><code>${esc(parameter.name)}</code></th><td>${esc(parameter.in)}</td>` +
       `<td>${esc(typeWords(document, schema))}</td><td>${parameter.required ? "yes" : "no"}</td>` +
-      `<td>${[inline(parameter.description), notes(schema)].filter(Boolean).join("; ")}</td></tr>`;
+      `<td>${joined([inline(parameter.description), notes(schema)])}</td></tr>`;
   });
   const request = type
     ? `<h3>Request body</h3><p class="label">${Object.keys(object(object(operation.requestBody).content)).map(esc).join(" or ")}</p>` +
       schemaView(document, object(object(media).schema), tag, `${id} request body`) + example(object(media).example, `${id} request example`)
     : "";
+  const badge = accessBadge(object(operation["x-kerangka-access"]));
   return `<details id="${esc(id)}" class="operation" data-search="${esc(searchText(entry))}">` +
     `<summary><span class="method">${esc(method)}</span> <code>${esc(path)}</code> <span>${esc(operation.summary ?? "")}</span></summary>` +
-    `<div class="body"><p class="access">${esc(accessBadge(object(operation["x-kerangka-access"])))}</p>` +
+    `<div class="body">${badge ? `<p class="access">${esc(badge)}</p>` : ""}` +
     prose(operation.description) +
     (rows.length > 0 ? `<h3>Parameters and headers</h3>${table(`${id} parameters`, ["Name", "In", "Type", "Required", "Notes"], rows)}` : "") +
     request +
