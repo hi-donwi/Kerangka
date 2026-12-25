@@ -29,6 +29,10 @@ export const canvases: Record<Canvas, LazyPart<CanvasView>> = {
     const { AutomationsView } = await import("./AutomationsView");
     return ({ workspace }) => <AutomationsView workspace={workspace} />;
   }),
+  access: lazyPart(async () => {
+    const { AccessView } = await import("./AccessView");
+    return ({ workspace }) => <AccessView workspace={workspace} />;
+  }),
 };
 
 /** The canvas a project opens on. */
