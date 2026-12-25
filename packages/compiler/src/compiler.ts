@@ -9,6 +9,7 @@ import * as path from "node:path";
 import { compileExpression, ExprNode } from "@kerangka/k1";
 import { parse as parseYaml } from "yaml";
 import { offsetToPosition, pointer, SourceLocator, suggestion } from "./diagnostics.js";
+import { declaredDefs, nameDefs, resolveDefs } from "./defs.js";
 import { validateModelStructure, validateTraitStructure } from "./meta-schema.js";
 import { KerangkaLockfile, LOCKFILE_NAME, PackageResolver, readLockfile, verifyLockfile } from "./packages/index.js";
 import { normalizeField } from "./shorthand.js";
@@ -30,7 +31,7 @@ import {
   QueryOrderBy,
 } from "./types.js";
 import { EntityOrigins, ModelValidator } from "./validate.js";
-import { WorkspaceLoader } from "./workspace.js";
+import { WorkspaceLoader, WorkspaceLoadResult } from "./workspace.js";
 
 const CONDITION_HINT =
   "Compare fields of the record with literals, attributes of the actor or now(), such as \"status == 'active'\".";
@@ -109,9 +110,11 @@ export class Compiler {
     }
 
     // 0. Load multi-context workspace if declared
+    let contexts: WorkspaceLoadResult["contexts"] = {};
     if (doc.contexts && Array.isArray(doc.contexts)) {
       const loader = new WorkspaceLoader(doc, this.options.sourcePath);
       const wsResult = loader.load();
+      contexts = wsResult.contexts;
       for (const diag of wsResult.diagnostics) {
         this.addError(diag.code, diag.message, diag.path, diag.hint);
       }
@@ -222,15 +225,27 @@ export class Compiler {
     }
 
     // Merge traits: package traits + workspace traits + document traits
-    const allTraits: Record<string, any> = {
+    let allTraits: Record<string, any> = {
       ...pkgResolution.traits,
       ...((doc.traits as Record<string, any>) ?? {}),
     };
 
+    // 0d. Write every use of a def out, so that no later stage or engine knows of defs (ADR-0067).
+    const resolution = resolveDefs(doc, { traits: allTraits, types: pkgResolution.types }, declaredDefs(doc, contexts, pkgResolution.packages));
+    if (resolution.diagnostics.length > 0) {
+      for (const diag of resolution.diagnostics) {
+        this.addError(diag.code, diag.message, diag.path, diag.hint);
+      }
+      this.attachPositions(text);
+      throw new CompilerError(`Resolving defs failed with ${resolution.diagnostics.length} error(s)`, [...this.diagnostics]);
+    }
+    doc = resolution.document;
+    allTraits = resolution.traits as Record<string, any>;
+
     // Named types, of packages and of the document (ADR-0066).
     const types = new ValueTypes(
       (doc.types as Record<string, unknown>) ?? {},
-      pkgResolution.types,
+      resolution.types,
       Object.keys(doc.entities ?? {}),
       (diagnostic) => this.addError(diagnostic.code, diagnostic.message, diagnostic.path, diagnostic.hint)
     );
@@ -279,6 +294,7 @@ export class Compiler {
     ).validate();
 
     if (this.hasErrors()) {
+      nameDefs(this.diagnostics, resolution.uses);
       this.attachPositions(text);
       throw new CompilerError(
         `Compilation failed with ${this.diagnostics.length} diagnostic error(s)`,

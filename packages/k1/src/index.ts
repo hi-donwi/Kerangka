@@ -13,6 +13,7 @@ export * from "./parser.js";
 export * from "./decimal.js";
 export * from "./evaluator.js";
 export * from "./builtins.js";
+export * from "./printer.js";
 export * from "./temporal.js";
 
 import { Parser } from "./parser.js";

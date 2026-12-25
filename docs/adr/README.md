@@ -70,4 +70,5 @@ This directory records all significant architectural, semantic, and structural d
 | [0064](0064-a-declared-create-is-the-create-of-its-entity.md) | A Declared `create` Is the Create of Its Entity | Accepted | 2026-12-24 |
 | [0065](0065-a-trait-carries-permissions-and-nothing-in-it-goes-unread.md) | A Trait Carries Permissions, and Nothing in It Goes Unread | Accepted | 2026-12-25 |
 | [0066](0066-a-named-type-is-enforced-where-its-value-is.md) | A Named Type Is Enforced Where Its Value Is | Accepted | 2026-12-25 |
+| [0067](0067-defs-are-written-out-by-the-compiler.md) | Defs Are Written Out by the Compiler | Accepted | 2026-12-25 |
 | [0068](0068-a-model-with-roles-says-who-may-do-what.md) | A Model With Roles Says Who May Do What | Accepted | 2026-12-25 |

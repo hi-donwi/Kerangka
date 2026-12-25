@@ -16,6 +16,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ExprNode } from "@kerangka/k1";
+import { collectDefs, Def } from "../def-table.js";
+import { DefUsage, defUsage } from "../defs.js";
 import { SourceLocator, closest, pointer } from "../diagnostics.js";
 import { CompilerDiagnostic, KIRDocument, RawKerangkaDocument } from "../types.js";
 import { ContextDefinition, LoadedContext } from "../workspace.js";
@@ -217,6 +219,8 @@ export class KerangkaLinter {
 
   private readonly preset: LintPreset;
   private readonly rootDoc?: RawKerangkaDocument;
+  private defTable: ReadonlyMap<string, Def> = new Map();
+  private defUse: DefUsage = { used: new Set(), written: new Map() };
 
   constructor(private readonly options: LintOptions = {}) {
     this.preset = this.resolvePreset();
@@ -243,6 +247,7 @@ export class KerangkaLinter {
     this.findings.length = 0;
     Object.keys(this.counts).forEach((k) => (this.counts[k as keyof LintCounts] = 0));
 
+    this.readDefs();
     this.lintApp(kir);
     this.lintEntities(kir);
     this.lintEvents(kir);
@@ -358,9 +363,10 @@ export class KerangkaLinter {
 
   /** Every expression an author has to read: rules, invariants, guards, and computed fields. */
   private lintExpressions(entityName: string, entity: KIRDocument["entities"][string]): void {
-    const check = (node: ExprNode | string | undefined, path: string): void => {
+    // An expression is measured as it was written: naming a part as a def is what shortens it.
+    const check = (node: ExprNode | string | undefined, path: string, writtenAt = path): void => {
       if (node === undefined) return;
-      const ast = typeof node === "string" ? undefined : node;
+      const ast = this.defUse.written.get(writtenAt) ?? (typeof node === "string" ? undefined : node);
       if (!ast) return;
       this.counts.expressions++;
       const nodes = countNodes(ast);
@@ -376,10 +382,10 @@ export class KerangkaLinter {
       check(field.compute, pointer("entities", entityName, "fields", fieldName, "compute"));
     }
     (entity.rules ?? []).forEach((rule, i) =>
-      check(rule.check, pointer("entities", entityName, "rules", rule.id ?? i, "check"))
+      check(rule.check, pointer("entities", entityName, "rules", rule.id ?? i, "check"), pointer("entities", entityName, "rules", i, "check"))
     );
     (entity.invariants ?? []).forEach((inv, i) =>
-      check(inv.assert, pointer("entities", entityName, "invariants", inv.id ?? i, "assert"))
+      check(inv.assert, pointer("entities", entityName, "invariants", inv.id ?? i, "assert"), pointer("entities", entityName, "invariants", i, "assert"))
     );
     for (const [transitionName, transition] of Object.entries(entity.workflow?.transitions ?? {})) {
       check(transition.when, pointer("entities", entityName, "workflow", "transitions", transitionName, "when"));
@@ -413,36 +419,48 @@ export class KerangkaLinter {
     }
   }
 
+  /** The defs of the document and of its contexts. Those of a package are its author's to lint. */
   private lintDefs(): void {
-    const defs = (this.rootDoc?.defs as Record<string, unknown>) ?? {};
-    const defNames = Object.keys(defs);
-    if (defNames.length === 0) return;
-
-    for (const defName of defNames) {
-      this.requireCase(
-        defName,
-        this.preset.naming.def,
-        "DEF_NAMING",
-        pointer("defs", defName),
-        defName,
-        defNames
-      );
-    }
-
-    if (!this.preset.unused.defs) return;
-    // A def is used when its name appears anywhere else in the document.
-    const body = JSON.stringify({ ...this.rootDoc, defs: {} });
-    for (const defName of defNames) {
-      if (!new RegExp(`\\b${escapeRegExp(defName)}\\b`).test(body)) {
-        this.add({
+    const contexts = Object.values(this.options.contexts ?? {});
+    const declared = [
+      { defs: this.rootDoc?.defs, path: pointer("defs"), ctx: undefined as LoadedContext | undefined },
+      ...contexts.map((ctx) => ({ defs: ctx.def.defs, path: "/defs", ctx })),
+    ];
+    for (const { defs, path, ctx } of declared) {
+      const names = Object.keys((defs as Record<string, unknown>) ?? {});
+      for (const name of names) {
+        this.requireCase(name, this.preset.naming.def, "DEF_NAMING", `${path}${pointer(name)}`, name, names, ctx);
+        const def = this.defTable.get(name);
+        if (!def) continue;
+        const nodes = countNodes(def.body);
+        this.budget(
+          nodes,
+          "nodesPerExpression",
+          `Def '${name}' has ${nodes} nodes, over the budget of ${this.preset.budgets.nodesPerExpression}.`,
+          `${path}${pointer(name)}`
+        );
+        if (!this.preset.unused.defs || this.defUse.used.has(name)) continue;
+        const finding: LintDiagnostic = {
           severity: "warning",
           code: "UNUSED_DEF",
-          message: `Def '${defName}' is never used.`,
-          path: pointer("defs", defName),
-          hint: "Reference it from a rule, guard, query, or view, or delete it.",
-        });
+          message: `Def '${name}' is never used.`,
+          path: `${path}${pointer(name)}`,
+          hint: "Use it in a rule, guard, computed field or query, or delete it.",
+        };
+        if (ctx) this.addInContext(ctx, finding);
+        else this.add(finding);
       }
     }
+  }
+
+  private readDefs(): void {
+    const documents = [
+      (this.rootDoc ?? {}) as Record<string, unknown>,
+      ...Object.values(this.options.contexts ?? {}).map((ctx) => ctx.def as Record<string, unknown>),
+    ];
+    const sources = documents.map((doc) => ({ label: "the model", path: pointer("defs"), defs: doc.defs }));
+    this.defTable = collectDefs(sources, { decisions: [] }).table;
+    this.defUse = this.defTable.size > 0 ? defUsage(documents, this.defTable) : { used: new Set(), written: new Map() };
   }
 
   private lintFileLines(): void {

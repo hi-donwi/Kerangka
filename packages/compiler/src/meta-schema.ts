@@ -157,6 +157,7 @@ export const CONTEXT_KEYS = [
   "decisions",
   "schedules",
   "traits",
+  "defs",
   "uses"
 ] as const;
 
@@ -314,6 +315,20 @@ class StructuralValidator {
     }
   }
 
+  private checkDefs(doc: Record<string, unknown>): void {
+    const defs = doc.defs;
+    if (defs === undefined) return;
+    const hint = 'Write "defs": { "isOverdue": "...", "withTax": { "params": ["amount"], "expr": "..." } }.';
+    if (!isPlainObject(defs)) {
+      this.error("SCHEMA_INVALID", `'defs' must be an object, not ${describe(defs)}.`, pointer("defs"), hint);
+      return;
+    }
+    for (const [name, def] of Object.entries(defs)) {
+      if (typeof def === "string" || isPlainObject(def)) continue;
+      this.error("SCHEMA_INVALID", `'defs.${name}' must be an expression or an object, not ${describe(def)}.`, pointer("defs", name), hint);
+    }
+  }
+
   private checkList(doc: Record<string, unknown>, key: string): void {
     const value = doc[key];
     if (value === undefined) return;
@@ -376,9 +391,8 @@ class StructuralValidator {
     for (const key of MAP_KEYS) this.checkMap(doc, key);
     this.checkMap(doc, "types", true);
     this.checkStringMap(doc, "packages");
-    // `defs` holds named expressions written as strings — `isOverdue: "..."` — so it is a
-    // string map like `packages`, not a map of declarations.
-    this.checkStringMap(doc, "defs");
+    // Each def is a string or an object; the pass that resolves them reads their parts.
+    this.checkDefs(doc);
     for (const key of LIST_KEYS) this.checkList(doc, key);
 
     // Settings objects, checked as objects rather than as maps of declarations. Their
@@ -434,6 +448,7 @@ class StructuralValidator {
     this.checkString(context, "context", pointer);
     this.checkString(context, "description", pointer);
     for (const key of CONTEXT_MAP_KEYS) this.checkMap(context, key);
+    this.checkDefs(context);
     this.checkNames(context.dependsOn, "dependsOn", pointer("dependsOn"));
     if (context.exports !== undefined && !isPlainObject(context.exports)) {
       this.error("SCHEMA_INVALID", `'exports' must be an object, not ${describe(context.exports)}.`, pointer("exports"), 'Write "exports": { "events": [ "InvoicePaid" ] }.');
@@ -1654,7 +1669,24 @@ export function modelSchema(): Record<string, unknown> {
       },
       examples: { type: "array" },
       lint: { type: "object", additionalProperties: true },
-      defs: { type: "object", additionalProperties: { type: "string" } }
+      defs: {
+        type: "object",
+        additionalProperties: {
+          oneOf: [
+            { type: "string" },
+            {
+              type: "object",
+              required: ["expr"],
+              properties: {
+                params: { type: "array", items: { type: "string" } },
+                expr: { type: "string" },
+                description: { type: "string" }
+              },
+              additionalProperties: false
+            }
+          ]
+        }
+      }
     },
     // Deliberately not `additionalProperties: false`. An editor flagging an unrecognised key
     // is useful, but a *validator* that rejects one is wrong the moment the language gains

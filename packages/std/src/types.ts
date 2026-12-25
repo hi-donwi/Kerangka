@@ -110,5 +110,7 @@ export interface StdPackageManifest {
   types?: Record<string, StdTypeDefinition>;
   traits?: Record<string, StdTraitDefinition>;
   templates?: Record<string, StdTemplate>;
+  /** Named expressions, in the forms a model writes them (`defs`). */
+  defs?: Record<string, unknown>;
   presets?: Record<string, StdLintPreset>;
 }
