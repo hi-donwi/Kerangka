@@ -15,9 +15,23 @@
     "/api/request": {
       "get": {
         "summary": "List Request records",
+        "description": "A query parameter named after a field keeps the records where it equals that value.\n\nWho may call it: a caller with one of the roles `employee`, `manager`.",
         "operationId": "listRequest",
         "tags": [
           "Request"
+        ],
+        "x-kerangka-access": {
+          "access": "roles",
+          "roles": [
+            "employee",
+            "manager"
+          ]
+        },
+        "security": [
+          {
+            "ActorId": [],
+            "ActorRoles": []
+          }
         ],
         "parameters": [
           {
@@ -25,7 +39,8 @@
             "in": "query",
             "schema": {
               "type": "integer",
-              "default": 50
+              "default": 50,
+              "minimum": 0
             },
             "description": "Max records to return"
           },
@@ -34,7 +49,8 @@
             "in": "query",
             "schema": {
               "type": "integer",
-              "default": 0
+              "default": 0,
+              "minimum": 0
             },
             "description": "Number of records to skip"
           },
@@ -61,11 +77,57 @@
               "type": "string"
             },
             "description": "Free-text search; applied by the bridge when the store cannot push it down"
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "employeeId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "title",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "draft",
+                "submitted",
+                "approved",
+                "rejected"
+              ]
+            }
           }
         ],
         "responses": {
           "200": {
             "description": "List of Request items",
+            "headers": {
+              "X-Total-Count": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "How many records match, before `limit` and `offset`."
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -73,26 +135,54 @@
                   "items": {
                     "$ref": "#/components/schemas/Request"
                   }
-                }
+                },
+                "example": [
+                  {
+                    "id": "request-1",
+                    "employeeId": "Example employeeId",
+                    "title": "Example title",
+                    "days": 1,
+                    "status": "draft",
+                    "version": 1
+                  }
+                ]
               }
             }
           },
           "400": {
-            "$ref": "#/components/responses/ProblemResponse"
-          },
-          "401": {
-            "$ref": "#/components/responses/ProblemResponse"
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "UNKNOWN_FIELD, INPUT_INVALID"
           },
           "403": {
-            "$ref": "#/components/responses/ProblemResponse"
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "PERMISSION_DENIED"
           }
         }
       },
       "post": {
         "summary": "Create a new Request",
+        "description": "Who may call it: the roles `employee`, each only when a condition on the record holds.",
         "operationId": "createRequest",
         "tags": [
           "Request"
+        ],
+        "x-kerangka-access": {
+          "access": "roles",
+          "roles": [],
+          "conditionalRoles": [
+            "employee"
+          ]
+        },
+        "security": [
+          {
+            "ActorId": [],
+            "ActorRoles": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
         ],
         "requestBody": {
           "required": true,
@@ -100,6 +190,12 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/CreateRequestRequest"
+              },
+              "example": {
+                "id": "request-1",
+                "employeeId": "Example employeeId",
+                "title": "Example title",
+                "days": 1
               }
             }
           }
@@ -107,28 +203,49 @@
         "responses": {
           "201": {
             "description": "Request successfully created",
+            "headers": {
+              "X-Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              },
+              "X-Cache-Lookup": {
+                "$ref": "#/components/headers/CacheLookup"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Request"
+                },
+                "example": {
+                  "id": "request-1",
+                  "employeeId": "Example employeeId",
+                  "title": "Example title",
+                  "days": 1,
+                  "status": "draft",
+                  "version": 1
                 }
               }
             }
           },
           "400": {
-            "$ref": "#/components/responses/ProblemResponse"
-          },
-          "401": {
-            "$ref": "#/components/responses/ProblemResponse"
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "INVALID_JSON, INVALID_BODY"
           },
           "403": {
-            "$ref": "#/components/responses/ProblemResponse"
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "PERMISSION_DENIED"
           },
           "409": {
-            "$ref": "#/components/responses/ProblemResponse"
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "NOT_UNIQUE, IDEMPOTENCY_IN_PROGRESS"
+          },
+          "413": {
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "PAYLOAD_TOO_LARGE"
           },
           "422": {
-            "$ref": "#/components/responses/ProblemResponse"
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "INPUT_INVALID, UNKNOWN_FIELD, REFERENCE_NOT_FOUND, IDEMPOTENCY_CONFLICT"
           }
         }
       }
@@ -136,9 +253,23 @@
     "/api/request/events": {
       "get": {
         "summary": "Stream Request changes",
+        "description": "Who may call it: a caller with one of the roles `employee`, `manager`.",
         "operationId": "streamRequestChanges",
         "tags": [
           "Request"
+        ],
+        "x-kerangka-access": {
+          "access": "roles",
+          "roles": [
+            "employee",
+            "manager"
+          ]
+        },
+        "security": [
+          {
+            "ActorId": [],
+            "ActorRoles": []
+          }
         ],
         "parameters": [
           {
@@ -160,7 +291,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "Restrict change notifications to one tenant."
+            "description": "The tenant, for a client that cannot send `X-Tenant-Id`, such as `EventSource`."
           }
         ],
         "responses": {
@@ -174,8 +305,9 @@
               }
             }
           },
-          "404": {
-            "$ref": "#/components/responses/ProblemResponse"
+          "403": {
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "PERMISSION_DENIED"
           }
         }
       }
@@ -189,14 +321,29 @@
           "schema": {
             "type": "string"
           },
-          "description": "Primary key of the Request"
+          "description": "Primary key of the Request",
+          "example": "request-1"
         }
       ],
       "get": {
         "summary": "Get Request by ID",
+        "description": "Who may call it: a caller with one of the roles `employee`, `manager`.",
         "operationId": "getRequest",
         "tags": [
           "Request"
+        ],
+        "x-kerangka-access": {
+          "access": "roles",
+          "roles": [
+            "employee",
+            "manager"
+          ]
+        },
+        "security": [
+          {
+            "ActorId": [],
+            "ActorRoles": []
+          }
         ],
         "responses": {
           "200": {
@@ -205,20 +352,54 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Request"
+                },
+                "example": {
+                  "id": "request-1",
+                  "employeeId": "Example employeeId",
+                  "title": "Example title",
+                  "days": 1,
+                  "status": "draft",
+                  "version": 1
                 }
               }
             }
           },
+          "403": {
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "PERMISSION_DENIED"
+          },
           "404": {
-            "$ref": "#/components/responses/ProblemResponse"
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "NOT_FOUND"
           }
         }
       },
       "put": {
         "summary": "Update Request",
+        "description": "Changes the fields that are sent. A field that is left out keeps its value.\n\nWho may call it: nobody.",
         "operationId": "updateRequest",
         "tags": [
           "Request"
+        ],
+        "x-kerangka-access": {
+          "access": "none"
+        },
+        "security": [
+          {
+            "ActorId": [],
+            "ActorRoles": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedVersion"
+          }
         ],
         "requestBody": {
           "required": true,
@@ -226,6 +407,9 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/UpdateRequestRequest"
+              },
+              "example": {
+                "employeeId": "Example employeeId"
               }
             }
           }
@@ -233,49 +417,213 @@
         "responses": {
           "200": {
             "description": "Request updated",
+            "headers": {
+              "X-Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              },
+              "X-Cache-Lookup": {
+                "$ref": "#/components/headers/CacheLookup"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Request"
+                },
+                "example": {
+                  "id": "request-1",
+                  "employeeId": "Example employeeId",
+                  "title": "Example title",
+                  "days": 1,
+                  "status": "draft",
+                  "version": 2
                 }
               }
             }
           },
           "400": {
-            "$ref": "#/components/responses/ProblemResponse"
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "INVALID_JSON, INVALID_BODY"
           },
           "403": {
-            "$ref": "#/components/responses/ProblemResponse"
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "PERMISSION_DENIED"
           },
           "404": {
-            "$ref": "#/components/responses/ProblemResponse"
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "NOT_FOUND"
           },
           "409": {
-            "$ref": "#/components/responses/ProblemResponse"
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "VERSION_CONFLICT, NOT_UNIQUE, IDEMPOTENCY_IN_PROGRESS"
+          },
+          "413": {
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "PAYLOAD_TOO_LARGE"
           },
           "422": {
-            "$ref": "#/components/responses/ProblemResponse"
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "INPUT_INVALID, UNKNOWN_FIELD, REFERENCE_NOT_FOUND, IDEMPOTENCY_CONFLICT"
+          }
+        }
+      },
+      "patch": {
+        "summary": "Patch Request",
+        "description": "A JSON Merge Patch (RFC 7396): `null` removes a field, an object is merged, a list is replaced.\n\nWho may call it: nobody.",
+        "operationId": "patchRequest",
+        "tags": [
+          "Request"
+        ],
+        "x-kerangka-access": {
+          "access": "none"
+        },
+        "security": [
+          {
+            "ActorId": [],
+            "ActorRoles": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedVersion"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/merge-patch+json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchRequestRequest"
+              },
+              "example": {
+                "employeeId": "Example employeeId"
+              }
+            },
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchRequestRequest"
+              },
+              "example": {
+                "employeeId": "Example employeeId"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Request updated",
+            "headers": {
+              "X-Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              },
+              "X-Cache-Lookup": {
+                "$ref": "#/components/headers/CacheLookup"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Request"
+                },
+                "example": {
+                  "id": "request-1",
+                  "employeeId": "Example employeeId",
+                  "title": "Example title",
+                  "days": 1,
+                  "status": "draft",
+                  "version": 2
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "INVALID_JSON, INVALID_BODY"
+          },
+          "403": {
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "PERMISSION_DENIED"
+          },
+          "404": {
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "NOT_FOUND"
+          },
+          "409": {
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "VERSION_CONFLICT, NOT_UNIQUE, IDEMPOTENCY_IN_PROGRESS"
+          },
+          "413": {
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "PAYLOAD_TOO_LARGE"
+          },
+          "422": {
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "INPUT_INVALID, UNKNOWN_FIELD, REFERENCE_NOT_FOUND, IDEMPOTENCY_CONFLICT"
           }
         }
       },
       "delete": {
         "summary": "Delete Request",
+        "description": "Who may call it: nobody.",
         "operationId": "deleteRequest",
         "tags": [
           "Request"
         ],
+        "x-kerangka-access": {
+          "access": "none"
+        },
+        "security": [
+          {
+            "ActorId": [],
+            "ActorRoles": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "soft",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "`true` marks the record deleted and keeps it."
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
         "responses": {
           "204": {
-            "description": "Request deleted successfully"
+            "description": "Request deleted successfully",
+            "headers": {
+              "X-Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              },
+              "X-Cache-Lookup": {
+                "$ref": "#/components/headers/CacheLookup"
+              }
+            }
           },
           "403": {
-            "$ref": "#/components/responses/ProblemResponse"
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "PERMISSION_DENIED"
           },
           "404": {
-            "$ref": "#/components/responses/ProblemResponse"
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "NOT_FOUND"
           },
           "409": {
-            "$ref": "#/components/responses/ProblemResponse"
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "REFERENCE_IN_USE, VERSION_CONFLICT, IDEMPOTENCY_IN_PROGRESS"
+          },
+          "422": {
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "IDEMPOTENCY_CONFLICT"
           }
         }
       }
@@ -289,19 +637,46 @@
           "schema": {
             "type": "string"
           },
-          "description": "Primary key of the Request"
+          "description": "Primary key of the Request",
+          "example": "request-1"
         }
       ],
       "post": {
         "summary": "Execute submit transition on Request",
-        "description": "Transitions Request from draft to submitted.",
+        "description": "Transitions Request from draft to submitted.\n\nWho may call it: a caller with one of the roles `employee`. A guard of the model must also hold.",
         "operationId": "request_submit",
         "tags": [
           "Request"
         ],
+        "x-kerangka-access": {
+          "access": "roles",
+          "roles": [
+            "employee"
+          ],
+          "guard": true
+        },
+        "security": [
+          {
+            "ActorId": [],
+            "ActorRoles": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
         "responses": {
           "200": {
             "description": "Transition executed successfully",
+            "headers": {
+              "X-Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              },
+              "X-Cache-Lookup": {
+                "$ref": "#/components/headers/CacheLookup"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -421,21 +796,50 @@
                     }
                   },
                   "additionalProperties": false
+                },
+                "example": {
+                  "ok": true,
+                  "action": "submit",
+                  "record": {
+                    "id": "request-1",
+                    "employeeId": "Example employeeId",
+                    "title": "Example title",
+                    "days": 1,
+                    "status": "submitted",
+                    "version": 2
+                  },
+                  "events": []
                 }
               }
             }
           },
           "400": {
-            "$ref": "#/components/responses/ProblemResponse"
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "INVALID_JSON, INVALID_BODY"
           },
           "403": {
-            "$ref": "#/components/responses/ProblemResponse"
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "PERMISSION_DENIED"
           },
           "404": {
-            "$ref": "#/components/responses/ProblemResponse"
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "NOT_FOUND"
+          },
+          "409": {
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "VERSION_CONFLICT, NOT_UNIQUE, IDEMPOTENCY_IN_PROGRESS"
+          },
+          "413": {
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "PAYLOAD_TOO_LARGE"
           },
           "422": {
-            "$ref": "#/components/responses/ProblemResponse"
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "INVALID_STATE_TRANSITION, GUARD_FAILED, INPUT_INVALID, UNKNOWN_FIELD, REFERENCE_NOT_FOUND, IDEMPOTENCY_CONFLICT"
+          },
+          "501": {
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "GUARD_UNSUPPORTED"
           }
         }
       }
@@ -449,19 +853,46 @@
           "schema": {
             "type": "string"
           },
-          "description": "Primary key of the Request"
+          "description": "Primary key of the Request",
+          "example": "request-1"
         }
       ],
       "post": {
         "summary": "Execute approve transition on Request",
-        "description": "Transitions Request from submitted to approved.",
+        "description": "Transitions Request from submitted to approved.\n\nWho may call it: a caller with one of the roles `manager`. A guard of the model must also hold.",
         "operationId": "request_approve",
         "tags": [
           "Request"
         ],
+        "x-kerangka-access": {
+          "access": "roles",
+          "roles": [
+            "manager"
+          ],
+          "guard": true
+        },
+        "security": [
+          {
+            "ActorId": [],
+            "ActorRoles": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
         "responses": {
           "200": {
             "description": "Transition executed successfully",
+            "headers": {
+              "X-Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              },
+              "X-Cache-Lookup": {
+                "$ref": "#/components/headers/CacheLookup"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -581,21 +1012,50 @@
                     }
                   },
                   "additionalProperties": false
+                },
+                "example": {
+                  "ok": true,
+                  "action": "approve",
+                  "record": {
+                    "id": "request-1",
+                    "employeeId": "Example employeeId",
+                    "title": "Example title",
+                    "days": 1,
+                    "status": "approved",
+                    "version": 2
+                  },
+                  "events": []
                 }
               }
             }
           },
           "400": {
-            "$ref": "#/components/responses/ProblemResponse"
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "INVALID_JSON, INVALID_BODY"
           },
           "403": {
-            "$ref": "#/components/responses/ProblemResponse"
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "PERMISSION_DENIED"
           },
           "404": {
-            "$ref": "#/components/responses/ProblemResponse"
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "NOT_FOUND"
+          },
+          "409": {
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "VERSION_CONFLICT, NOT_UNIQUE, IDEMPOTENCY_IN_PROGRESS"
+          },
+          "413": {
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "PAYLOAD_TOO_LARGE"
           },
           "422": {
-            "$ref": "#/components/responses/ProblemResponse"
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "INVALID_STATE_TRANSITION, GUARD_FAILED, INPUT_INVALID, UNKNOWN_FIELD, REFERENCE_NOT_FOUND, IDEMPOTENCY_CONFLICT"
+          },
+          "501": {
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "GUARD_UNSUPPORTED"
           }
         }
       }
@@ -609,19 +1069,46 @@
           "schema": {
             "type": "string"
           },
-          "description": "Primary key of the Request"
+          "description": "Primary key of the Request",
+          "example": "request-1"
         }
       ],
       "post": {
         "summary": "Execute reject transition on Request",
-        "description": "Transitions Request from submitted to rejected.",
+        "description": "Transitions Request from submitted to rejected.\n\nWho may call it: a caller with one of the roles `manager`. A guard of the model must also hold.",
         "operationId": "request_reject",
         "tags": [
           "Request"
         ],
+        "x-kerangka-access": {
+          "access": "roles",
+          "roles": [
+            "manager"
+          ],
+          "guard": true
+        },
+        "security": [
+          {
+            "ActorId": [],
+            "ActorRoles": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
         "responses": {
           "200": {
             "description": "Transition executed successfully",
+            "headers": {
+              "X-Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              },
+              "X-Cache-Lookup": {
+                "$ref": "#/components/headers/CacheLookup"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -741,21 +1228,50 @@
                     }
                   },
                   "additionalProperties": false
+                },
+                "example": {
+                  "ok": true,
+                  "action": "reject",
+                  "record": {
+                    "id": "request-1",
+                    "employeeId": "Example employeeId",
+                    "title": "Example title",
+                    "days": 1,
+                    "status": "rejected",
+                    "version": 2
+                  },
+                  "events": []
                 }
               }
             }
           },
           "400": {
-            "$ref": "#/components/responses/ProblemResponse"
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "INVALID_JSON, INVALID_BODY"
           },
           "403": {
-            "$ref": "#/components/responses/ProblemResponse"
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "PERMISSION_DENIED"
           },
           "404": {
-            "$ref": "#/components/responses/ProblemResponse"
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "NOT_FOUND"
+          },
+          "409": {
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "VERSION_CONFLICT, NOT_UNIQUE, IDEMPOTENCY_IN_PROGRESS"
+          },
+          "413": {
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "PAYLOAD_TOO_LARGE"
           },
           "422": {
-            "$ref": "#/components/responses/ProblemResponse"
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "INVALID_STATE_TRANSITION, GUARD_FAILED, INPUT_INVALID, UNKNOWN_FIELD, REFERENCE_NOT_FOUND, IDEMPOTENCY_CONFLICT"
+          },
+          "501": {
+            "$ref": "#/components/responses/ProblemResponse",
+            "description": "GUARD_UNSUPPORTED"
           }
         }
       }
@@ -767,14 +1283,14 @@
         "type": "object",
         "description": "RFC 9457 Problem Details for HTTP APIs",
         "required": [
+          "type",
           "title",
           "status"
         ],
         "properties": {
           "type": {
             "type": "string",
-            "format": "uri",
-            "default": "about:blank"
+            "format": "uri"
           },
           "title": {
             "type": "string",
@@ -790,31 +1306,41 @@
           },
           "instance": {
             "type": "string",
-            "format": "uri",
-            "description": "URI of specific occurrence"
+            "description": "The request path the problem is about"
           },
           "code": {
             "type": "string",
             "description": "Stable machine-readable error code"
           },
-          "invalidParams": {
+          "errors": {
             "type": "array",
+            "description": "Each value that was refused, where the problem is about values.",
             "items": {
               "type": "object",
-              "required": [
-                "name",
-                "reason"
-              ],
               "properties": {
-                "name": {
+                "field": {
                   "type": "string"
                 },
-                "reason": {
+                "code": {
                   "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string",
+                  "description": "The rule that failed."
                 }
               }
             }
           }
+        },
+        "example": {
+          "type": "https://kerangka.dev/errors/INPUT_INVALID",
+          "title": "Validation Failed",
+          "status": 422,
+          "code": "INPUT_INVALID",
+          "detail": "Record fails validation against entity rules and constraints"
         }
       },
       "Request": {
@@ -843,7 +1369,23 @@
               "approved",
               "rejected"
             ],
-            "default": "draft"
+            "default": "draft",
+            "readOnly": true
+          },
+          "version": {
+            "type": "integer",
+            "readOnly": true,
+            "description": "Counts the writes; send it back as `If-Match`."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "readOnly": true
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "readOnly": true
           }
         },
         "required": [
@@ -874,10 +1416,7 @@
           "status": {
             "type": "string",
             "enum": [
-              "draft",
-              "submitted",
-              "approved",
-              "rejected"
+              "draft"
             ],
             "default": "draft"
           }
@@ -890,11 +1429,8 @@
       },
       "UpdateRequestRequest": {
         "type": "object",
-        "description": "Payload for updating an existing Request",
+        "description": "Fields to change on a Request. A field that is left out keeps its value.",
         "properties": {
-          "id": {
-            "type": "string"
-          },
           "employeeId": {
             "type": "string"
           },
@@ -905,18 +1441,83 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 30
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "draft",
-              "submitted",
-              "approved",
-              "rejected"
-            ],
-            "default": "draft"
           }
         }
+      },
+      "PatchRequestRequest": {
+        "type": "object",
+        "description": "A JSON Merge Patch (RFC 7396) of a Request: a field that is left out keeps its value, `null` removes it, an object is merged and a list is replaced.",
+        "properties": {
+          "employeeId": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "days": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 30
+          }
+        }
+      }
+    },
+    "parameters": {
+      "TenantId": {
+        "name": "X-Tenant-Id",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "description": "The tenant the request acts in. The host believes this header as it is written, so only a trusted proxy or host in front of the application may set it, from its own authentication, and must remove what a client sent."
+      },
+      "IdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": false,
+        "schema": {
+          "type": "string"
+        },
+        "description": "Makes a retry safe: the same key with the same request is answered with the stored answer, and with another request it is refused."
+      },
+      "IfMatch": {
+        "name": "If-Match",
+        "in": "header",
+        "required": false,
+        "schema": {
+          "type": "string"
+        },
+        "description": "The `version` the change is based on. A record that has moved on answers 409."
+      },
+      "ExpectedVersion": {
+        "name": "X-Expected-Version",
+        "in": "header",
+        "required": false,
+        "schema": {
+          "type": "string"
+        },
+        "description": "The same as `If-Match`, which wins when both are sent."
+      }
+    },
+    "headers": {
+      "IdempotentReplayed": {
+        "schema": {
+          "type": "string",
+          "enum": [
+            "true"
+          ]
+        },
+        "description": "Present when the answer is the stored one of an earlier request with this `Idempotency-Key`."
+      },
+      "CacheLookup": {
+        "schema": {
+          "type": "string",
+          "enum": [
+            "HIT"
+          ]
+        },
+        "description": "Present on a replayed answer."
       }
     },
     "responses": {
@@ -932,11 +1533,17 @@
       }
     },
     "securitySchemes": {
-      "BearerAuth": {
-        "type": "http",
-        "scheme": "bearer",
-        "bearerFormat": "JWT",
-        "description": "Provide JWT bearer token with assigned user roles."
+      "ActorId": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Actor-Id",
+        "description": "Who is calling. The host believes this header as it is written, so only a trusted proxy or host in front of the application may set it, from its own authentication, and must remove what a client sent."
+      },
+      "ActorRoles": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Actor-Roles",
+        "description": "The roles of the caller, separated by commas. The host believes this header as it is written, so only a trusted proxy or host in front of the application may set it, from its own authentication, and must remove what a client sent."
       }
     }
   }

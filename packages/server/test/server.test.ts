@@ -1456,11 +1456,9 @@ describe("KerangkaServer (Dev Server & REST/MCP/UIDL Runtime)", () => {
         for (const ref of refs) {
           // A dangling reference is worse than a missing schema: the document looks complete
           // and every client generated from it fails to compile.
-          const [, kind, name] = /^#\/components\/(schemas|responses)\/(.+)$/.exec(ref) ?? [];
+          const [, kind, name] = /^#\/components\/(schemas|responses|parameters|headers)\/(.+)$/.exec(ref) ?? [];
           expect(kind, `unexpected $ref '${ref}'`).toBeDefined();
-          const target =
-            kind === "schemas" ? spec.components.schemas : spec.components.responses;
-          expect(target, `dangling $ref '${ref}'`).toHaveProperty(name as string);
+          expect(spec.components[kind!], `dangling $ref '${ref}'`).toHaveProperty(name as string);
         }
       } finally {
         await server.stop();
