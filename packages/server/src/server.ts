@@ -794,23 +794,21 @@ export class KerangkaServer {
           }
 
           const merged = { ...existing, ...accepted.values };
-          const validation = this.engine.validate(entityName, merged);
-          if (!validation.valid) {
+          const { record: changed, errors } = this.engine.checked(entityName, merged);
+          if (errors.length > 0) {
             this.sendProblem(
               res,
               422,
               "Validation Failed",
               "Updated record fails validation",
               "INPUT_INVALID",
-              validation.errors
+              errors
             );
             return;
           }
 
-          const updatedWithCompute = this.engine.compute(entityName, merged);
-
           try {
-            const updated = await this.store.update(entityName, id, updatedWithCompute, {
+            const updated = await this.store.update(entityName, id, changed, {
               tenantId,
               actor: actor?.id ? { id: actor.id } : undefined,
               expectedVersion: expectedVersion ?? versionRead(existing),
@@ -1233,12 +1231,11 @@ export class KerangkaServer {
           this.mcpRequire(this.guarded(entityName, "update", actor, existing, args.patch || {}));
 
           const merged = { ...existing, ...this.mcpAccept(entityName, args.patch || {}, actor, existing) };
-          const validation = this.engine.validate(entityName, merged);
-          if (!validation.valid) {
-            throw new RefusedError(`INPUT_INVALID: ${validation.errors.map((e) => `${e.field ?? ""} ${e.message}`.trim()).join("; ")}`);
+          const { record: changed, errors } = this.engine.checked(entityName, merged);
+          if (errors.length > 0) {
+            throw new RefusedError(`INPUT_INVALID: ${errors.map((e) => `${e.field ?? ""} ${e.message}`.trim()).join("; ")}`);
           }
-          const updatedWithCompute = this.engine.compute(entityName, merged);
-          const updated = await this.store.update<Record<string, unknown>>(entityName, id, updatedWithCompute, {
+          const updated = await this.store.update<Record<string, unknown>>(entityName, id, changed, {
             ...this.writtenBy(actor),
             expectedVersion: versionRead(existing),
           });

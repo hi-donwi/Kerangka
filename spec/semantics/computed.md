@@ -56,7 +56,7 @@ All `compute` expressions must be **pure functions**:
    - An expression that cannot be evaluated, such as a division by zero, gives the field no value: it is `null`, never the value the record came with.
    - A decision table that does not decide refuses the operation with the code of the table.
 3. **Recomputation Points:**
-   - Evaluated during record instantiation (after defaults are applied).
+   - Evaluated during record instantiation (after defaults are applied), and after the change of an update, in both cases before validating rules and invariants.
    - Re-evaluated in step 6 of action execution (`run`), after all state mutation statements have executed on the working copy, immediately prior to validating rules and invariants.
 4. **Persistence and Projections:**
    - Storage adapters (PostgreSQL, SQLite) may persist computed values as standard columns or virtual generated columns.

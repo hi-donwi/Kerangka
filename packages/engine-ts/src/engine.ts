@@ -1310,6 +1310,36 @@ export class Engine {
     };
   }
 
+  /**
+   * A record as it will be stored, with its computed fields, and what is wrong with it. A rule reads
+   * those fields too, so it is asked after they are computed: before that they are absent, or those
+   * of the record before the change.
+   *
+   * @param options.unnamed The key, where it was made for the record and so does not count as given.
+   */
+  checked(
+    entityName: string,
+    record: Record<string, unknown>,
+    options: { now?: string | Date; unnamed?: string } = {}
+  ): { record: Record<string, unknown>; errors: ValidationErrorItem[] } {
+    const { now, unnamed } = options;
+    const given = (from: Record<string, unknown>) =>
+      unnamed === undefined ? from : Object.fromEntries(Object.entries(from).filter(([name]) => name !== unnamed));
+    try {
+      const computed = this.exactlyComputed(entityName, record, now);
+      return { record: withoutDecimals(computed), errors: this.validate(entityName, given(computed), now).errors };
+    } catch (err) {
+      if (!(err instanceof DecisionError)) throw err;
+      // A table does not decide about a value that is wrong or missing, which is then what to report.
+      const fields = this.ir.entities?.[entityName]?.fields ?? {};
+      const own = Object.fromEntries(Object.entries(fields).filter(([, field]) => !(field as { compute?: unknown }).compute));
+      const errors: ValidationErrorItem[] = [];
+      this.validateFields(own, this.exactRecord(entityName, given(record)), "", errors, 0, now);
+      if (errors.length === 0) throw err;
+      return { record, errors };
+    }
+  }
+
   // ---------------------------------------------------------------------------
   // Gating & Discovery: can and available
   // ---------------------------------------------------------------------------
@@ -2235,13 +2265,12 @@ export class Engine {
     }
 
     // A key the model requires is the caller's to name: the host's does not stand in for it.
-    const { [key]: _made, ...unnamed } = record;
-    const validation = this.validate(entityName, named ? record : unnamed, now);
-    if (!validation.valid) {
+    const checked = this.checked(entityName, record, { now, ...(named ? {} : { unnamed: key }) });
+    if (checked.errors.length > 0) {
       const reason = "Record fails validation against entity rules and constraints";
-      return { ok: false, code: "INPUT_INVALID", reason, errors: validation.errors };
+      return { ok: false, code: "INPUT_INVALID", reason, errors: checked.errors };
     }
-    return { ok: true, record: this.compute(entityName, record, now), events, effects };
+    return { ok: true, record: checked.record, events, effects };
   }
 
   /**
