@@ -18,8 +18,11 @@ export interface LockedPackage {
   templates?: string[];
 }
 
+/** Version 1 held a hash that did not cover the types, traits and templates of a package. */
+export const LOCKFILE_VERSION = 2;
+
 export interface KerangkaLockfile {
-  lockfileVersion: 1;
+  lockfileVersion: number;
   packages: Record<string, LockedPackage>;
 }
 
@@ -40,7 +43,7 @@ export function generateLockfile(resolution: PackageResolutionResult): KerangkaL
   }
 
   return {
-    lockfileVersion: 1,
+    lockfileVersion: LOCKFILE_VERSION,
     packages,
   };
 }
@@ -50,16 +53,12 @@ export function writeLockfile(filePath: string, lockfile: KerangkaLockfile): voi
   fs.writeFileSync(filePath, content, "utf8");
 }
 
+/** The lockfile, or undefined when there is none. One that cannot be read is an error, as it guards nothing. */
 export function readLockfile(filePath: string): KerangkaLockfile | undefined {
   if (!fs.existsSync(filePath)) {
     return undefined;
   }
-  try {
-    const raw = fs.readFileSync(filePath, "utf8");
-    return JSON.parse(raw) as KerangkaLockfile;
-  } catch {
-    return undefined;
-  }
+  return JSON.parse(fs.readFileSync(filePath, "utf8")) as KerangkaLockfile;
 }
 
 export function verifyLockfile(
@@ -68,14 +67,15 @@ export function verifyLockfile(
 ): { valid: boolean; diagnostics: CompilerDiagnostic[] } {
   const diagnostics: CompilerDiagnostic[] = [];
 
-  if (lockfile.lockfileVersion !== 1) {
+  if (lockfile?.lockfileVersion !== LOCKFILE_VERSION || typeof lockfile.packages !== "object" || lockfile.packages === null) {
     diagnostics.push({
       severity: "error",
       code: "LOCKFILE_VERSION_MISMATCH",
-      message: `Unsupported lockfileVersion ${lockfile.lockfileVersion}. Expected 1.`,
+      message: `kerangka.lock has lockfileVersion ${lockfile?.lockfileVersion}, and ${LOCKFILE_VERSION} is expected.`,
       path: "/lockfileVersion",
-      hint: "Regenerate kerangka.lock using 'kerangka pkg lock'.",
+      hint: "Write it again with 'kerangka pkg lock'.",
     });
+    return { valid: false, diagnostics };
   }
 
   for (const [name, resolvedPkg] of Object.entries(resolution.packages)) {
@@ -101,13 +101,15 @@ export function verifyLockfile(
       });
     }
 
-    if (locked.integrity && locked.integrity !== resolvedPkg.integrity) {
+    if (locked.integrity !== resolvedPkg.integrity) {
       diagnostics.push({
         severity: "error",
         code: "LOCKFILE_INTEGRITY_MISMATCH",
         message: `Package '${name}' integrity hash mismatch. Expected ${locked.integrity}, computed ${resolvedPkg.integrity}`,
         path: `/packages/${name}/integrity`,
-        hint: "Package contents have changed. Verify authenticity or regenerate lockfile.",
+        hint: resolvedPkg.source.startsWith("builtin:")
+          ? "The package comes with Kerangka, so an upgrade can change it. Review the change, then run 'kerangka pkg lock'."
+          : "The package has changed since it was locked. If you trust the change, run 'kerangka pkg lock'.",
       });
     }
   }

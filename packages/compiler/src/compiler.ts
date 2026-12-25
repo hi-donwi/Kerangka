@@ -10,7 +10,7 @@ import { compileExpression, ExprNode } from "@kerangka/k1";
 import { parse as parseYaml } from "yaml";
 import { offsetToPosition, pointer, SourceLocator, suggestion } from "./diagnostics.js";
 import { validateModelStructure, validateTraitStructure } from "./meta-schema.js";
-import { LOCKFILE_NAME, PackageResolver, readLockfile, verifyLockfile } from "./packages/index.js";
+import { KerangkaLockfile, LOCKFILE_NAME, PackageResolver, readLockfile, verifyLockfile } from "./packages/index.js";
 import { normalizeField } from "./shorthand.js";
 import { expandDocumentTemplates } from "./templates.js";
 import { conditionProblem, lowerReadFilter } from "./read-filter.js";
@@ -158,13 +158,25 @@ export class Compiler {
 
     // Verify kerangka.lock if present or requested
     const lockfilePath = path.join(basePath, LOCKFILE_NAME);
-    const lockfile = readLockfile(lockfilePath);
-    if (lockfile) {
+    let lockfile: KerangkaLockfile | undefined;
+    let unreadable = false;
+    try {
+      lockfile = readLockfile(lockfilePath);
+    } catch (error) {
+      unreadable = true;
+      this.addError(
+        "LOCKFILE_INVALID",
+        `'${LOCKFILE_NAME}' cannot be read: ${(error as Error).message}`,
+        "",
+        "Restore it, or write it again with 'kerangka pkg lock'."
+      );
+    }
+    if (lockfile !== undefined) {
       const lockVerification = verifyLockfile(lockfile, pkgResolution);
       for (const diag of lockVerification.diagnostics) {
         this.addError(diag.code, diag.message, diag.path, diag.hint);
       }
-    } else if (this.options.checkLockfile) {
+    } else if (this.options.checkLockfile && !unreadable) {
       this.addError(
         "LOCKFILE_MISSING",
         `Missing '${LOCKFILE_NAME}' lockfile in '${basePath}'`,

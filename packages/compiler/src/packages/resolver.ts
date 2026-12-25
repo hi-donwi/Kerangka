@@ -42,8 +42,13 @@ export interface PackageResolutionResult {
   presets: Record<string, StdLintPreset>;
 }
 
+/** A hash of everything a package holds. The order in which its keys are written does not count. */
 export function computePackageIntegrity(manifest: StdPackageManifest): string {
-  const serialized = JSON.stringify(manifest, Object.keys(manifest).sort());
+  const serialized = JSON.stringify(manifest, (_key, value: unknown) =>
+    value !== null && typeof value === "object" && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : value
+  );
   const hash = createHash("sha256").update(serialized).digest("hex");
   return `sha256-${hash}`;
 }
