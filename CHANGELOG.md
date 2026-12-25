@@ -18,8 +18,22 @@ All notable changes to this project are documented here. The format follows
   the same operation, the model is refused. `"exclude": ["permissions.delete"]` leaves out the one of the trait.
 - A file in the `aggregates` folder of a context may declare the `events` of its aggregate.
 
+- `verify` warns of what a model with roles leaves open to every caller: an operation that `permissions` does not
+  mention, and an action or a transition without `roles` (`PERMISSION_OPERATION_OPEN`). A read filter or a guard that
+  looks at the actor counts as an answer. A model without roles is not asked.
+- The JSON Schema of a model describes `permissions`, so an editor completes the operations.
+
 ### Changed
 
+- **`permissions` takes `create`, `read`, `update` and `delete`, and nothing else.** A misspelled operation, or the name
+  of an action or a transition, was accepted and had no effect: the operation it was meant to close stayed open. An
+  action and a transition name their `roles` themselves.
+- The condition of a permission is checked when the model is compiled. One that cannot be read granted nothing at run
+  time; one that names a field that is not there could let everyone through, as `ownr != actor.id` did.
+- `verify` fails when a permission or an action names a role that `roles` does not list, as it did for a transition
+  (`PERMISSION_UNKNOWN_ROLE`). `system` needs no entry, for the host is `system` when it runs a timer.
+- The examples and the `dashboard` starter say who may do what. `kerangka serve` on one of them answers 403 to a caller
+  without a role.
 - **What nothing reads is refused in a trait and in a context as well,** as it was in the document: an unknown key, a
   value of the wrong form, a rule without a check, a name in `defaults` or `exclude` that means nothing. `"traits":
   "owned"` is refused too, for it used no trait; write a list. Such a model compiled before, without the part in

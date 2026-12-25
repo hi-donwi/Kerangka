@@ -12,7 +12,6 @@ const model = (decisions?: unknown, rules?: unknown) =>
     JSON.stringify({
       kerangka: "0.1",
       app: "rates",
-      roles: ["admin"],
       entities: {
         Invoice: {
           fields: { issuedOn: "date!", tier: "string!", amount: "decimal(12,2)!" },

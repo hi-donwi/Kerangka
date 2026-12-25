@@ -1791,7 +1791,7 @@ complex.
 | Area | Finds |
 |---|---|
 | Workflows | Unreachable states; dead-end states that are not final; transitions no role can run |
-| Permissions | Actions no role can execute; roles that can do nothing |
+| Permissions | Actions no role can execute; roles that can do nothing or that `roles` does not list; operations open to everyone in a model with roles |
 | Rules and guards | Conditions that are always true or never true, where constant folding and range analysis can prove it |
 | Decision tables | Gaps and overlapping rows |
 | Events | Events nobody consumes; policies listening for events nobody emits |

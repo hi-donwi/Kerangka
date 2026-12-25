@@ -28,6 +28,13 @@
         }
       ],
 
+      "permissions": {
+        "create": ["inventory-manager"],
+        "read": ["warehouse-staff", "inventory-manager", "system"],
+        "update": ["inventory-manager"],
+        "delete": ["inventory-manager"]
+      },
+
       "actions": {
         "restock": {
           "roles": ["warehouse-staff", "inventory-manager"],

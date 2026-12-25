@@ -181,8 +181,9 @@ describe("the policies of a model", () => {
     const server = await start(compile(fs.readFileSync(file, "utf8"), { sourcePath: file }));
     const customerId = "0b9b7e0e-6b1a-4c39-9d5e-0a8f0c1c2d3e";
     const order = { orderNumber: "ORD-1", customerId, lines: [{ sku: "tea", qty: 2, price: "100.50" }] };
-    expect((await post(server, "/api/order", order)).status).toBe(201);
-    expect((await post(server, "/api/order/ORD-1/actions/place")).status).toBe(200);
+    const customer = { "x-actor-roles": "customer" };
+    expect((await post(server, "/api/order", order, customer)).status).toBe(201);
+    expect((await post(server, "/api/order/ORD-1/actions/place", {}, customer)).status).toBe(200);
     expect(await settle(server)).toBe(2);
     expect(await all(server.store, "Invoice")).toEqual([
       expect.objectContaining({ invoiceNumber: "INV-ORD-1", orderId: "ORD-1", customerId, status: "issued", createdBy: "system" }),

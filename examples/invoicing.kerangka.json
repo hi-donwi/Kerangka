@@ -17,6 +17,24 @@
         "email": "email!",
         "creditLimit": "decimal(12,2) >= 0 = 0",
         "tier": "string = \"standard\""
+      },
+      "permissions": {
+        "read": [
+          "admin",
+          "billing",
+          "viewer"
+        ],
+        "create": [
+          "admin",
+          "billing"
+        ],
+        "update": [
+          "admin",
+          "billing"
+        ],
+        "delete": [
+          "admin"
+        ]
       }
     },
     "Invoice": {

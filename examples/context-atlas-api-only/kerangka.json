@@ -11,6 +11,12 @@
         "status": "enum(draft, submitted) = draft",
         "lastComment": "string"
       },
+      "permissions": {
+        "create": ["requester"],
+        "read": ["requester"],
+        "update": ["requester"],
+        "delete": ["requester"]
+      },
       "actions": {
         "submit": {
           "roles": ["requester"],
