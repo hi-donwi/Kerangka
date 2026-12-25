@@ -6,8 +6,8 @@ Kerangka takes security seriously across its specification, compiler, and langua
 
 | Version | Supported |
 |---|---|
-| 0.3.x | Yes |
-| < 0.3 | No |
+| 0.8.x | Yes |
+| < 0.8 | No |
 
 ## Reporting a Vulnerability
 
@@ -33,4 +33,4 @@ Kerangka is designed under the assumption that **every `.kerangka.json` document
 3. **Tenant Isolation:** Multi-tenant documents automatically push tenant filters to storage adapters. Cross-tenant cache keys and queries are blocked by construction.
 4. **SSRF Protection in Connectors:** The HTTP connector blocks private network ranges (RFC 1918, link-local, loopback) by default, requiring explicit host allowlists.
 5. **Secret Protection:** Secrets are never written to documents. They are referenced via `${secret:KEY}` and injected by host adapters at runtime.
-6. **Personal Data Masking:** Fields declared with `"personal": true` are masked in logs, traces, and error messages to prevent accidental privacy leakage.
+6. **Personal Data:** A model has no mark for personal data yet, so masking it in logs is up to the host.

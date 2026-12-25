@@ -27,7 +27,7 @@ npm run examples:verify
 node scripts/verify-samples.mjs
 node scripts/generate-samples.mjs
 
-# 3. Docs site (Node.js >=22.22.0)
+# 3. Docs site (Node.js >=22.23.4)
 cd docs-site
 npm ci
 npm run audit:security
@@ -110,9 +110,9 @@ The candidates of v0.3.0, v0.3.1, v0.4.0, v0.5.0, v0.5.1, v0.6.0, v0.7.0 and v0.
 | Item | Value |
 |---|---|
 | Release version | 0.8.1 |
-| Release commit | the commit of tag `v0.8.1`; C3 review pending |
-| CI run id | to be recorded with the publication |
-| Security audit | 2026-12-24: no finding in the root, the docs site or the kitchen sink |
+| Release commit | tag `v0.8.1` (`e27a0a6`) and the corrections of the docs review |
+| CI run id | `51688667345` for the tag; that of the corrections is recorded with the publication |
+| Security audit | 2026-12-25: no finding in the root, the docs site or the kitchen sink |
 | Artifact path | `docs-site/dist/Kerangka/docs/v0.8.1/` |
 | Published site | not published; `latest` points to v0.2.0 |
 | Pages branch | current published site remains on `gh-pages` at `fe63a6b` |

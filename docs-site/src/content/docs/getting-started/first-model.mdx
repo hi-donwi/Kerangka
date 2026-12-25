@@ -38,9 +38,11 @@ file before installing dependencies; requirements can change between releases.
    cd Kerangka
    npm ci
    npm run build
+   npm rebuild kerangka
    ~~~
 
-   The build creates local CLI output in ignored dist directories.
+   The build writes the CLI to ignored dist directories. npm can link the `kerangka` command only when that
+   output is there, so the last line comes after the build.
 
 2. **Check and compile a model**
 
