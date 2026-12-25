@@ -96,6 +96,11 @@ export interface KerangkaHonoOptions {
   scheduler?: SchedulerPort;
   idempotencyStore?: IdempotencyStore;
   serverUrl?: string;
+  /**
+   * The security schemes `/openapi.json` names, for a host that authenticates callers itself in
+   * `resolveContext`. The default is the actor headers.
+   */
+  securitySchemes?: Record<string, Record<string, unknown>>;
   cors?: boolean;
   screens?: ScreensProjectorLike;
   /** Resolve a verified principal for each request. A null result never falls back to headers. */
@@ -175,7 +180,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
   const idempotencyStore = options.idempotencyStore ?? new MemoryIdempotencyStore();
   const serverUrl = options.serverUrl ?? "http://localhost:3000";
 
-  const openApiSpec = generateOpenAPI(kir, { serverUrl });
+  const openApiSpec = generateOpenAPI(kir, { serverUrl, host: "hono", securitySchemes: options.securitySchemes });
   const graphqlSchema = generateGraphQL(kir);
   const mcpTools: McpToolDefinition[] = generateMcpTools(kir);
   const toolTargets = mcpToolTargets(kir);

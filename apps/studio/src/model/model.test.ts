@@ -99,13 +99,14 @@ describe("generated endpoints", () => {
       "GET /api/request/events stream",
       "GET /api/request/{id} get",
       "PUT /api/request/{id} update",
+      "PATCH /api/request/{id} update",
       "DELETE /api/request/{id} delete",
       "POST /api/request/{id}/actions/submit action",
       "POST /api/request/{id}/actions/approve action",
       "POST /api/request/{id}/actions/reject action",
     ]);
     const submit = endpoints.find((item) => item.id === "request_submit")!;
-    expect(submit).toMatchObject({ entity: "Request", operation: "submit", responses: ["200", "400", "403", "404", "422"], hasBody: false });
+    expect(submit).toMatchObject({ entity: "Request", operation: "submit", responses: ["200", "400", "403", "404", "409", "413", "422", "501"], hasBody: false });
     expect(endpoints.find((item) => item.kind === "create")!.hasBody).toBe(true);
     expect(endpoints.find((item) => item.kind === "list")!.query).toContain("limit");
     expect(groupEndpoints(endpoints)).toHaveLength(1);
@@ -163,7 +164,8 @@ describe("request pipeline", () => {
 
   it("draws a refusal only where the contract declares the response", () => {
     const get = pipeline("getRequest").steps;
-    expect(get.find((step) => step.kind === "access")!.refusal).toBeUndefined();
+    const undeclared = { ...endpoints.find((item) => item.id === "getRequest")!, responses: ["200", "404"] };
+    expect(buildPipeline(undeclared, request, "request").steps.find((step) => step.kind === "access")!.refusal).toBeUndefined();
     expect(get.find((step) => step.kind === "load")!.refusal).toEqual({ status: "404", label: "Not found" });
     expect(pipeline("updateRequest").steps.find((step) => step.kind === "access")!.detail).toEqual(["Nobody"]);
   });
@@ -233,11 +235,12 @@ describe("system map", () => {
     expect(map.apis).toEqual([
       {
         entity: "Request",
-        count: 9,
+        count: 10,
         methods: [
           { method: "GET", count: 3 },
           { method: "POST", count: 4 },
           { method: "PUT", count: 1 },
+          { method: "PATCH", count: 1 },
           { method: "DELETE", count: 1 },
         ],
         actions: ["submit", "approve", "reject"],

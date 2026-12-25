@@ -451,7 +451,7 @@ function inspect(input: SourceSnapshot): InspectionResult {
           permissions: entity.permissions,
         })),
         outputs: {
-          openapi: JSON.stringify(generateOpenAPI(kir), null, 2),
+          openapi: JSON.stringify(generateOpenAPI(kir)),
           postgres: generateDDL(kir, { dialect: "postgres" }),
           sqlite: generateDDL(kir, { dialect: "sqlite" }),
         },

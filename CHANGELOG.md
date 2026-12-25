@@ -19,6 +19,12 @@ All notable changes to this project are documented here. The format follows
 - `PATCH /api/{entity}/{id}` on the Node server, the Hono adapter and the Go server. It takes a JSON Merge Patch
   (RFC 7396): a field that is left out keeps its value, `null` removes it, an object is merged member by member and a
   list is replaced. Everything else is as for `PUT`, which does not change (ADR-0070).
+- **The OpenAPI document says the whole contract.** Each operation says which roles may call it, in words and in
+  `x-kerangka-access`, and that a condition, a read filter or a guard applies, without its text. It names the actor
+  headers as its security schemes; `securitySchemes` of the generator and of `createKerangkaHonoApp` names others.
+- It documents `Idempotency-Key`, `If-Match`, `X-Tenant-Id` and the answer headers, named queries, `PATCH`, the field
+  filters of a list, and the problem codes of each operation. Requests and answers have an example, made from the types,
+  values, defaults and bounds of the fields. What only the server writes is `readOnly`.
 
 ### Changed
 
@@ -31,6 +37,10 @@ All notable changes to this project are documented here. The format follows
 - **The Go engine writes a decimal inside a named type, such as `Money`, as a string,** as the TypeScript engine does.
 - A method that a route of an entity does not have is answered 405 with an `Allow` header. The Node server and the Hono
   adapter answered 404.
+- `/openapi.json` of a Hono app describes that app: its list answers a page, its transitions are under
+  `/transitions/`, and it has no event stream.
+- The unused `BearerAuth` scheme and the `401` answers are gone from the document: no host reads a bearer token.
+  `ProblemDetails` lists refused values in `errors`, as the hosts send them, not in `invalidParams`.
 
 ### Fixed
 
