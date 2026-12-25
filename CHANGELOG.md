@@ -12,10 +12,17 @@ All notable changes to this project are documented here. The format follows
   every engine let everyone, with or without a role: TypeScript, Go, Rust, Python and Dart, up to 0.9.0. Look for
   `"roles": []` in your models. Without `roles`, everyone may still run it.
 
+### Added
+
+- `kerangka serve` and `kerangka dev` serve named queries, `GET /api/{entity}/queries/{name}`, with the answers of the
+  Hono adapter.
+
 ### Changed
 
 - `kerangka diff` reports an action that everyone could run and that now asks for a role as breaking. It said that the
   role gained access. It reports who may run a transition as well.
+- **The Hono adapter writes the items of a named query as the Node server writes a record.** A decimal is a string at
+  its declared scale, `"12.50"`, where it was the number `12.5`.
 
 ### Fixed
 

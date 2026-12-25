@@ -39,6 +39,7 @@ import {
 } from "@kerangka/ports";
 import { CloudEvent, DecisionError, Effect, Engine, type ActorContext, type ExecutionResult, type NewRecordDecision } from "@kerangka/engine-ts";
 import {
+  answerNamedQuery,
   assertQueryFields,
   BadRequestError,
   beginIdempotent,
@@ -745,6 +746,29 @@ export class KerangkaServer {
         return;
       }
       this.handleChangeStream(req, res, entityName, tenantId, actor);
+      return;
+    }
+
+    // Named query: /api/{entity}/queries/{queryName}. A record whose id is `queries` has a path one
+    // part shorter, so it stays reachable.
+    if (parts.length === 3 && parts[1] === "queries" && method === "GET") {
+      const params: Record<string, string> = {};
+      for (const [name, value] of url.searchParams) params[name] ??= value;
+      const answer = await answerNamedQuery({
+        kir: this.kir,
+        engine: this.engine,
+        store: this.store,
+        entityName,
+        queryName: parts[2] || "",
+        params,
+        actor,
+        tenantId,
+      });
+      if (answer.ok) this.sendJson(res, 200, answer.body);
+      else {
+        const title = answer.status === 404 ? "Not Found" : answer.status === 403 ? "Forbidden" : "Unprocessable Entity";
+        this.sendProblem(res, answer.status, title, answer.detail ?? title, answer.code);
+      }
       return;
     }
 

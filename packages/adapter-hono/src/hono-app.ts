@@ -39,7 +39,6 @@ import {
 } from "@kerangka/ports";
 import { createProblemDetails, ProblemDetails } from "./problem.js";
 import {
-  applySelect,
   bothOf,
   evaluateWhereInMemory,
   fieldTypeLookup,
@@ -55,6 +54,7 @@ import {
   scopedIdempotencyKey,
 } from "./idempotency.js";
 import { buildNextCursor, decodeCursor, parseSortParam } from "./cursor.js";
+import { answerNamedQuery, listDenial } from "./named-query.js";
 import { assertQueryFields, BadRequestError, DEFAULT_MAX_BODY_BYTES, pageNumber, payloadTooLarge } from "./query-params.js";
 
 function parseWhereParam(value: string | undefined): unknown {
@@ -109,16 +109,6 @@ type KerangkaHonoEnv = { Variables: { actor: ActorContext } };
 
 /** `canOperate` asks for the record when only a condition on it could grant (PLAN.md §5.1). */
 const NEEDS_RECORD = "PERMISSION_NEEDS_RECORD";
-
-/**
- * A list cannot decide a per-record read grant without reading rows the actor may not see, and
- * filtering them after the fact would make totals and pages lie. Row-level reads are a
- * readFilter's job (ADR-0040), so a conditional read on a list is refused with that advice.
- */
-function listDenial(result: { code?: string; reason?: string }): string | undefined {
-  if (result.code !== NEEDS_RECORD) return result.reason;
-  return `${result.reason ?? "This read is conditional"}; a list cannot apply a per-record read condition, so declare it as the entity's readFilter instead`;
-}
 
 export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOptions = {}): Hono<KerangkaHonoEnv> {
   const app = new Hono<KerangkaHonoEnv>();
@@ -394,17 +384,6 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
       throw new BadRequestError("The request body must be a JSON object.", "INVALID_BODY");
     }
     return parsed as Record<string, unknown>;
-  }
-
-  function toQueryOptionsSort(
-    orderBy: Array<{ field: string; direction: "asc" | "desc" }> | undefined
-  ): Record<string, "asc" | "desc"> | undefined {
-    if (!orderBy || orderBy.length === 0) return undefined;
-    const sort: Record<string, "asc" | "desc"> = {};
-    for (const { field, direction } of orderBy) {
-      sort[field] = direction;
-    }
-    return sort;
   }
 
   /**
@@ -890,98 +869,21 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
 
   app.get("/api/:entity/queries/:queryName", async (c) => {
     const entityParam = c.req.param("entity");
-    const queryName = c.req.param("queryName");
     const entityName = resolveEntityName(entityParam);
     if (!entityName) {
       return sendProblem(c, 404, "UNKNOWN_ENTITY", `Entity '${entityParam}' does not exist`);
     }
-
-    // Query must be explicitly declared for this entity (no entity-name fallback).
-    const queryDef = kir.queries?.[queryName];
-    if (!queryDef || queryDef.from !== entityName) {
-      return sendProblem(
-        c,
-        404,
-        "NOT_FOUND",
-        `Query '${queryName}' is not defined for entity '${entityName}'`
-      );
-    }
-
-    const actor = getActorContext(c);
-    const tenantId = getTenantId(c);
-
-    const canRead = engine.canOperate(entityName, "read", actor);
-    if (!canRead.allowed) {
-      return sendProblem(c, 403, canRead.code ?? "PERMISSION_DENIED", listDenial(canRead));
-    }
-
-    try {
-      const queryParams: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(c.req.query())) {
-        if (["limit", "offset", "sort", "cursor", "tenantId"].includes(k)) continue;
-        queryParams[k] = v;
-      }
-
-      const plan = engine.queryPlan(queryName, queryParams, actor);
-      if (plan.entity !== entityName) {
-        return sendProblem(
-          c,
-          404,
-          "NOT_FOUND",
-          `Query '${queryName}' reads entity '${plan.entity}', not '${entityName}'`
-        );
-      }
-
-      // Plan paging: client limit/offset/cursor override the plan defaults.
-      const limit = pageNumber(c.req.query("limit"), "limit", plan.limit ?? 20);
-      const cursor = decodeCursor(c.req.query("cursor"));
-      const offset = pageNumber(cursor ? cursor.offset : c.req.query("offset"), "offset", plan.offset ?? 0);
-      const effectiveSort = cursor?.sort ?? parseSortParam(c.req.query("sort")) ?? toQueryOptionsSort(plan.orderBy);
-
-      // The order of the query's definition goes before the one a caller asks for.
-      assertQueryFields(engine, entityName, undefined, effectiveSort);
-      const page = await listMatching(store, kir, entityName, {
-        where: plan.where,
-        actor,
-        sort: effectiveSort,
-        orderBy: plan.orderBy,
-        tenantId,
-        limit,
-        offset,
-      });
-      const { total } = page;
-      const records = applySelect(page.items, plan.select);
-
-      const links = buildNextCursor({
-        items: records,
-        limit,
-        total,
-        offset,
-        sort: effectiveSort,
-        makeUrl: (cursorValue: string) => cursorValue,
-      });
-
-      return c.json({
-        query: queryName,
-        items: records,
-        total,
-        limit,
-        offset,
-        ...(links.next ? { nextCursor: links.next } : {}),
-      });
-    } catch (err: unknown) {
-      // Only a predicate the evaluator refused is the caller's fault. Everything else reaching
-      // this catch is an internal fault, and answering 422 sent it to the client along with
-      // `err.message` — a connection string, a path, a fragment of SQL. A dangling import in
-      // this file was reported as a bad query until `QueryEvaluationError` gave the two apart.
-      if (err instanceof QueryEvaluationError) {
-        return sendProblem(c, 422, "QUERY_INVALID", err.message);
-      }
-      if (err instanceof Error && err.name === "ReadScopeError") {
-        return sendProblem(c, 403, "PERMISSION_DENIED", err.message);
-      }
-      throw err;
-    }
+    const answer = await answerNamedQuery({
+      kir,
+      engine,
+      store,
+      entityName,
+      queryName: c.req.param("queryName"),
+      params: c.req.query(),
+      actor: getActorContext(c),
+      tenantId: getTenantId(c),
+    });
+    return answer.ok ? c.json(answer.body) : sendProblem(c, answer.status, answer.code, answer.detail);
   });
 
   // ---------------------------------------------------------------------------
