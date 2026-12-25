@@ -43,8 +43,6 @@ import { createApiPage } from "./api-page.js";
 import { createProblemDetails, ProblemDetails } from "./problem.js";
 import {
   bothOf,
-  evaluateWhereInMemory,
-  fieldTypeLookup,
   listMatching,
   QueryEvaluationError,
 } from "./query-eval.js";
@@ -58,6 +56,7 @@ import {
 } from "./idempotency.js";
 import { buildNextCursor, parseSortParam } from "./cursor.js";
 import { mergePatchWrite } from "./merge-patch.js";
+import { RecordAccess } from "./record-access.js";
 import { answerNamedQuery, listDenial } from "./named-query.js";
 import {
   assertQueryFields,
@@ -195,6 +194,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
 
   const store = options.store ?? new MemoryStore(undefined, declaredStoreRules(kir));
   const engine = options.engine ?? new Engine(kir);
+  const access = new RecordAccess(kir, engine);
   const bus = options.bus;
   const connectors = options.connectors;
   const scheduler = options.scheduler ?? new StoreScheduler(store);
@@ -655,23 +655,6 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     return `${what} '${actionName}' executed successfully on ${entityName} ${id}.\nNew State:\n${text(change.record)}`;
   }
 
-  function canReadRecord(
-    entityName: string,
-    actor: ActorContext | undefined,
-    record: Record<string, unknown>
-  ): { allowed: boolean; code?: string; reason?: string } {
-    const permitted = engine.canOperate(entityName, "read", actor, record);
-    if (!permitted.allowed) return permitted;
-    const scope = engine.authorizeRead(entityName, actor);
-    if (!scope.allowed) {
-      return { allowed: false, code: scope.code ?? "PERMISSION_DENIED", reason: scope.reason ?? "Read denied." };
-    }
-    if (scope.where && evaluateWhereInMemory([record], scope.where, actor, fieldTypeLookup(kir, entityName)).length === 0) {
-      return { allowed: false, code: "PERMISSION_DENIED", reason: `Access to '${entityName}' is denied by its read filter.` };
-    }
-    return { allowed: true };
-  }
-
   async function readableRecords(
     entityName: string,
     actor: ActorContext | undefined,
@@ -681,7 +664,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     if (!decision.allowed && decision.code !== "PERMISSION_NEEDS_RECORD") return undefined;
     if (!engine.authorizeRead(entityName, actor).allowed) return undefined;
     const found = await store.find(entityName, undefined, { tenantId });
-    return (found.items as Record<string, unknown>[]).filter((record) => canReadRecord(entityName, actor, record).allowed);
+    return (found.items as Record<string, unknown>[]).filter((record) => access.mayRead(entityName, actor, record).allowed);
   }
 
   async function computeDashboardScreen(
@@ -760,10 +743,8 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
       if (!record) {
         return sendProblem(c, 404, "NOT_FOUND", `${view.entity} with id '${id}' not found.`);
       }
-      const readCheck = canReadRecord(view.entity!, actor, record);
-      if (!readCheck.allowed) {
-        return sendProblem(c, 403, readCheck.code ?? "PERMISSION_DENIED", readCheck.reason);
-      }
+      const readCheck = access.mayRead(view.entity!, actor, record);
+      if (!readCheck.allowed) return sendProblem(c, 403, readCheck.code, readCheck.reason);
       const version = typeof record.version === "number" ? record.version : 1;
       const data = engine.encodeRecord(view.entity!, record);
       return c.json(screens.form(viewId, { id, data, version }, viewerOf(actor)));
@@ -918,7 +899,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     if (created instanceof Response) return created;
     await dispatchEvents(made.events as EngineEvent[], tenantId);
     await dispatchEffects(made.effects as EngineEffect[], String(created.id), tenantId);
-    return engine.encodeRecord(entityName, created);
+    return access.changed(entityName, getActorContext(c), created);
   }
 
   // ---------------------------------------------------------------------------
@@ -987,26 +968,9 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
       return sendProblem(c, 404, "NOT_FOUND", `${entityName} with id '${id}' not found`);
     }
 
-    if (canRead.code === NEEDS_RECORD) {
-      const decided = engine.canOperate(entityName, "read", actor, item);
-      if (!decided.allowed) {
-        return sendProblem(c, 403, decided.code ?? "PERMISSION_DENIED", decided.reason);
-      }
-    }
-
-    // 4. Verify against readScope.where (ADR-0040 §4)
-    if (readScope.where) {
-      const allowed = evaluateWhereInMemory([item], readScope.where, actor, fieldTypeLookup(kir, entityName));
-      if (allowed.length === 0) {
-        return sendProblem(
-          c,
-          403,
-          "PERMISSION_DENIED",
-          `Access to '${entityName}' is denied by read filter`
-        );
-      }
-    }
-
+    // 4. Its conditions and the read filter are about the record (ADR-0040 §4)
+    const decided = access.mayRead(entityName, actor, item);
+    if (!decided.allowed) return sendProblem(c, 403, decided.code, decided.reason);
     return engine.encodeRecord(entityName, item);
   }
 
@@ -1073,7 +1037,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
           ...writtenBy(c),
           expectedVersion: expectedVersion ?? versionRead(existing),
         });
-        return engine.encodeRecord(entityName, updated);
+        return access.changed(entityName, actor, updated);
       } catch (err: unknown) {
         // The version the caller named is not the record's, and reading it again changes nothing.
         if (err instanceof VersionConflictError && expectedVersion !== undefined) {
@@ -1235,7 +1199,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
 
   /**
    * Runs an action or a transition on the record as it is, stores what it makes of it, and sends
-   * what it promised.
+   * what it promised. Returns what the answer to this caller holds of it.
    */
   async function changeRecord(
     c: Context<KerangkaHonoEnv>,
@@ -1244,7 +1208,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     kind: "action" | "transition",
     name: string,
     input: Record<string, unknown>
-  ): Promise<{ record: Record<string, unknown>; result: ExecutionResult } | Response> {
+  ): Promise<Pick<ExecutionResult, "trace"> & { record: Record<string, unknown>; events?: unknown } | Response> {
     const tenantId = getTenantId(c);
     const actor = getActorContext(c);
 
@@ -1298,7 +1262,12 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
 
     await dispatchEvents(change.result.events as EngineEvent[] | undefined, tenantId);
     await dispatchEffects(change.result.effects as EngineEffect[] | undefined, id, tenantId);
-    return { result: change.result, record: engine.encodeRecord(entityName, change.record) };
+    const { record, result } = change;
+    return {
+      record: access.changed(entityName, actor, record),
+      trace: result.trace,
+      events: access.emitted(entityName, actor, record, result.events),
+    };
   }
 
   /** Answers a request for an action or a transition, once for each `Idempotency-Key`. */
@@ -1313,8 +1282,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
       const input = kind === "action" ? await readJsonBody(c) : {};
       const change = await changeRecord(c, entityName, id, kind, name, input);
       if (change instanceof Response) return change;
-      const { record, result } = change;
-      return { status: 200, body: { ok: true, record, trace: result.trace, events: result.events } };
+      return { status: 200, body: { ok: true, ...change } };
     });
   }
 

@@ -174,6 +174,30 @@ describe("the other way round", () => {
     expect(paths["/api/customer"].post.security).toBeUndefined();
     // The text of a condition or a guard is for no one who only has the document.
     expect(JSON.stringify(paths)).not.toMatch(/state == 'draft'|total > 0/);
+  });
+
+  it("says where a change may be answered with the key alone", () => {
+    const { paths } = generateOpenAPI(kir) as any;
+    const answer = (path: string, method: string, status = "200") => paths[path][method].responses[status].content["application/json"].schema;
+    const whole = { $ref: "#/components/schemas/Order" };
+    const key = { type: "object", required: ["id"], additionalProperties: false };
+
+    // A clerk reads drafts only, and `pay` is open to a caller who reads nothing.
+    expect(answer("/api/order", "post", "201")).toMatchObject({ anyOf: [whole, key] });
+    expect(answer("/api/order/{id}", "put")).toMatchObject({ anyOf: [whole, key] });
+    const paid = answer("/api/order/{id}/actions/pay", "post").properties;
+    expect(paid.record).toMatchObject({ anyOf: [whole, key] });
+    expect(paid.events.items.required).not.toContain("data");
+
+    expect(answer("/api/order/{id}", "get")).toEqual(whole);
+    // Nobody runs `retire`, and everyone reads a customer.
+    const retired = answer("/api/order/{id}/actions/retire", "post").properties;
+    expect(retired.record).toMatchObject(whole);
+    expect(retired.events.items.required).toContain("data");
+    expect(answer("/api/customer", "post", "201")).toEqual({ $ref: "#/components/schemas/Customer" });
+  });
+
+  it("names the security schemes that it is given", () => {
     const named = generateOpenAPI(kir, { securitySchemes: { Session: { type: "apiKey", in: "cookie", name: "s" } } }) as any;
     expect(named.paths["/api/order"].post.security).toEqual([{ Session: [] }]);
     expect(Object.keys(named.components.securitySchemes)).toEqual(["Session"]);

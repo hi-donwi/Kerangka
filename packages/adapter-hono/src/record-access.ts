@@ -1,0 +1,55 @@
+/**
+ * What a caller may see of a record, shared by the Hono adapter and the Node server (ADR-0073).
+ * License: Apache-2.0
+ */
+
+import type { KIRDocument } from "@kerangka/compiler";
+import type { ActorContext, CloudEvent, Engine } from "@kerangka/engine-ts";
+import { evaluateWhereInMemory, fieldTypeLookup } from "./query-eval.js";
+
+type RecordData = Record<string, unknown>;
+
+export type ReadDecision = { allowed: true } | { allowed: false; code: string; reason: string };
+
+export class RecordAccess {
+  constructor(
+    private readonly kir: KIRDocument,
+    private readonly engine: Engine
+  ) {}
+
+  /** Whether the actor may read this record: its read permission, and then its read filter. */
+  mayRead(entityName: string, actor: ActorContext | undefined, record: RecordData): ReadDecision {
+    const permitted = this.engine.canOperate(entityName, "read", actor, record);
+    if (!permitted.allowed) return denied(permitted, "Permission denied.");
+    const scope = this.engine.authorizeRead(entityName, actor);
+    if (!scope.allowed) return denied(scope, "Read denied.");
+    const kept = evaluateWhereInMemory([record], scope.where, actor, fieldTypeLookup(this.kir, entityName));
+    if (kept.length > 0) return { allowed: true };
+    return { allowed: false, code: "PERMISSION_DENIED", reason: `Access to '${entityName}' is denied by its read filter.` };
+  }
+
+  /**
+   * The record as an answer to a change holds it. A caller may change what it may not read, and then
+   * learns the key of the record and nothing else.
+   */
+  changed(entityName: string, actor: ActorContext | undefined, record: RecordData): RecordData {
+    if (this.mayRead(entityName, actor, record).allowed) return this.engine.encodeRecord(entityName, record);
+    const { key = "id" } = this.kir.entities[entityName]!;
+    return { [key]: record[key] ?? record.id };
+  }
+
+  /** What a change emitted, as its answer holds it. What an event carries is made of the record. */
+  emitted(
+    entityName: string,
+    actor: ActorContext | undefined,
+    record: RecordData,
+    events: readonly CloudEvent[] | undefined
+  ): Partial<CloudEvent>[] | undefined {
+    if (!events || this.mayRead(entityName, actor, record).allowed) return events as CloudEvent[] | undefined;
+    return events.map(({ data: _data, ...event }) => event);
+  }
+}
+
+function denied({ code, reason }: { code?: string; reason?: string }, unsaid: string): ReadDecision {
+  return { allowed: false, code: code ?? "PERMISSION_DENIED", reason: reason ?? unsaid };
+}

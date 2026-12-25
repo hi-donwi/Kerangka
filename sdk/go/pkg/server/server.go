@@ -157,6 +157,37 @@ func (s *Server) readable(entity string, record map[string]any, actor *engine.Ac
 	return s.engine.EvalFilter(s.doc.Entities[entity].ReadFilter, s.engine.DecodeRecord(entity, record), actor)
 }
 
+// mayRead reports whether the caller could read the record with a GET.
+func (s *Server) mayRead(entity string, record map[string]any, actor *engine.ActorContext) bool {
+	return s.engine.CanOperate(entity, "read", actor, record).Allowed &&
+		s.engine.AuthorizeRead(entity, actor).Allowed &&
+		s.readable(entity, record, actor)
+}
+
+// changed is the record as the answer to a change holds it. A caller may change what it may not
+// read, and then learns the key of the record and nothing else (ADR-0073).
+func (s *Server) changed(entity string, record map[string]any, actor *engine.ActorContext) map[string]any {
+	if s.mayRead(entity, record, actor) {
+		return s.engine.EncodeRecord(entity, record)
+	}
+	key := cmp.Or(s.doc.Entities[entity].Key, "id")
+	return map[string]any{key: record[key]}
+}
+
+// emitted is what a change emitted, as its answer holds it. What an event carries is made of the
+// record.
+func (s *Server) emitted(entity string, record map[string]any, actor *engine.ActorContext, events []map[string]any) []map[string]any {
+	if s.mayRead(entity, record, actor) {
+		return events
+	}
+	bare := make([]map[string]any, len(events))
+	for i, event := range events {
+		bare[i] = cloneMap(event)
+		delete(bare[i], "data")
+	}
+	return bare
+}
+
 func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
 	entity, actor, ok := s.open(w, r)
 	if !ok || !s.authorizeRead(w, entity, actor) {
@@ -206,7 +237,7 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, s.engine.EncodeRecord(entity, created))
+	writeJSON(w, http.StatusCreated, s.changed(entity, created, actor))
 }
 
 func (s *Server) handleUpdate(w http.ResponseWriter, r *http.Request) {
@@ -251,7 +282,7 @@ func (s *Server) update(w http.ResponseWriter, r *http.Request, write func(exist
 		return
 	}
 	if updated, ok := s.save(w, r, entity, existing, record, actor); ok {
-		writeJSON(w, http.StatusOK, s.engine.EncodeRecord(entity, updated))
+		writeJSON(w, http.StatusOK, s.changed(entity, updated, actor))
 	}
 }
 
@@ -334,8 +365,8 @@ func (s *Server) handleTransition(w http.ResponseWriter, r *http.Request) {
 	record := s.engine.KeepSystemFields(entity, result.Record, actor, time.Now(), false)
 	if updated, ok := s.save(w, r, entity, existing, record, actor); ok {
 		writeJSON(w, http.StatusOK, map[string]any{
-			"record": s.engine.EncodeRecord(entity, updated),
-			"events": result.Events,
+			"record": s.changed(entity, updated, actor),
+			"events": s.emitted(entity, updated, actor, result.Events),
 		})
 	}
 }

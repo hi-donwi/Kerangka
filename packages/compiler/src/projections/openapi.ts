@@ -6,13 +6,14 @@
  */
 
 import { embeddedTargetsOf, toJsonSchemaField, valueTypeSchemas } from "./json-schema-field.js";
-import { actionResultSchema, cloudEventSchema } from "./action-result.js";
+import { actionResultSchema, cloudEventSchema, recordAfterSchema } from "./action-result.js";
 import { createInputs } from "./create-inputs.js";
 import { withOperationalRoutes } from "./operational-openapi.js";
 import { writtenFilter } from "../access.js";
 import {
   accessSentences,
   describeAccess,
+  mayNotRead,
   permissionRequirement,
   rolesRequirement,
   type AccessDescription,
@@ -321,9 +322,10 @@ export class OpenAPIGenerator {
       }
       recordExample.version = 1;
 
-      const recordContent = (example: unknown = recordExample) => ({
-        "application/json": { schema: { $ref: `#/components/schemas/${entityName}` }, example }
-      });
+      const recordContent = (example: unknown = recordExample, keyOnly?: Schema) => {
+        const schema = { $ref: `#/components/schemas/${entityName}` };
+        return { "application/json": { schema: keyOnly ? { anyOf: [schema, keyOnly] } : schema, example } };
+      };
       const json = (schema: string, example: unknown) => ({
         "application/json": { schema: { $ref: `#/components/schemas/${schema}` }, example }
       });
@@ -357,6 +359,20 @@ export class OpenAPIGenerator {
           listing: listing && entity.readConditions === undefined,
           readFilter: writtenFilter(entity) !== undefined,
         });
+
+      /** What a caller is answered who may make this change and not read the record (ADR-0073). */
+      const keyOnlyAfter = (change: AccessDescription): Schema | undefined => {
+        const key = entity.key ?? "id";
+        return mayNotRead(change, reads(false))
+          ? {
+              type: "object",
+              description: "The key alone, for a caller who may not read the record as it then is.",
+              required: [key],
+              properties: { [key]: entityProperties[key] },
+              additionalProperties: false
+            }
+          : undefined;
+      };
 
       const pathKey = `/api/${entityName.toLowerCase()}`;
       const itemPathKey = `${pathKey}/{id}`;
@@ -449,7 +465,11 @@ export class OpenAPIGenerator {
           parameters: [idempotencyKey, ...tenantHeader],
           requestBody: { required: true, content: json(`Create${entityName}Request`, createExample) },
           success: {
-            "201": { description: `${entityName} successfully created`, headers: replayHeaders, content: recordContent() }
+            "201": {
+              description: `${entityName} successfully created`,
+              headers: replayHeaders,
+              content: recordContent(recordExample, keyOnlyAfter(writes("create")))
+            }
           },
           problems: {
             "400": badBody,
@@ -519,7 +539,7 @@ export class OpenAPIGenerator {
             "200": {
               description: `${entityName} updated`,
               headers: replayHeaders,
-              content: recordContent({ ...recordExample, ...updateExample, version: 2 })
+              content: recordContent({ ...recordExample, ...updateExample, version: 2 }, keyOnlyAfter(writes("update")))
             }
           },
           problems: {
@@ -591,18 +611,19 @@ export class OpenAPIGenerator {
         const sent = fields.some(([, field]) => field.required) ? fields.filter(([, field]) => field.required) : fields;
         const to = kind === "transition" ? entity.workflow?.transitions[name]?.to : undefined;
         const after = { ...recordExample, ...(to && stateField ? { [stateField]: to } : {}), version: 2 };
+        const keyOnly = keyOnlyAfter(access);
         const result = hono
           ? {
               type: "object",
               required: ["ok", "record", "events"],
               properties: {
                 ok: { type: "boolean" },
-                record: { $ref: `#/components/schemas/${entityName}`, description: `The ${entityName} as stored after the run.` },
-                events: { type: "array", description: "The events the run emitted, in order.", items: cloudEventSchema() },
+                record: recordAfterSchema(entityName, keyOnly),
+                events: { type: "array", description: "The events the run emitted, in order.", items: cloudEventSchema(keyOnly !== undefined) },
                 trace: { description: "How the run was decided." }
               }
             }
-          : actionResultSchema(entityName);
+          : actionResultSchema(entityName, keyOnly);
         return {
           parameters: [idParameter],
           post: operation({

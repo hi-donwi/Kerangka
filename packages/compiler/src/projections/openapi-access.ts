@@ -78,6 +78,15 @@ export function describeAccess(
   };
 }
 
+/** Whether a caller that `change` lets in may be one that `read` refuses the record (ADR-0073). */
+export function mayNotRead(change: AccessDescription, read: AccessDescription): boolean {
+  if (change.access === "none") return false;
+  if (read.readFilter) return true;
+  if (read.access === "open") return false;
+  const callers = [...(change.roles ?? []), ...(change.conditionalRoles ?? [])];
+  return change.access === "open" || !callers.every((role) => read.roles?.includes(role));
+}
+
 const names = (roles: readonly string[]): string => roles.map((role) => `\`${role}\``).join(", ");
 
 /** The same facts in plain words, for the description of the operation. */
