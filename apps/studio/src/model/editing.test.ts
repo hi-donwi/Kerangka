@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { StudioResponse } from "../../../../packages/studio-server/src/contracts.js";
+import { normalizeField } from "../../../../packages/compiler/src/shorthand.js";
 import { definitionFromForm, emptyForm, formFromDefinition, type FieldForm } from "./field-form.js";
 import { canRedo, canUndo, current, openHistory, pendingEdits, push, rebase, redo, undo, unsaved } from "./history.js";
 
@@ -51,6 +52,23 @@ describe("column editor", () => {
       ok: true,
       definition: { type: "decimal", precision: 12, scale: 2, renamedFrom: "amt" },
     });
+  });
+
+  it("keeps what a column had written that the form does not show", () => {
+    const edited = (raw: string | Record<string, unknown>, patch: Partial<FieldForm> = {}) => {
+      const loaded = formFromDefinition("note", normalizeField(raw as never));
+      return definitionFromForm({ ...loaded, description: "Seen.", ...patch }, raw);
+    };
+    const saved = (definition: Record<string, unknown>) => ({ ok: true, definition: { ...definition, description: "Seen." } });
+
+    expect(edited("decimal(12,2)! >= 0")).toEqual(saved({ type: "decimal", required: true, precision: 12, scale: 2, min: 0 }));
+    expect(edited({ type: "decimal(12,2)", renamedFrom: "amt" })).toEqual(saved({ type: "decimal", precision: 12, scale: 2, renamedFrom: "amt" }));
+    expect(edited({ type: "string", min: 3, max: 80 })).toEqual(saved({ type: "string", min: 3, max: 80 }));
+    expect(edited({ type: "json", default: { open: true } })).toEqual(saved({ type: "json", default: { open: true } }));
+    const permissions = { read: ["manager"] };
+    expect(edited({ type: "int", max: 5, permissions }, { max: "" })).toEqual(saved({ type: "int", permissions }));
+    // The precision of a number says nothing about a text.
+    expect(edited("decimal(12,2)", { type: "string" })).toEqual(saved({ type: "string" }));
   });
 
   it("round-trips a definition through the form", () => {
