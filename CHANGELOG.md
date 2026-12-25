@@ -23,6 +23,7 @@ All notable changes to this project are documented here. The format follows
   role gained access. It reports who may run a transition as well.
 - **The Hono adapter writes the items of a named query as the Node server writes a record.** A decimal is a string at
   its declared scale, `"12.50"`, where it was the number `12.5`.
+- **The Go engine writes a decimal inside a named type, such as `Money`, as a string,** as the TypeScript engine does.
 
 ### Fixed
 
