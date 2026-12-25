@@ -248,7 +248,7 @@ class TestPermissionsAndCanOperate(unittest.TestCase):
             ("create", "system", True),
             ("update", "clerk", False),
             ("update", "manager", True),
-            ("delete", "customer", True),  # It names no role.
+            ("delete", "customer", False),  # An empty list lets nobody.
             ("read", "customer", True),  # An action called "read" is not the reading of records.
         ):
             with self.subTest(operation=operation, role=role):
@@ -256,6 +256,16 @@ class TestPermissionsAndCanOperate(unittest.TestCase):
                 self.assertEqual(got.allowed, allowed)
                 self.assertEqual(got.code == "PERMISSION_DENIED", not allowed)
         self.assertFalse(engine.can_operate("Invoice", "create").allowed)
+
+    def test_an_empty_list_of_roles_lets_nobody_run_a_transition(self):
+        transitions = {
+            "open": {"from": "draft", "to": "sent"},
+            "closed": {"from": "draft", "to": "sent", "roles": []},
+        }
+        engine = ReferenceEngine({"entities": {"Invoice": {"workflow": {"field": "status", "transitions": transitions}}}})
+        self.assertTrue(engine.transition("Invoice", {"status": "draft"}, "open").ok)
+        denied = engine.transition("Invoice", {"status": "draft"}, "closed", actor={"roles": ["admin"]})
+        self.assertEqual(denied.error, "PERMISSION_DENIED")
 
 
 class TestAuthorizeReadAndReadFilter(unittest.TestCase):

@@ -158,3 +158,39 @@ describe("canvas model edits", () => {
     expect(errors.map((item) => item.code)).toEqual(["STUDIO_OPERATION_TARGET"]);
   });
 });
+
+describe("transition edits", () => {
+  const flow = JSON.stringify({
+    kerangka: "0.1",
+    app: "flow",
+    entities: {
+      Request: {
+        fields: { id: "string!", status: "string!", note: "string" },
+        workflow: {
+          field: "status",
+          states: ["open", "done"],
+          transitions: { finish: { label: "Finish", from: "open", to: "done", when: "note != null", do: [{ set: { note: "'ok'" } }], emit: ["Finished"] } },
+        },
+      },
+    },
+  });
+  const edit = (change: Record<string, unknown>) =>
+    run([{ op: "setTransition", entity: "Request", transition: "finish", from: ["open"], to: "done", ...change }], flow).json.entities.Request.workflow
+      .transitions.finish;
+
+  it("keeps what the form does not show", () => {
+    expect(edit({ roles: ["clerk"] })).toEqual({
+      label: "Finish",
+      from: "open",
+      to: "done",
+      do: [{ set: { note: "'ok'" } }],
+      emit: ["Finished"],
+      roles: ["clerk"],
+    });
+  });
+
+  it("tells a transition for everyone from one for nobody", () => {
+    expect(edit({})).not.toHaveProperty("roles");
+    expect(edit({ roles: [] })).toHaveProperty("roles", []);
+  });
+});

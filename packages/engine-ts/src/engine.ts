@@ -93,6 +93,15 @@ const MAX_STATEMENT_DEPTH = 8;
 /** The operations every entity has. An action of the same name is that operation, as the model wants it. */
 const BUILT_IN_WRITES: ReadonlySet<string> = new Set(["create", "update", "delete"]);
 
+/**
+ * Whether an actor may run what names these roles. Without `roles` everyone may; an empty list lets
+ * nobody, as it does in `permissions` (ADR-0044), and so does what is no list.
+ */
+function holdsRole(required: unknown, held: readonly string[] | undefined): boolean {
+  if (required === undefined || required === null) return true;
+  return Array.isArray(required) && required.some((role) => held?.includes(role) ?? false);
+}
+
 /** The statements that change the record they run on. */
 const OWN_WRITES = ["set", "append", "remove", "transition"];
 
@@ -1388,12 +1397,8 @@ export class Engine {
     const opDef = isTransition ? entity.workflow.transitions[opName] : entity.actions[opName];
 
     // Role authorization check
-    if (Array.isArray(opDef.roles) && opDef.roles.length > 0) {
-      const actorRoles = actor?.roles ?? [];
-      const hasRole = opDef.roles.some((r: string) => actorRoles.includes(r));
-      if (!hasRole) {
-        return { allowed: false, code: "PERMISSION_DENIED", reason: "Actor lacks required role" };
-      }
+    if (!holdsRole(opDef.roles, actor?.roles)) {
+      return { allowed: false, code: "PERMISSION_DENIED", reason: "Actor lacks required role" };
     }
 
     // State machine check
@@ -2474,11 +2479,11 @@ export class Engine {
     // A model that declares `create`, `update` or `delete` as an action says who may do that, by
     // whichever way it is asked for (ADR-0064).
     const required: unknown = BUILT_IN_WRITES.has(operation) ? entity.actions?.[operation]?.roles : undefined;
-    if (Array.isArray(required) && required.length > 0 && !required.some((role) => roles.includes(role))) {
+    if (!holdsRole(required, roles)) {
       return {
         allowed: false,
         code: "PERMISSION_DENIED",
-        reason: `The action '${operation}' of '${entityName}' requires one of [${required.join(", ")}]`,
+        reason: `The action '${operation}' of '${entityName}' requires one of [${[required].flat().join(", ")}]`,
       };
     }
 

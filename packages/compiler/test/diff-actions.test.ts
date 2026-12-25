@@ -64,6 +64,32 @@ describe("action changes", () => {
     expect(result.hasBreakingChanges).toBe(false);
   });
 
+  it.each([
+    ["an open action that asks for a role", undefined, ["buyer"], "breaking", "Everyone could run action 'Order.placeOrder', and now only 'buyer' may."],
+    ["an open action that is closed", undefined, [], "breaking", "Everyone could run action 'Order.placeOrder', and now nobody may."],
+    ["an action that is opened", ["buyer"], undefined, "compatible", "Everyone may now run action 'Order.placeOrder', with or without a role."],
+  ])("tells %s from one that gained or lost a role", (_name, before, after, classification, message) => {
+    const changes = diff(model(place({ roles: before })), model(place({ roles: after }))).changes;
+
+    expect(changes.filter((c) => c.path === "entities.Order.actions.placeOrder.roles")).toMatchObject([{ classification, message }]);
+  });
+
+  it("reports who may run a transition in the same way", () => {
+    const flow = (roles?: string[]) =>
+      compile({
+        kerangka: "0.1",
+        app: "contracts",
+        entities: {
+          Order: { fields: { id: "string!", status: "string!" }, workflow: { field: "status", transitions: { send: { from: "new", to: "sent", roles } } } },
+        },
+      } as never);
+
+    expect(diff(flow(["buyer"]), flow([])).changes).toMatchObject([
+      { classification: "breaking", path: "entities.Order.workflow.transitions.send.roles", message: "Role 'buyer' lost access to transition 'Order.send'." },
+    ]);
+    expect(diff(flow(["buyer"]), flow(["buyer", "clerk"])).hasBreakingChanges).toBe(false);
+  });
+
   it("naming an undeclared role is breaking, because it denies everyone", () => {
     const open = { roles: ["admin", "auditor"], input: {} };
     const result = diff(model(place({ roles: ["admin"], input: {} }), ["admin"]), model(place(open), ["admin"]));

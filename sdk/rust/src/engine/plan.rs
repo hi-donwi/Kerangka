@@ -388,11 +388,10 @@ impl Engine {
 
     /// Whether the actor has a role of the operation and the record is in a state it starts from.
     fn permitted(&self, operation: &Operation<'_>, request: &Request<'_>) -> Result<(), Refusal> {
-        let required = &request.declared.gate().roles;
-        let has_role = operation
-            .actor
-            .is_some_and(|actor| actor.roles.iter().any(|role| required.contains(role)));
-        if !required.is_empty() && !has_role {
+        let held = operation.actor.map(|actor| actor.roles.as_slice());
+        let held = held.unwrap_or_default();
+        let required = request.declared.gate().roles.as_ref();
+        if required.is_some_and(|required| !held.iter().any(|role| required.contains(role))) {
             return Err(Refusal::new(
                 "PERMISSION_DENIED",
                 "Actor lacks required role",

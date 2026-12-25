@@ -45,7 +45,7 @@ function sampleRecord(workspace: Workspace, entity: ModelEntity | undefined, end
 export function TestPanel({ workspace, endpoint, entity }: { workspace: Workspace; endpoint: Endpoint; entity: ModelEntity | undefined }) {
   const runnable = endpoint.kind === "action" && Boolean(endpoint.operation);
   const transition = entity?.workflow?.transitions.find((item) => item.name === endpoint.operation);
-  const [role, setRole] = useState(transition?.roles[0] ?? workspace.model.roles[0] ?? "");
+  const [role, setRole] = useState(transition?.roles?.[0] ?? workspace.model.roles[0] ?? "");
   const [actorId, setActorId] = useState(() => {
     const record = sampleRecord(workspace, entity, endpoint);
     const owner = Object.entries(record).find(([key]) => /Id$/.test(key) && key !== "id");

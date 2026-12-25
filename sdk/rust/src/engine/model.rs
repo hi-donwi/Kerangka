@@ -189,7 +189,8 @@ pub(crate) struct Action {
 /// Who may run an operation, and when.
 #[derive(Debug)]
 pub(crate) struct Gate {
-    pub(crate) roles: Vec<String>,
+    /// None where the model names no roles, so everyone may. An empty list lets nobody.
+    pub(crate) roles: Option<Vec<String>>,
     pub(crate) when: Option<Guard>,
 }
 
@@ -645,7 +646,10 @@ impl Gate {
             Some(_) => Some(Guard::Source),
         };
         Ok(Gate {
-            roles: part.items("roles", |role| role.text())?,
+            roles: part
+                .get("roles")
+                .map(|_| part.items("roles", |role| role.text()))
+                .transpose()?,
             when,
         })
     }

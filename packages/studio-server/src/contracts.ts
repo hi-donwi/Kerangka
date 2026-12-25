@@ -106,7 +106,8 @@ export interface EntityInfo {
   operations: Array<{
     name: string;
     kind: "transition" | "action";
-    roles: string[];
+    /** Absent where everyone may run it. An empty list means nobody may. */
+    roles?: string[];
     from?: string[];
     to?: string;
     guarded: boolean;
@@ -286,7 +287,8 @@ export type DraftOperation =
   | { op: "setListColumns"; view: string; columns: string[] }
   /** A null `open` removes the key, so a row opens the entity's first form. */
   | { op: "setListOpen"; view: string; open: string | null }
-  | { op: "setTransition"; entity: string; transition: string; from: string[]; to: string; roles: string[]; when?: string }
+  /** Without `roles` everyone may run it, and with an empty list nobody. */
+  | { op: "setTransition"; entity: string; transition: string; from: string[]; to: string; roles?: string[]; when?: string }
   | { op: "setNavigation"; entries: NavigationEntryInput[] }
   | JourneyDraftOperation
   | UidlDraftOperation;

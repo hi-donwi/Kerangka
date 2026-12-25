@@ -177,12 +177,13 @@ function TransitionEditor({
   focus: PipelineStep["kind"];
 }) {
   const states = entity.workflow?.states ?? [];
-  const [roles, setRoles] = useState<string[]>(transition.roles);
+  const [roles, setRoles] = useState<string[]>(transition.roles ?? []);
+  const [everyone, setEveryone] = useState(transition.roles === undefined);
   const [when, setWhen] = useState(transition.when ?? "");
   const [from, setFrom] = useState<string[]>(transition.from);
   const [to, setTo] = useState(transition.to);
   const [error, setError] = useState<string | null>(null);
-  const allRoles = [...new Set([...workspace.model.roles, ...transition.roles])];
+  const allRoles = [...new Set([...workspace.model.roles, ...(transition.roles ?? [])])];
   const toggle = (list: string[], value: string, on: boolean) => (on ? [...new Set([...list, value])] : list.filter((item) => item !== value));
 
   const submit = async (event: FormEvent) => {
@@ -197,7 +198,7 @@ function TransitionEditor({
         transition: transition.name,
         from,
         to,
-        roles,
+        ...(everyone ? {} : { roles }),
         ...(when.trim() ? { when: when.trim() } : {}),
       },
     ]);
@@ -210,11 +211,15 @@ function TransitionEditor({
       </h3>
       <fieldset className={focus === "access" ? "is-focus" : ""}>
         <legend>Roles that may run it</legend>
+        <label className="check">
+          <input type="checkbox" checked={everyone} onChange={(event) => setEveryone(event.target.checked)} /> Everyone, with or without a role
+        </label>
         {allRoles.map((role) => (
           <label key={role} className="check">
-            <input type="checkbox" checked={roles.includes(role)} onChange={(event) => setRoles((list) => toggle(list, role, event.target.checked))} /> {role}
+            <input type="checkbox" disabled={everyone} checked={!everyone && roles.includes(role)} onChange={(event) => setRoles((list) => toggle(list, role, event.target.checked))} /> {role}
           </label>
         ))}
+        {!everyone && roles.length === 0 ? <p className="muted">No role is picked, so nobody may run it.</p> : null}
         <label htmlFor="transition-when">Guard</label>
         <input id="transition-when" value={when} placeholder="No guard" spellCheck={false} onChange={(event) => setWhen(event.target.value)} />
       </fieldset>

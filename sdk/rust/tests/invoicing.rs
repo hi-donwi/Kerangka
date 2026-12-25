@@ -130,8 +130,8 @@ fn the_roles_of_a_declared_action_hold() {
         ("create", "system", true),
         ("update", "clerk", false),
         ("update", "manager", true),
-        // It names no role.
-        ("delete", "customer", true),
+        // An empty list lets nobody.
+        ("delete", "customer", false),
         // An action called "read" is not the reading of records.
         ("read", "customer", true),
     ] {

@@ -179,10 +179,10 @@ function applyFormSections(
   return titlesNode ? setValue(text, titlesNode, titlesJson) : insertEntry(text, viewAgain, "sectionTitles", titlesJson);
 }
 
-function transitionJson(from: string[], to: string, roles: string[], when?: string): string {
-  const value: Record<string, unknown> = { from: from.length === 1 ? from[0] : from, to, roles };
-  if (when) value.when = when;
-  return JSON.stringify(value);
+/** A transition with its states, roles and guard replaced. What else it says, such as `do` and `emit`, stays. */
+function transitionJson(current: Record<string, unknown>, from: string[], to: string, roles?: string[], when?: string): string {
+  // `stringify` leaves out what is undefined.
+  return JSON.stringify({ ...current, from: from.length === 1 ? from[0] : from, to, roles, when: when || undefined });
 }
 
 function applyTransition(
@@ -192,7 +192,7 @@ function applyTransition(
   transition: string,
   from: string[],
   to: string,
-  roles: string[],
+  roles: string[] | undefined,
   when: string | undefined,
   diagnostics: StudioDiagnostic[],
 ): string | undefined {
@@ -222,8 +222,9 @@ function applyTransition(
     diagnostics.push({ severity: "error", code: "STUDIO_FIELD_MISSING", source: entry, path, message: `Transition refers to an unknown state: ${missingStates.join(", ")}.` });
     return undefined;
   }
-  const value = transitionJson(from, to, roles, when);
   const existing = findPath(root, ["entities", entity, "workflow", "transitions", transition]);
+  const current = existing?.kind === "object" ? (JSON.parse(source.text.slice(existing.start, existing.end)) as Record<string, unknown>) : {};
+  const value = transitionJson(current, from, to, roles, when);
   let text = source.text;
   if (existing) text = setValue(text, existing, value);
   else text = insertEntry(text, transitionsNode, transition, value);

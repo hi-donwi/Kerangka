@@ -3180,6 +3180,68 @@
       }
     },
     {
+      "id": "op-role-empty-list",
+      "description": "An action with an empty list of roles lets nobody run it",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "status": "enum(draft,open,done,cancelled) = draft",
+                "customer": "string",
+                "note": "string",
+                "qty": "int >= 0",
+                "price": "decimal(12,2)",
+                "total": "decimal(12,2)",
+                "tags": "list(string)",
+                "openedOn": "datetime",
+                "remindAt": "datetime"
+              },
+              "actions": {
+                "go": {
+                  "do": [
+                    {
+                      "set": {
+                        "qty": 1
+                      }
+                    }
+                  ],
+                  "roles": []
+                }
+              }
+            },
+            "Ticket": {
+              "fields": {
+                "id": "string",
+                "orderId": "string!",
+                "title": "string! <= 20",
+                "qty": "int >= 1"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "go",
+        "record": {
+          "id": "o-1"
+        },
+        "actor": {
+          "id": "u-1",
+          "roles": [
+            "clerk"
+          ]
+        },
+        "now": "2026-03-01T10:00:00.000Z"
+      },
+      "expect": {
+        "ok": false,
+        "error": "PERMISSION_DENIED"
+      }
+    },
+    {
       "id": "op-today-in-the-zone-of-the-application",
       "description": "`today()` is the day in the time zone of the application",
       "input": {

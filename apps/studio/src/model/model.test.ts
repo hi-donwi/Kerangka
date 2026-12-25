@@ -149,11 +149,15 @@ describe("request pipeline", () => {
     expect(steps[4]!.detail).toEqual(["status to approved"]);
   });
 
-  it("reads a transition without roles as open to any role, and one without states as never running", () => {
+  it("reads a transition without roles as open to any role, one with none as closed, and one without states as never running", () => {
     const approve = request.workflow!.transitions.find((transition) => transition.name === "approve")!;
-    const open = { ...request, workflow: { ...request.workflow!, transitions: [{ ...approve, roles: [], from: [] }] } };
-    const steps = buildPipeline(endpoints.find((item) => item.id === "request_approve")!, open, "request").steps;
+    const stepsFor = (roles?: string[]) => {
+      const entity = { ...request, workflow: { ...request.workflow!, transitions: [{ ...approve, roles, from: [] }] } };
+      return buildPipeline(endpoints.find((item) => item.id === "request_approve")!, entity, "request").steps;
+    };
+    const steps = stepsFor();
     expect(steps.find((step) => step.kind === "access")!.detail).toEqual(["Any role", "Guard: employeeId != actor.id"]);
+    expect(stepsFor([]).find((step) => step.kind === "access")!.detail).toEqual(["Nobody", "Guard: employeeId != actor.id"]);
     expect(steps.find((step) => step.kind === "validate")!.detail).toEqual(["Never: no starting state is declared"]);
   });
 

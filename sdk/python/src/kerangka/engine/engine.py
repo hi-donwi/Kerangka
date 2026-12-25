@@ -100,6 +100,17 @@ class ExecutionResult:
 BUILT_IN_WRITES = frozenset({"create", "update", "delete"})
 
 
+def _holds_role(required: Any, held: Any) -> bool:
+    """Whether an actor with these roles may run what names the required ones.
+
+    Where the model names none everyone may. An empty list lets nobody, as it does in
+    ``permissions`` (ADR-0044).
+    """
+    if required is None:
+        return True
+    return isinstance(required, list) and isinstance(held, list) and any(r in held for r in required)
+
+
 class ReferenceEngine:
     """Pure in-memory reference execution engine for Kerangka models in Python."""
 
@@ -128,7 +139,7 @@ class ReferenceEngine:
         actions = entity.get("actions")
         action = actions.get(operation) if operation in BUILT_IN_WRITES and isinstance(actions, dict) else None
         required = action.get("roles") if isinstance(action, dict) else None
-        if isinstance(required, list) and required and not any(r in roles for r in required):
+        if not _holds_role(required, roles):
             return Decision(
                 allowed=False,
                 code="PERMISSION_DENIED",
@@ -728,15 +739,12 @@ class ReferenceEngine:
             return ExecutionResult(ok=False, error="UNKNOWN_TRANSITION")
 
         # Roles check
-        allowed_roles = transition_def.get("roles", [])
-        if allowed_roles:
-            actor_roles = (actor or {}).get("roles", [])
-            if not any(r in actor_roles for r in allowed_roles):
-                return ExecutionResult(
-                    ok=False,
-                    error="PERMISSION_DENIED",
-                    message="Actor does not possess required role for this transition"
-                )
+        if not _holds_role(transition_def.get("roles"), (actor or {}).get("roles")):
+            return ExecutionResult(
+                ok=False,
+                error="PERMISSION_DENIED",
+                message="Actor does not possess required role for this transition"
+            )
 
         # State check
         status_field = workflow.get("field", "status")

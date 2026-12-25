@@ -436,7 +436,7 @@ function inspect(input: SourceSnapshot): InspectionResult {
             ...Object.entries(entity.workflow?.transitions ?? {}).map(([key, transition]) => ({
               name: key,
               kind: "transition" as const,
-              roles: transition.roles ?? [],
+              roles: transition.roles,
               from: typeof transition.from === "string" ? [transition.from] : transition.from,
               to: transition.to,
               guarded: transition.when !== undefined,
@@ -444,7 +444,7 @@ function inspect(input: SourceSnapshot): InspectionResult {
             ...Object.entries(entity.actions ?? {}).map(([key, action]) => ({
               name: key,
               kind: "action" as const,
-              roles: action.roles ?? [],
+              roles: action.roles,
               guarded: action.when !== undefined,
             })),
           ],
