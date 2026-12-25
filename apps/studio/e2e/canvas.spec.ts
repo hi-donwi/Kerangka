@@ -58,7 +58,7 @@ test("maps screens, the API, and tables from the real model", async ({ page }) =
   await expect(tab(page, "Automations")).toBeEnabled();
   const stats = page.locator(".canvas-stats");
   await expect(stats).toContainText("2 screens");
-  await expect(stats).toContainText("9 endpoints");
+  await expect(stats).toContainText("10 endpoints");
   await expect(stats).toContainText("1 table");
   await expect(page.getByTestId("map-canvas").locator(".react-flow__node")).toHaveCount(4);
   await expect(page.getByTestId("map-canvas").locator(".react-flow__edge")).toHaveCount(3);
