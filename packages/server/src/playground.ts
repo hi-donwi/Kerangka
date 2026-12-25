@@ -57,6 +57,8 @@ export interface PlaygroundInput {
   studioHost?: { address: string; writable: boolean };
   /** True when this server serves the app page at `/app`. */
   appPage?: boolean;
+  /** True when this server serves the API reference page at `/docs`. */
+  apiPage?: boolean;
 }
 
 export interface PlaygroundContext {
@@ -69,6 +71,7 @@ export interface PlaygroundContext {
   studioCommand?: string;
   studioHost?: { address: string; writable: boolean };
   appPage?: boolean;
+  apiPage?: boolean;
 }
 
 /** What `kerangka dev` prints and the page shows when the caller did not name a model file. */
@@ -213,6 +216,7 @@ export function describePlayground(kir: KIRDocument, context: PlaygroundContext)
     studioCommand: context.studioCommand ?? DEFAULT_STUDIO_COMMAND,
     studioHost: context.studioHost,
     appPage: context.appPage,
+    apiPage: context.apiPage,
   };
 }
 
@@ -547,6 +551,7 @@ export function renderPlayground(input: PlaygroundInput): string {
     : `<div class="card"><p class="empty">This model declares no entities.</p></div>`;
 
   const specs = [
+    ...(input.apiPage ? [["file", "API reference", "/docs"]] : []),
     ["file", "OpenAPI 3.1", "/openapi.json"],
     ["file", "GraphQL schema", "/schema.graphql"],
     ["cpu", "MCP tools (JSON)", "/api/mcp/tools"],

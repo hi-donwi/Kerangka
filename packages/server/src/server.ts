@@ -61,6 +61,7 @@ import {
   payloadTooLarge,
   scopedIdempotencyKey,
   type IdempotencyStore,
+  createApiPage,
 } from "@kerangka/adapter-hono";
 import { RecipeProjector, type KpiResult, type Viewer } from "@kerangka/uidl-projector";
 import { APP_CONTENT_SECURITY_POLICY, DEFAULT_APP_DIR, readAppAsset, readAppPage } from "./app-page.js";
@@ -133,6 +134,8 @@ export interface ServerOptions {
    * has a `devActor`.
    */
   appPage?: boolean;
+  /** Serve the API reference page of `/openapi.json` at `/docs` (ADR-0071). Default: true. */
+  apiPage?: boolean;
   /** Where the built app page is read from. Default: the copy shipped with this package. */
   appPageDir?: string;
   /**
@@ -360,6 +363,12 @@ export class KerangkaServer {
   /** The built app page's directory, when `ServerOptions.appPage` asked for it. */
   private readonly appDir?: string;
 
+  /** See `ServerOptions.apiPage`. */
+  private readonly apiPageEnabled: boolean;
+
+  /** The reference page of `openApiSpec`, made when first asked for. */
+  private apiPage?: { of: unknown; render: ReturnType<typeof createApiPage> };
+
   /** See `ServerOptions.studioCommand`. */
   private readonly studioCommand?: string;
 
@@ -383,6 +392,7 @@ export class KerangkaServer {
     this.studioCommand = options.studioCommand;
     this.appDir = options.appPage ? (options.appPageDir ?? DEFAULT_APP_DIR) : undefined;
     this.studioHost = options.studioHost;
+    this.apiPageEnabled = options.apiPage !== false;
     this.engine = new Engine(kir);
 
     this.schedules = new ModelSchedules(kir, this.engine, this.store, this.scheduler, (message) => this.warn(message));
@@ -504,6 +514,7 @@ export class KerangkaServer {
           console.log(`Kerangka Dev Server running at http://${this.host}:${this.port}`);
           if (this.appDir) console.log(`- App: http://${this.host}:${this.port}/app`);
           console.log(`- Playground: http://${this.host}:${this.port}/`);
+          if (this.apiPageEnabled) console.log(`- API reference: http://${this.host}:${this.port}/docs`);
           console.log(`- OpenAPI Spec: http://${this.host}:${this.port}/openapi.json`);
           console.log(`- GraphQL SDL: http://${this.host}:${this.port}/schema.graphql`);
           console.log(`- MCP Tools: http://${this.host}:${this.port}/api/mcp/tools`);
@@ -1376,6 +1387,22 @@ export class KerangkaServer {
     (server as KerangkaServer).sendHtml(res, (server as KerangkaServer).renderPlaygroundHtml());
   }
 
+  /** The served document, written out for a person. */
+  private handleApiPage({ res }: OperationalContext): void {
+    if (!this.apiPageEnabled) {
+      this.sendProblem(res, 404, "Not Found", "This server was started without the API reference page.", "NOT_FOUND");
+      return;
+    }
+    const spec = this.openApiSpec as Record<string, unknown>;
+    // Made again when the document is, as when the port becomes known.
+    if (this.apiPage?.of !== spec) this.apiPage = { of: spec, render: createApiPage(spec) };
+    const { html, contentSecurityPolicy } = this.apiPage.render();
+    res.setHeader("Content-Security-Policy", contentSecurityPolicy);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Referrer-Policy", "no-referrer");
+    this.sendHtml(res, html);
+  }
+
   /** The app page, under the model's title. */
   private async handleAppPage({ res }: OperationalContext): Promise<void> {
     const page = this.appDir ? await readAppPage(this.appDir, this.kir.meta?.title || this.kir.app) : undefined;
@@ -1865,6 +1892,7 @@ export class KerangkaServer {
         studioCommand: this.studioCommand,
         studioHost: this.studioHost,
         appPage: this.appDir !== undefined,
+        apiPage: this.apiPageEnabled,
       })
     );
   }

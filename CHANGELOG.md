@@ -51,6 +51,9 @@ All notable changes to this project are documented here. The format follows
 - A conformance suite, `access`: which records an actor may read, list, change and delete.
 - Studio shows who may do what as the model comes out, with included roles, traits and a closed model, and its forms
   have a box for everyone.
+- Both hosts serve an API reference page at `/docs`, made from `/openapi.json`: who may call each operation, its
+  parameters, schemas, examples and problem codes, and a form that sends a real request. It is one page with nothing
+  to download, and `apiPage: false` turns it off (ADR-0071).
 
 ### Changed
 

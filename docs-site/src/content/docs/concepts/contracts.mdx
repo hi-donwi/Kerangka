@@ -22,6 +22,19 @@ node scripts/generate-samples.mjs
 The output is deterministic for a given model and CLI version, so it can be compared
 against committed fixtures in CI.
 
+## Reading and trying the API
+
+A running server, and an app made with `createKerangkaHonoApp`, serve a reference page at `/docs`. It is made from
+the same document as `/openapi.json`: operations grouped by entity, who may call each, parameters, headers, schemas,
+examples and problem codes, with a search box. Each operation has a form that sends a real request from the page, with
+a `curl` command to copy. A `DELETE` asks first. The page needs no download and works offline.
+
+The fields at the top set the headers that say who is calling, such as `X-Actor-Id` and `X-Actor-Roles`. In production
+a trusted proxy or host sets those from its own authentication, and removes what a client sent.
+
+The page is on by default. Pass `apiPage: false` to `KerangkaServer` or `createKerangkaHonoApp` to leave it out. It
+says nothing that `/openapi.json` does not, so where the document is not public, protect both.
+
 ## Boundaries
 
 - The projectors are **read-only**: they never execute actions or touch storage.
