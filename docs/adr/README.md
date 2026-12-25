@@ -76,3 +76,4 @@ This directory records all significant architectural, semantic, and structural d
 | [0070](0070-patch-is-a-json-merge-patch.md) | `PATCH` Is a JSON Merge Patch | Accepted | 2026-12-25 |
 | [0071](0071-both-hosts-serve-an-api-reference-page.md) | Both Hosts Serve an API Reference Page | Accepted | 2026-12-25 |
 | [0072](0072-a-condition-for-read-filters-lists.md) | A Condition for `read` Filters Lists | Accepted | 2026-12-25 |
+| [0074](0074-a-server-answers-under-a-base-path.md) | A Server Answers Under a Base Path | Accepted | 2026-12-25 |

@@ -21,13 +21,15 @@ import {
   type ScreenView,
 } from "@kerangka/uidl";
 import mark from "../../studio/src/mark.svg";
-import { listedScreens, pathFromHash, resolveRoute, routeOf, rowFormId, screenLabel, showsWelcome, type ScreenTarget } from "./routes";
+import { listedScreens, pathFromHash, resolveRoute, rootOf, routeOf, rowFormId, screenLabel, showsWelcome, type ScreenTarget } from "./routes";
 import { DateTimeInput } from "./DateTimeInput";
 import { EmbeddedRows } from "./EmbeddedRows";
 import { kerangkaTheme } from "./theme";
 import { Welcome } from "./Welcome";
 
-const baseUrl = window.location.origin;
+/** The server's path prefix, which the page was served under (`/v1/app` gives `/v1`). */
+const root = rootOf(window.location.pathname);
+const baseUrl = `${window.location.origin}${root}`;
 const screensClient = createScreensClient({ baseUrl });
 const records = createKerangkaDataAdapter({ baseUrl });
 /** The components the screens ask the host for by name. */
@@ -61,14 +63,14 @@ export function App() {
         </a>
         {/* A model that declares navigation gets it from the screen documents themselves. */}
         {catalog && !catalog.landing ? <Nav screens={catalog.screens} current={target?.viewId} /> : null}
-        <a className="index" href="/">
+        <a className="index" href={`${root}/`}>
           Developer index
         </a>
       </header>
       <main>
         {failure ? <Notice tone="error">{failure}</Notice> : null}
         {!catalog && !failure ? <Notice>Loading</Notice> : null}
-        {catalog && welcome ? <Welcome screens={catalog.screens} /> : null}
+        {catalog && welcome ? <Welcome screens={catalog.screens} root={root} /> : null}
         {catalog && !target && !welcome ? (
           <Notice tone="error">
             {catalog.screens.length === 0 ? "This model has no screens." : `No screen answers to ${path}.`}

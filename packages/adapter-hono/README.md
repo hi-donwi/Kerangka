@@ -3,6 +3,33 @@
 `createKerangkaHonoApp(kir, options)` mounts the model's REST, MCP and UIDL screen routes.
 Authorization uses the engine's permissions and read filters; authentication belongs to the host.
 
+## A Path Prefix
+
+Use one of the two, according to who owns the server.
+
+The app is the whole server, and everything is to be under `/v1`:
+
+```ts
+const app = createKerangkaHonoApp(kir, { basePath: "/v1" });
+// serve(app) or export default app: /v1/api/invoice, /v1/openapi.json
+```
+
+It answers only under the prefix, the reference page is at `/v1/docs`, its OpenAPI document says `servers: [{ url: "/v1" }]`, and `/health` and `/livez`
+answer at the root too, where probes ask. Give `serverUrl` for a whole address; the prefix is added to it.
+
+The app is a part of yours: mount it with Hono and leave `basePath` out.
+
+```ts
+const host = new Hono().route("/v1", createKerangkaHonoApp(kir, { serverUrl: "https://api.example.com/v1" }));
+```
+
+The routes, the tenant and actor checks, the redirects and the reference page at `/v1/docs` work under the mount. Hono does not carry the app's own
+answer for a path nothing matches into the host, so an unsupported method on an entity path is answered 404 there
+instead of 405, and the OpenAPI document names the server only from `serverUrl`. `basePath` given together with the
+same mount path does not put the prefix twice; mounted anywhere else, such an app answers 404.
+
+The Go server takes a prefix from `net/http`: `mux.Handle("/v1/", http.StripPrefix("/v1", server.New(doc, store)))`.
+
 ## Verified Request Context
 
 Pass a resolver that authenticates the request and verifies the actor's current tenant membership

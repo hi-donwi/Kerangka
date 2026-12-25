@@ -59,10 +59,13 @@ export interface PlaygroundInput {
   appPage?: boolean;
   /** True when this server serves the API reference page at `/docs`. */
   apiPage?: boolean;
+  /** The prefix every link of the page starts with, such as `/v1`. */
+  basePath?: string;
 }
 
 export interface PlaygroundContext {
   baseUrl: string;
+  basePath?: string;
   screens: Array<{ id: string; kind: string }>;
   uidlDocuments: string[];
   mcpTools: Array<{ name: string; description: string }>;
@@ -185,7 +188,7 @@ export function describePlayground(kir: KIRDocument, context: PlaygroundContext)
     .filter(([, entity]) => !entity.embedded)
     .map(([name, entity]) => ({
       name,
-      path: `/api/${name.toLowerCase()}`,
+      path: `${context.basePath ?? ""}/api/${name.toLowerCase()}`,
       fieldCount: Object.keys(entity.fields ?? {}).length,
       sampleBody: requiredBody(entity.fields, kir.types),
       actions: Object.entries(entity.actions ?? {}).map(([actionName, action]) => ({
@@ -204,6 +207,7 @@ export function describePlayground(kir: KIRDocument, context: PlaygroundContext)
     description: kir.meta?.description,
     appId: kir.app,
     baseUrl: context.baseUrl,
+    basePath: context.basePath,
     modelVersion: kir.meta?.version,
     compilerVersion: kir.meta?.compilerVersion,
     roles: kir.roles ?? [],
@@ -538,6 +542,7 @@ export function renderPlayground(input: PlaygroundInput): string {
   const codeBlock = codeBlocks();
   const actionCount = input.entities.reduce((total, entity) => total + entity.actions.length, 0);
   const host = input.baseUrl.replace(/^https?:\/\//, "");
+  const root = input.basePath ?? "";
 
   const facts = [
     `<li><b>App</b><code>${esc(input.appId)}</code></li>`,
@@ -558,15 +563,16 @@ export function renderPlayground(input: PlaygroundInput): string {
     ["layout", "Screens index", "/screens"],
     ["layout", "UIDL documents index", "/uidl"],
   ]
+    .map(([iconId, label, path]) => [iconId, label, `${root}${path}`])
     .map(([iconId, label, path]) => `<li><a href="${esc(path)}">${icon(iconId ?? "file")}<span>${esc(label)}</span><span class="path">${esc(path)}</span>${icon("out")}</a></li>`)
     .join("");
 
   const screens = input.screens.length > 0
-    ? `<ul class="pill-list" style="padding:16px 18px">${input.screens.map((screen) => `<li><a href="/screens/${esc(encodeURIComponent(screen.id))}">${esc(screen.id)} <em>${esc(screen.kind)}</em></a></li>`).join("")}</ul>`
+    ? `<ul class="pill-list" style="padding:16px 18px">${input.screens.map((screen) => `<li><a href="${esc(root)}/screens/${esc(encodeURIComponent(screen.id))}">${esc(screen.id)} <em>${esc(screen.kind)}</em></a></li>`).join("")}</ul>`
     : `<p class="empty">No screens are compiled for this model.</p>`;
 
   const uidl = input.uidlDocuments.length > 0
-    ? `<ul class="pill-list" style="padding:16px 18px">${input.uidlDocuments.map((id) => `<li><a href="/uidl/${esc(encodeURIComponent(id))}">${esc(id)}</a></li>`).join("")}</ul>`
+    ? `<ul class="pill-list" style="padding:16px 18px">${input.uidlDocuments.map((id) => `<li><a href="${esc(root)}/uidl/${esc(encodeURIComponent(id))}">${esc(id)}</a></li>`).join("")}</ul>`
     : `<p class="empty">No UIDL documents are generated for this model.</p>`;
 
   return `<!DOCTYPE html>
@@ -595,7 +601,7 @@ ${sprite()}
   <section class="hero" aria-labelledby="page-title">
     <h1 id="page-title">${esc(input.title)}</h1>
     <p>${esc(input.description || "Zero-config development server for this model: REST, GraphQL, MCP and screens, compiled from one source file.")}</p>
-    ${input.appPage ? `<div class="open"><a href="/app">${icon("layout")}Open the app</a></div>` : ""}
+    ${input.appPage ? `<div class="open"><a href="${esc(root)}/app">${icon("layout")}Open the app</a></div>` : ""}
     <ul class="facts">${facts}</ul>
     <div class="stats" role="list" aria-label="Model summary">
       ${stat("database", input.entities.length, input.entities.length === 1 ? "Entity" : "Entities")}
@@ -615,7 +621,7 @@ ${sprite()}
       <div class="two">
         <section aria-labelledby="screens-title">
           <h2 class="section-title" id="screens-title">Screens <span class="count">${input.screens.length}</span></h2>
-          <div class="card views"><p class="small muted" style="margin:0;padding:14px 18px 0">Compiled per caller. Dashboards live here, not under <code>/uidl</code>.</p>${screens}</div>
+          <div class="card views"><p class="small muted" style="margin:0;padding:14px 18px 0">Compiled per caller. Dashboards live here, not under <code>${esc(root)}/uidl</code>.</p>${screens}</div>
         </section>
         <section aria-labelledby="uidl-title">
           <h2 class="section-title" id="uidl-title">UIDL documents <span class="count">${input.uidlDocuments.length}</span></h2>

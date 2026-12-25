@@ -19,6 +19,8 @@ export interface ServeOptions {
   port?: number;
   /** Default: this machine only. The server takes the actor from a header, so it needs a login in front of it. */
   host?: string;
+  /** A path prefix, such as `/v1`, that everything is served under. */
+  basePath?: string;
   quiet?: boolean;
   /** Serve JSON-RPC 2.0 over stdin/stdout instead of listening on a port. */
   stdio?: boolean;
@@ -81,6 +83,7 @@ export async function serveCommand(filePath: string, options: ServeOptions = {})
     const server = new KerangkaServer(kir, {
       port: options.port ?? 3000,
       host: options.host ?? "localhost",
+      basePath: options.basePath,
       enableSchedulerRunner: true,
       store: new MemoryStore(undefined, declaredStoreRules(kir)),
       quiet: options.quiet ?? false,

@@ -20,6 +20,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Serve everything under a path such as `/v1` or `/billing`: `--base-path` on `kerangka serve` and `kerangka dev`, and
+  `basePath` on `KerangkaServer` and `createKerangkaHonoApp`. A request outside of it is 404. `kerangka openapi
+  --base-path` and `kerangka emit openapi --base-path` say the path in the document (ADR-0074).
 - `kerangka serve` and `kerangka dev` serve named queries, `GET /api/{entity}/queries/{name}`, with the answers of the
   Hono adapter.
 - `PATCH /api/{entity}/{id}` on the Node server, the Hono adapter and the Go server. It takes a JSON Merge Patch

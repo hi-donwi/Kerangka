@@ -30,6 +30,12 @@ describe("Welcome", () => {
     expect(html).toContain('href="/openapi.json"');
   });
 
+  it("links them under the server's path prefix", () => {
+    const under = renderToStaticMarkup(<Welcome screens={[]} root="/v1" />);
+    expect(under).toContain('href="/v1/"');
+    expect(under).toContain('href="/v1/openapi.json"');
+  });
+
   it("opens the documentation in a new tab without handing over the opener", () => {
     expect(html).toMatch(/href="https:\/\/github\.com\/hi-donwi\/Kerangka#readme"[^>]*target="_blank"[^>]*rel="noreferrer noopener"/);
     expect(html).toContain("(opens in a new tab)");

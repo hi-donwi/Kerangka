@@ -111,6 +111,8 @@ OPTIONS:
   -p, --port <number>     Port for 'dev' and 'serve' (default: 3000; 0 picks a free port)
   --host <name>           Address for 'dev' and 'serve' (default: localhost). The actor comes from a
                           header, so put a login in front of an address that others can reach
+  --base-path <path>      Serve everything under a path such as /v1 ('dev', 'serve'), or say so in
+                          the 'openapi' output
   --studio                Start Studio next to the dev server ('dev' only; its launch link prints here)
   --studio-port <number>  Studio port with 'dev --studio' (default: 8080; 0 picks a free port)
   --studio-prefix <path> Studio mount prefix (default: /studio; loopback only)
@@ -161,6 +163,7 @@ async function main(): Promise<void> {
         package: { type: "string" },
         port: { type: "string", short: "p" },
         host: { type: "string" },
+        "base-path": { type: "string" },
         studio: { type: "boolean" },
         "studio-port": { type: "string" },
         "studio-prefix": { type: "string" },
@@ -351,7 +354,10 @@ async function main(): Promise<void> {
         break;
       }
       case "openapi":
-        success = openapiCommand(file!, values.output, { includeOperationalRoutes: values["include-operational-routes"] });
+        success = openapiCommand(file!, values.output, {
+          includeOperationalRoutes: values["include-operational-routes"],
+          basePath: values["base-path"],
+        });
         break;
       case "graphql":
         success = graphqlCommand(file!, values.output);
@@ -384,6 +390,7 @@ async function main(): Promise<void> {
           event: values.event,
           strict: values.strict,
           id: values.id,
+          basePath: values["base-path"],
         });
         break;
       }
@@ -408,6 +415,7 @@ async function main(): Promise<void> {
         success = await devCommand(file!, {
           port: values.port === undefined ? undefined : Number(values.port),
           host: values.host,
+          basePath: values["base-path"],
           studio: values.studio === true,
           studioPort: values["studio-port"] === undefined ? undefined : Number(values["studio-port"]),
           studioPrefix: values["studio-prefix"],
@@ -433,6 +441,7 @@ async function main(): Promise<void> {
         success = await serveCommand(file!, {
           port: values.port === undefined ? undefined : Number(values.port),
           host: values.host,
+          basePath: values["base-path"],
           stdio: values.stdio,
           session: values.session,
         });
