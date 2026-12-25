@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Engine } from "@kerangka/engine-ts";
+import { compileExpression, printExpression, type ExprNode } from "@kerangka/k1";
 import { compile, CompilerError, diffModels, verifyDocument } from "../src/index.js";
 
 /** Who may do what, as a model writes it and as an engine reads it (ADR-0069). */
@@ -50,12 +51,28 @@ describe("a role that includes others", () => {
         delete: { member: true, manager: false },
       },
     });
-    const both = "(status == 'draft') || (ownerId == actor.id)";
+    // An actor without an id owns no record, also not one without an owner.
+    const own = "ownerId == actor.id && actor.id != null";
+    const both = `status == 'draft' || ${own}`;
     expect(permissions).toEqual({
-      update: { member: "ownerId == actor.id", clerk: both, manager: both },
-      create: { member: "ownerId == actor.id", clerk: true, manager: true },
+      update: { member: own, clerk: both, manager: both },
+      create: { member: own, clerk: true, manager: true },
       delete: { member: true, manager: false, clerk: true },
     });
+  });
+
+  it("asks a guard whether the actor has what it is compared with, and leaves a negated comparison", () => {
+    const guards = (when: unknown) => {
+      const memo = memoOf({
+        actions: { sign: { when, do: [] } },
+        workflow: { field: "status", initial: "draft", transitions: { finish: { from: "draft", to: "final", when } } },
+      } as never);
+      expect(memo.workflow!.transitions.finish!.when).toEqual(memo.actions!.sign!.when);
+      return printExpression(memo.actions!.sign!.when as ExprNode);
+    };
+    expect(guards("ownerId == actor.id && status == 'draft'")).toBe("ownerId == actor.id && actor.id != null && status == 'draft'");
+    expect(guards(compileExpression("ownerId == actor.id"))).toBe("ownerId == actor.id && actor.id != null");
+    for (const kept of ["!(ownerId == actor.id)", "ownerId != actor.id", "actor.id == null", "ownerId == status"]) expect(guards(kept)).toBe(kept);
   });
 
   it("decides as written in the engine", () => {
@@ -65,6 +82,7 @@ describe("a role that includes others", () => {
     expect(may("manager", { ownerId: "x", status: "draft" })).toBe(true);
     expect(may("manager", { ownerId: "x", status: "final" })).toBe(false);
     expect(may("member", { ownerId: "x", status: "draft" })).toBe(false);
+    expect(engine.canOperate("Memo", "update", { roles: ["member"] } as never, { id: "m" }).allowed).toBe(false);
   });
 
   it("sees the navigation entries of a role that it includes", () => {
@@ -134,7 +152,7 @@ describe("a condition for `read`", () => {
   it("stays with the permission, for all roles, where a list cannot evaluate one", () => {
     const memo = { permissions: { ...every, read: { member: "ownerId == actor.id", auditor: "len(ownerId) > 3", clerk: true } } };
     const { permissions, readFilter, readConditions } = memoOf(memo);
-    expect(permissions!.read).toEqual({ member: "ownerId == actor.id", auditor: "len(ownerId) > 3", clerk: true, manager: true });
+    expect(permissions!.read).toEqual({ member: "ownerId == actor.id && actor.id != null", auditor: "len(ownerId) > 3", clerk: true, manager: true });
     expect([readFilter, readConditions]).toEqual([undefined, undefined]);
     const [warning] = verifyDocument(compile(model(memo))).warnings.filter(({ code }) => code === "PERMISSION_READ_NOT_LISTED");
     expect(warning).toMatchObject({ path: "/entities/Memo/permissions/read" });

@@ -37,17 +37,18 @@ describe("a change of permissions", () => {
 
   it("breaks where a caller gets only conditionally what they had, or under another condition", () => {
     const only = (condition: string) => model({ permissions: { ...all, update: { clerk: condition } } });
+    const own = "owner == actor.id && actor.id != null";
     expect(changes(model({ permissions: all }), only("owner == actor.id"))).toEqual([
-      "breaking update: Roles 'clerk', 'manager' may now do 'update' on 'Order' only under the condition owner == actor.id.",
+      `breaking update: Roles 'clerk', 'manager' may now do 'update' on 'Order' only under the condition ${own}.`,
     ]);
     expect(changes(only("owner == actor.id"), only("status == 'open'"))).toEqual([
-      "breaking update: Roles 'clerk', 'manager' may now do 'update' on 'Order' under another condition: status == 'open', was owner == actor.id.",
+      `breaking update: Roles 'clerk', 'manager' may now do 'update' on 'Order' under another condition: status == 'open', was ${own}.`,
     ]);
     expect(changes(only("owner == actor.id"), model({ permissions: all }))).toEqual([
       "compatible update: Roles 'clerk', 'manager' gained access to 'update' on 'Order'.",
     ]);
     expect(changes(model({ permissions: { ...all, update: [] } }), only("owner == actor.id"))).toEqual([
-      "compatible update: Roles 'clerk', 'manager' gained access to 'update' on 'Order', under the condition owner == actor.id.",
+      `compatible update: Roles 'clerk', 'manager' gained access to 'update' on 'Order', under the condition ${own}.`,
     ]);
   });
 

@@ -84,24 +84,33 @@ function readScope(grants: Record<string, unknown>, fields: object): unknown {
 }
 
 /**
- * A condition by which an attribute that the actor does not have equals nothing, as in a list. The
- * expression language has a missing value equal another: someone without a team would match every
- * record without one.
+ * A condition that does not hold because the actor lacks an attribute and the record lacks a value
+ * (ADR-0077). The expression language has a missing value equal another: someone without a team would
+ * match every record without one. A comparison under a `!` is left as it is, since it refuses there.
  */
-function withKnownActor(condition: string): string {
-  const isAttribute = (node: ExprNode): boolean => "$bind" in node && node.$bind.startsWith("actor.");
-  let changed = false;
-  const visit = (node: ExprNode): ExprNode => {
-    if (!("$expr" in node)) return node;
-    const same: ExprNode = { ...node, args: node.args.map(visit) };
-    if (node.$expr !== "==" || node.args.some((side) => "literal" in side)) return same;
-    return node.args.filter(isAttribute).reduce<ExprNode>((known, attribute) => {
-      changed = true;
-      return { $expr: "&&", args: [known, { $expr: "!=", args: [attribute, { literal: null }] }] };
-    }, same);
-  };
-  const known = visit(compileExpression(condition));
-  return changed ? printExpression(known) : condition;
+export function withKnownActor(condition: ExprNode, negated = false): ExprNode {
+  // A guard may be written as a tree, which is checked later.
+  if (!isRecord(condition) || !("$expr" in condition) || !Array.isArray(condition.args)) return condition;
+  const { $expr: operator, args } = condition;
+  const inner = args.map((argument) => withKnownActor(argument, operator === "!" || operator === "not" ? !negated : negated));
+  const same: ExprNode = inner.some((argument, i) => argument !== args[i]) ? { ...condition, args: inner } : condition;
+  if (operator !== "==" || negated || args.some((side) => isRecord(side) && "literal" in side)) return same;
+  return args
+    .filter((side) => isRecord(side) && "$bind" in side && String(side.$bind).startsWith("actor."))
+    .reduce<ExprNode>((known, attribute) => ({ $expr: "&&", args: [known, { $expr: "!=", args: [attribute, { literal: null }] }] }), same);
+}
+
+/** `withKnownActor` for a condition as text, which stays as written where nothing is added. */
+function conditionWithKnownActor(condition: string): string {
+  const written = compileExpression(condition);
+  const known = withKnownActor(written);
+  return known === written ? condition : printExpression(known);
+}
+
+/** What an operation is granted to, with each condition as `withKnownActor` has it. */
+function grantsToKnown(grants: unknown): unknown {
+  const conditions = conditionsOf(grants).map(([role, condition]) => [role, conditionWithKnownActor(condition)]);
+  return conditions.length > 0 ? { ...(grants as object), ...Object.fromEntries(conditions) } : grants;
 }
 
 /** The read filter that a model wrote: that of the IR, without what `readScope` added. */
@@ -188,6 +197,8 @@ export class AccessRules {
       written.readFilter = (entity.readFilter === undefined ? scope : ["and", entity.readFilter, scope]) as Entity["readFilter"];
       written.readConditions = Object.fromEntries(conditions);
     }
+    // The read filter has the same rule for what is in it.
+    for (const [operation, grants] of Object.entries(permissions)) permissions[operation] = grantsToKnown(grants);
     return {
       ...written,
       ...(everyone.length > 0 ? { everyone } : {}),
@@ -217,10 +228,7 @@ export class AccessRules {
         if (field.permissions === undefined) return [name, field];
         const { permissions: declared, ...rest } = field;
         const { permissions, everyone } = this.permissions(declared);
-        for (const [operation, grants] of Object.entries(permissions)) {
-          const conditions = conditionsOf(grants).map(([role, condition]) => [role, withKnownActor(condition)]);
-          if (conditions.length > 0) permissions[operation] = { ...(grants as object), ...Object.fromEntries(conditions) };
-        }
+        for (const [operation, grants] of Object.entries(permissions)) permissions[operation] = grantsToKnown(grants);
         const restricted = Object.keys(permissions).length > 0;
         return [name, { ...rest, ...(restricted ? { permissions } : {}), ...(everyone.length > 0 ? { everyone } : {}) }];
       })

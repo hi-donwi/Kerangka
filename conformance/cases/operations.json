@@ -4807,6 +4807,7 @@
         "ok": false,
         "error": "PERMISSION_DENIED"
       }
-    }
+    },
+    {"id": "action-guard-with-an-attribute-that-the-actor-lacks", "description": "The guard of an action does not hold because the actor lacks an attribute and the record lacks the value", "input": {"model": {"kerangka": "0.1", "app": "operations-test", "entities": {"Note": {"fields": {"id": "string!", "team": "string", "text": "string"}, "actions": {"clear": {"when": "team == actor.team", "do": [{"set": {"text": "''"}}]}}}}}, "entity": "Note", "operation": "clear", "record": {"id": "n-1", "text": "Hello"}, "actor": {"id": "ann", "roles": []}, "now": "2026-03-01T10:00:00.000Z"}, "expect": {"ok": false, "error": "GUARD_FAILED"}}
   ]
 }

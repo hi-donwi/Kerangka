@@ -51,11 +51,11 @@ compiler, of which there is one (ADR-0002).
 |---|---|---|---|---|---|
 | `k1-expressions` | 108 | yes | yes | no | no |
 | `validation-rules` | 81 | yes | yes | no | no |
-| `workflow-transitions` | 32 | yes | yes | partly | partly |
-| `operations` | 63 | yes | yes | no | no |
+| `workflow-transitions` | 33 | yes | yes | partly | partly |
+| `operations` | 64 | yes | yes | no | no |
 | `decision-tables` | 24 | yes | yes | yes | yes |
 | `decimal-output` | 8 | yes | yes | no | no |
-| `access` | 31 | yes | yes | partly | partly |
+| `access` | 35 | yes | yes | partly | partly |
 | `field-access` | 24 | yes | yes | yes | yes |
 | `shorthand-expansion` | 40 | yes | compiler | compiler | compiler |
 | `modules` | 6 | yes | compiler | compiler | compiler |

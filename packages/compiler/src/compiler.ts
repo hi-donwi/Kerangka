@@ -8,7 +8,7 @@
 import * as path from "node:path";
 import { compileExpression, ExprNode } from "@kerangka/k1";
 import { parse as parseYaml } from "yaml";
-import { AccessRules } from "./access.js";
+import { AccessRules, withKnownActor } from "./access.js";
 import { offsetToPosition, pointer, SourceLocator, suggestion } from "./diagnostics.js";
 import { declaredDefs, nameDefs, resolveDefs } from "./defs.js";
 import { computeOrder } from "./computed.js";
@@ -757,7 +757,7 @@ export class Compiler {
         if (actionDef.when) {
           if (typeof actionDef.when === "string") {
             try {
-              whenAst = compileExpression(actionDef.when);
+              whenAst = withKnownActor(compileExpression(actionDef.when));
             } catch (err) {
               this.addError(
                 "EXPRESSION_ERROR",
@@ -767,7 +767,7 @@ export class Compiler {
               );
             }
           } else {
-            whenAst = actionDef.when;
+            whenAst = withKnownActor(actionDef.when);
           }
         }
 
@@ -855,7 +855,7 @@ export class Compiler {
       if (trans.when) {
         if (typeof trans.when === "string") {
           try {
-            whenAst = compileExpression(trans.when);
+            whenAst = withKnownActor(compileExpression(trans.when));
           } catch (err) {
             this.addError(
               "EXPRESSION_ERROR",
@@ -865,7 +865,7 @@ export class Compiler {
             );
           }
         } else {
-          whenAst = trans.when;
+          whenAst = withKnownActor(trans.when);
         }
       }
 
