@@ -53,19 +53,19 @@ import {
   MemoryIdempotencyStore,
   scopedIdempotencyKey,
 } from "./idempotency.js";
-import { buildNextCursor, decodeCursor, parseSortParam } from "./cursor.js";
+import { buildNextCursor, parseSortParam } from "./cursor.js";
 import { mergePatchWrite } from "./merge-patch.js";
 import { answerNamedQuery, listDenial } from "./named-query.js";
-import { assertQueryFields, BadRequestError, DEFAULT_MAX_BODY_BYTES, pageNumber, payloadTooLarge } from "./query-params.js";
-
-function parseWhereParam(value: string | undefined): unknown {
-  if (!value) return undefined;
-  try {
-    return JSON.parse(value);
-  } catch {
-    return undefined;
-  }
-}
+import {
+  assertQueryFields,
+  BadRequestError,
+  DEFAULT_MAX_BODY_BYTES,
+  pageCursor,
+  pageNumber,
+  parseWhere,
+  payloadTooLarge,
+  typedFilter,
+} from "./query-params.js";
 
 /** Whom a screen is projected for: the actor's roles, which filter its navigation (ADR-0052). */
 export interface ScreenViewer {
@@ -567,7 +567,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
       const { items } = await listMatching(store, kir, entityName, {
         where: scope.where,
         actor: getActorContext(c),
-        filter,
+        filter: typedFilter(kir, entityName, filter),
         sort,
         tenantId: getTenantId(c),
         limit: pageNumber(args.limit, "limit", 50),
@@ -784,9 +784,9 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     const limit = pageNumber(c.req.query("limit"), "limit", 50);
     const sort = parseSortParam(c.req.query("sort"));
     const search = c.req.query("search")?.trim() || undefined;
-    const requestedWhere = parseWhereParam(c.req.query("where"));
+    const requestedWhere = parseWhere(c.req.query("where"));
     const combinedWhere = bothOf(readScope.where, requestedWhere);
-    const cursor = decodeCursor(c.req.query("cursor"));
+    const cursor = pageCursor(c.req.query("cursor"));
 
     // A cursor carries the offset and echoes the sort contract it was minted under.
     const offset = pageNumber(cursor ? cursor.offset : c.req.query("offset"), "offset", 0);
@@ -804,7 +804,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     const { items: records, total } = await listMatching(store, kir, entityName, {
       where: combinedWhere,
       actor,
-      filter,
+      filter: typedFilter(kir, entityName, filter),
       sort: effectiveSort,
       search,
       tenantId,

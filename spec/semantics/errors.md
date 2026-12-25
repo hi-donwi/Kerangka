@@ -99,7 +99,8 @@ The use of `defs` (see `expressions.md`, section 5) is refused with one of these
 | `DECISION_NO_MATCH` | A decision table that the operation asks matched no row |
 | `UNIQUE_VIOLATION` | More than one row matched in a decision table that allows one |
 | `DECISION_TOO_DEEP` | Decision tables ask one another more than 16 deep |
-| `INPUT_INVALID` | Action payload does not satisfy input schema |
+| `INPUT_INVALID` | Action payload does not satisfy input schema; an HTTP server also answers it for a filter, a page or a cursor that cannot be read |
+| `QUERY_INVALID` | An HTTP server cannot apply a condition: a `where` of the request (400), or that of a named query (422) |
 | `GUARD_FAILED` | Action `when` predicate evaluated to `false` or `null`, or cannot be evaluated |
 | `GUARD_UNSUPPORTED` | The engine cannot evaluate the `when` predicate, such as source text in a model that was not compiled; an HTTP server answers 501 |
 | `INVALID_STATE_TRANSITION` | Current entity state cannot transition via the requested action |

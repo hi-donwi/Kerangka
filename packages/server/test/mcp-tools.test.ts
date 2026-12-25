@@ -44,6 +44,14 @@ afterEach(async () => {
   await Promise.all(servers.splice(0).map((server) => server.stop()));
 });
 
+/** The headers that say who calls, from what a test names beside the arguments of a tool. */
+const callerOf = ({ actorId, roles, tenantId }: Record<string, unknown>): Record<string, string> => ({
+  "content-type": "application/json",
+  ...(actorId ? { "x-actor-id": String(actorId) } : {}),
+  ...(Array.isArray(roles) ? { "x-actor-roles": roles.join(",") } : {}),
+  ...(tenantId ? { "x-tenant-id": String(tenantId) } : {}),
+});
+
 const stores: Record<string, () => StorePort> = {
   memory: () => new MemoryStore(undefined, declaredStoreRules(kir)),
   SQLite: () => {
@@ -63,7 +71,7 @@ describe.each(Object.keys(stores))("the MCP tools over %s", (kind) => {
     const call = async (name: string, args: Body = {}) => {
       const response = await fetch(`${url}/api/mcp/call`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: callerOf(args),
         body: JSON.stringify({ name, arguments: args }),
       });
       const { isError = false, content } = (await response.json()) as { isError?: boolean; content: { text: string }[] };

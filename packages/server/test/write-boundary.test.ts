@@ -223,8 +223,8 @@ describe("the MCP tools of the node server", () => {
   const tool = async (name: string, args: Record<string, unknown>) => {
     const res = await fetch("http://localhost:4119/api/mcp/call", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name, arguments: { actorId: "u-1", roles: ["staff"], tenantId: "A", ...args } }),
+      headers: { "Content-Type": "application/json", "X-Actor-Id": "u-1", "X-Actor-Roles": "staff", "X-Tenant-Id": String(args.tenantId ?? "A") },
+      body: JSON.stringify({ name, arguments: args }),
     });
     return (await res.json()) as { isError?: boolean; content: Array<{ text: string }> };
   };

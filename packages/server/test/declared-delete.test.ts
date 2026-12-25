@@ -81,8 +81,7 @@ const byRoute = (request: (path: string, init: RequestInit) => Response | Promis
   };
 const byTool = (request: (path: string, init: RequestInit) => Response | Promise<Response>): Ask =>
   async (entity, id, role, tenant) => {
-    const args = { id, actorId: "ana", roles: [role], ...(tenant ? { tenantId: tenant } : {}) };
-    const body = JSON.stringify({ name: `action_${entity.toLowerCase()}_delete`, arguments: args });
+    const body = JSON.stringify({ name: `action_${entity.toLowerCase()}_delete`, arguments: { id } });
     const answer = await request("/api/mcp/call", { method: "POST", headers: headersOf(role, tenant), body });
     const { isError, content } = (await answer.json()) as { isError?: boolean; content: Array<{ text: string }> };
     return { ok: !isError, said: content[0]!.text };

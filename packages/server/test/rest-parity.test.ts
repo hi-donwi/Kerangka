@@ -176,9 +176,7 @@ describe("the values of a record", () => {
   it("are the same in the result of every tool", async () => {
     /** Calls a tool as a clerk and returns the record, or the records, that its text shows. */
     const call = async (host: Host, name: string, args: Record<string, unknown>) => {
-      // The Node server is told who calls in the arguments, the Hono adapter by the request (ADR-0047).
-      const given = host.name === "node" ? { ...args, roles: ["clerk"], actorId: "ann" } : args;
-      const answer = await host.ask("POST", "/api/mcp/call", { body: { name, arguments: given } });
+      const answer = await host.ask("POST", "/api/mcp/call", { body: { name, arguments: args } });
       const { text } = answer.body.content[0] as { text: string };
       expect([name, answer.body.isError ?? false, text]).toEqual([name, false, text]);
       return timeless(JSON.parse(text.slice(text.search(/^[[{]/m)))) as any;

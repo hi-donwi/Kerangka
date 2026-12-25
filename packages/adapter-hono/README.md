@@ -51,7 +51,7 @@ well, and its text names the code and the reason, because an assistant reads the
 the HTTP status. A request without a verified tenant that the model asks for is still a 403.
 
 Who calls is the principal of the request. `roles`, `actorId` and `tenantId` in the arguments
-name nobody here, unlike in a call to `KerangkaServer`.
+name nobody, here as in a call to `KerangkaServer`.
 
 An assistant that you connect can change and delete records, as far as the model lets the
 principal of its requests do so. Give it a principal of its own, with the roles it needs.

@@ -175,8 +175,7 @@ for (const { name, skip, open } of stores) {
       const ways: Record<string, (id: string) => Promise<boolean>> = {
         route: async (id) => (await send("DELETE", `/api/Draft/${id}`)).status < 300,
         tool: async (id) => {
-          const args = { id, actorId: "u-1", roles: ["staff"] };
-          return !(await send("POST", "/api/mcp/call", { name: "delete_draft", arguments: args })).body.isError;
+          return !(await send("POST", "/api/mcp/call", { name: "delete_draft", arguments: { id } })).body.isError;
         },
         // Of an entity that declares no action called `delete`.
         ...(surface === "node" && {
@@ -210,7 +209,7 @@ for (const { name, skip, open } of stores) {
     it("runs a tool's action as it runs the route's, with what follows from it", async () => {
       await fresh("tool");
       const call = (tool: string, args: Record<string, unknown> = {}) =>
-        send("POST", "/api/mcp/call", { name: tool, arguments: { id: "tool", actorId: "u-1", roles: ["staff"], ...args } });
+        send("POST", "/api/mcp/call", { name: tool, arguments: { id: "tool", ...args } });
       const answers = await Promise.all(Array.from({ length: 10 }, () => call("action_counter_bump", { by: 1 })));
       expect(answers.filter(({ body }) => body.isError)).toEqual([]);
       expect((await stored("tool")).qty).toBe(10);

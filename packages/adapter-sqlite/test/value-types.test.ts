@@ -39,5 +39,11 @@ describe("named types in a database", () => {
     expect(await store.get("Doc", "d1")).toMatchObject({ score: 50, open: false, total: { amount: 1, currency: "USD" } });
     const found = await store.find("Doc", { score: 50 });
     expect(found.items).toHaveLength(1);
+    // A number that stands in the text column as it was sent, and a blank, which is none.
+    database.exec("INSERT INTO doc (id, score, open) VALUES ('d2', '7', '0'), ('d3', '', '')");
+    const ids = async (filter: Record<string, unknown>) => (await store.find("Doc", filter)).items.map((doc) => doc.id);
+    expect(await ids({ score: 7 })).toEqual(["d2"]);
+    expect(await ids({ score: 0 })).toEqual([]);
+    expect((await ids({ open: false })).sort()).toEqual(["d1", "d2"]);
   });
 });

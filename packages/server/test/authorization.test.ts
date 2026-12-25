@@ -45,7 +45,11 @@ function serverAt(port: number, devActor?: { id: string; roles: string[] }) {
   const call = (method: string, path: string, roles?: string, body?: unknown, id?: string) =>
     fetch(`${base}${path}`, { method, headers: headers(roles, id), ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
   const mcp = async (name: string, args: Record<string, unknown>) => {
-    const res = await fetch(`${base}/api/mcp/call`, { method: "POST", headers: headers(), body: JSON.stringify({ name, arguments: args }) });
+    const res = await fetch(`${base}/api/mcp/call`, {
+      method: "POST",
+      headers: headers((args.roles as string[] | undefined)?.join(","), args.actorId as string | undefined),
+      body: JSON.stringify({ name, arguments: args }),
+    });
     return (await res.json()) as { isError?: boolean; content: Array<{ text: string }> };
   };
   return { server, call, mcp };
@@ -101,7 +105,7 @@ describe("a deployed server (no devActor)", () => {
     }
   });
 
-  it("authorizes MCP tools with the actor their arguments name, and nothing by default", async () => {
+  it("authorizes MCP tools with the actor of the request, and nothing by default", async () => {
     expect((await mcp("list_note", { actorId: "u-1", roles: [] })).content[0]!.text).not.toContain("n-2");
     expect((await mcp("get_note", { id: "n-2", actorId: "u-1", roles: [] })).isError).toBe(true);
     expect((await mcp("create_invoice", { id: "m-1", number: "m-1", roles: ["viewer"] })).isError).toBe(true);

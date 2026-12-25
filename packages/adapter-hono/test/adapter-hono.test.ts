@@ -416,9 +416,8 @@ describe("Hono HTTP Adapter (@kerangka/adapter-hono)", () => {
   it("rejects malformed cursors with a problem details response", async () => {
     const app = createKerangkaHonoApp(kir);
     const res = await app.request("/api/todo?cursor=!!!not-base64!!!");
-    expect(res.status).toBe(200);
-    const json = await res.json();
-    expect(json.items).toEqual([]);
+    expect(res.status).toBe(400);
+    expect((await res.json()).code).toBe("INPUT_INVALID");
   });
 
 
