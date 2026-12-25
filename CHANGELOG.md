@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Security
 
+- **An action called `create`, `update` or `delete` asks `permissions` by whichever way it is run.** Run by its name,
+  over a route, a tool, a policy or a job, it asked only for its own `roles`, so a caller that `permissions` refused
+  could still create, change or delete through it: the TypeScript and Rust engines, up to 0.9.0 (ADR-0064). Such a
+  caller is now answered `PERMISSION_DENIED`, also for a `delete` that only marks its record, and `kerangka access`
+  shows it. Check in each model with such an action that `permissions` names every role that has to run it, `system`
+  for a policy or a schedule.
 - **An empty `roles` lets nobody run an action or a transition.** `kerangka verify` says that nobody can run it, and
   every engine let everyone, with or without a role: TypeScript, Go, Rust, Python and Dart, up to 0.9.0. Look for
   `"roles": []` in your models. Without `roles`, everyone may still run it.

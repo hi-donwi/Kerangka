@@ -1217,10 +1217,6 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
       if (!existing) return sendProblem(c, 404, "NOT_FOUND", `${entityName} with id '${id}' not found`);
 
       const deletes = kind === "action" && engine.deletesRecord(entityName, name);
-      if (deletes) {
-        const permitted = engine.canOperate(entityName, "delete", actor, existing);
-        if (!permitted.allowed) return sendProblem(c, 403, permitted.code ?? "PERMISSION_DENIED", permitted.reason);
-      }
 
       // Permission and guard check
       const can = engine.can(entityName, name, existing, input, actor);

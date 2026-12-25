@@ -1402,6 +1402,12 @@ export class Engine {
       return { allowed: false, code: "PERMISSION_DENIED", reason: "Actor lacks required role" };
     }
 
+    // An action with the name of an operation is that operation, so `permissions` say too (ADR-0064).
+    if (!isTransition && BUILT_IN_WRITES.has(opName)) {
+      const permitted = this.canOperate(entityName, opName, actor, record);
+      if (!permitted.allowed) return permitted;
+    }
+
     // State machine check
     if (isTransition) {
       const statusField = entity.workflow.field ?? "status";
@@ -2228,8 +2234,8 @@ export class Engine {
   /**
    * Whether a host deletes the record after a run of this action, and stores no change of it.
    *
-   * An action called `delete` is the delete of its entity (ADR-0064), so ask `canOperate` too before
-   * you run it. One that changes the record itself is the model's own way to retire a record, such as
+   * An action called `delete` is the delete of its entity (ADR-0064): `can` and `run` hold it to
+   * `permissions.delete`. One that changes the record itself is the model's own way to retire a record, such as
    * a mark on it, and leaves it where it is.
    */
   deletesRecord(entityName: string, actionName: string): boolean {
