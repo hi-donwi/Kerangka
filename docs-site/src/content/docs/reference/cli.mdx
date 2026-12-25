@@ -43,7 +43,12 @@ entity or a role that the model does not have ends the command with an error. Se
 | `scaffold [name]` | A project with a backend (Go, Python, Rust, Node) and a frontend (React, Flutter) |
 | `switch backend <stack>`, `switch frontend <stack>` | Change the stack of the current project |
 | `add <type> <name>` | Generate a context, aggregate, action, policy, query, or view |
-| `pkg lock`, `pkg install`, `pkg list` | Manage packages and their lockfile |
+| `pkg lock` | Write `kerangka.lock` from the packages as they are; downloads nothing |
+| `pkg install` | Fetch missing packages with npm, then lock; `--dry-run` shows the command |
+| `pkg list` | List each package and what it holds |
+
+With `--frozen`, `pkg lock` and `pkg install` write nothing and fail unless `kerangka.lock` matches. This and the
+fetching of `pkg install` need version 0.11.0. See [Reuse](../../concepts/reuse/).
 
 ## Emission
 

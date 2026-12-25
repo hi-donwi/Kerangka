@@ -11,10 +11,11 @@ runs an ordinary model. `kerangka expand <file>` prints the result.
 | `types` | What a value looks like, with its own rules |
 | `defs` | An expression, or a function |
 | `traits` | Fields, rules, defaults, permissions, and a read filter |
-| Templates | A workflow, an action, a view, or an entity with parameters |
+| Templates | A workflow, an action, a view, an entity, or a policy with parameters |
 | Packages | All of the above, between models |
 
-Types, defs, and the permissions of a trait need version 0.9.0.
+Types, defs, and the permissions of a trait need version 0.9.0. Decision tables and policies of a package, and
+`pkg install`, need version 0.11.0.
 
 ## Types
 
@@ -109,12 +110,72 @@ A template is a fragment with parameters. This gives an entity the approval work
 
 ## Packages
 
-A package is a folder or an npm package with a `kerangka.json` that declares `types`, `defs`, `traits`,
-and `templates`. A model names the packages it uses:
+A package is a folder or an npm package with a `kerangka.json`:
 
 ```json
-"packages": { "@acme/standards": "file:./standards" }
+{
+  "package": "@acme/standards",
+  "version": "1.0.0",
+  "decisions": {
+    "shippingFee": {
+      "inputs": [{ "name": "total", "type": "decimal" }],
+      "outputs": [{ "name": "fee", "type": "decimal" }],
+      "rows": [{ "total": "> 100", "fee": 0 }, { "fee": 10 }]
+    }
+  },
+  "templates": {
+    "createNote": {
+      "template": "createNote",
+      "type": "policy",
+      "params": ["event"],
+      "on": "${event}",
+      "run": "Note.create",
+      "with": { "text": "event.data.id" }
+    }
+  }
+}
 ```
 
-`kerangka pkg lock` records the contents of each package in `kerangka.lock`. When a package changes
-without a new lock, the model does not compile.
+It may declare `types`, `defs`, `traits`, `templates`, `decisions`, and lint `presets`. A key that nothing reads is
+an error. A model names the packages it uses:
+
+```json
+"packages": { "@acme/standards": "^1.0.0" }
+```
+
+A name such as `std:Money` or `standards:createNote` says which package is meant. A def or a decision table is
+called by its bare name, and a name that is declared twice is an error.
+
+### Decision tables
+
+A table of a package works as one of the model: `"compute": "shippingFee(total)"`.
+
+### Policies
+
+A policy acts on its own, so a package cannot switch one on. Your model takes it, under a name of its own:
+
+```json
+"policies": {
+  "noteForOrder": { "use": "standards:createNote", "with": { "event": "OrderPlaced" } }
+}
+```
+
+### Permission sets
+
+To share who may do what, put `permissions` in a trait of the package, and list the trait on your entities.
+
+## Install and lock
+
+```sh
+npx kerangka pkg install                # fetch with npm what is missing, then lock
+npx kerangka pkg install --dry-run      # show the npm command and do nothing
+npx kerangka pkg lock                   # lock what is there; downloads nothing
+npx kerangka pkg install --frozen       # for CI: write nothing, fail unless the lock matches
+```
+
+`pkg install` runs `npm install --save-exact --ignore-scripts` in the folder of the model, so no script of a package
+runs. A package with a `file:` path and the official packs are not fetched. In CI, install with `npm ci` first, then
+check with `--frozen`.
+
+`kerangka.lock` records the contents of each package. When a package changes without a new lock, or its installed
+version is not one your range accepts, the model does not compile.

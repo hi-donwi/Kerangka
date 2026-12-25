@@ -80,3 +80,4 @@ This directory records all significant architectural, semantic, and structural d
 | [0074](0074-a-server-answers-under-a-base-path.md) | A Server Answers Under a Base Path | Accepted | 2026-12-25 |
 | [0076](0076-a-field-says-who-may-read-it-and-set-it.md) | A Field Says Who May Read It and Set It | Accepted | 2026-12-25 |
 | [0077](0077-a-missing-attribute-of-the-actor-grants-nothing.md) | A Missing Attribute of the Actor Grants Nothing | Accepted | 2026-12-25 |
+| [0078](0078-a-package-carries-what-a-model-reuses.md) | A Package Carries What a Model Reuses, and `pkg install` Fetches It | Accepted | 2026-12-25 |

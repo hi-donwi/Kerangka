@@ -6,6 +6,27 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+The new features here need version 0.11.0.
+
+### Added
+
+- **A package may declare decision tables**, called by name like those of the model (ADR-0078).
+- **A package may offer policies**, as templates of type `policy`. A model takes one with
+  `{ "use": "<package>:<name>", "with": { ... } }` under `policies`; one that is not taken has no effect.
+- **`kerangka pkg install` fetches the packages that are missing**, with `npm install --save-exact
+  --ignore-scripts`, and then locks. `--dry-run` shows the command. `--frozen` writes nothing and fails unless
+  `kerangka.lock` matches. `pkg lock` still downloads nothing.
+- `pkg list` shows defs, decision tables and policies.
+
+### Changed
+
+- **A package manifest with a key that nothing reads is refused.** Remove the key, or follow the hint.
+- **An installed package whose version your range does not accept is refused** (`PACKAGE_VERSION_MISMATCH`). Run
+  `kerangka pkg install`, or change the range.
+- **A prefixed name that two packages declare differently is refused** (`PACKAGE_NAME_CONFLICT`). Before, the
+  later package took the name over without a word.
+- A package is also found in `node_modules` of a folder above the model's.
+
 ## [0.10.0] - 2026-12-25
 
 Access rights down to the single field, and a REST API that documents itself: roles that include roles, closed models,

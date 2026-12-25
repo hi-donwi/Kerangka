@@ -1053,8 +1053,11 @@ Everything reusable is resolved by the compiler (§6.1).
 | **Types** (value objects) | Groups of fields with their own rules | `std:Money`, `std:Address`, `std:Period` (`start <= end`) |
 | **Traits** | Fields, rules, defaults, read filters, and permissions mixed into aggregates | `std:auditable`, `std:softDelete`, `std:tenantScoped` |
 | **Defs** | Named pure expressions: predicates and calculations | `"isOverdue": "status == 'sent' && dueDate < today()"`, used in rules, guards, queries, and views |
-| **Templates** | Parameterised fragments: workflows, actions, views | `std:approval` workflow with `submitter` and `approver` roles; `std:masterDetail` view |
-| **Packages** | Versioned bundles of all of the above, plus lint presets | `@kerangka/std`; an organisation's `@acme/standards` |
+| **Templates** | Parameterised fragments: workflows, actions, views, entities, policies | `std:approval` workflow with `submitter` and `approver` roles; `std:masterDetail` view |
+| **Packages** | Versioned bundles of all of the above, plus decision tables and lint presets | `@kerangka/std`; an organisation's `@acme/standards` |
+
+A package's decision tables are called by name in every model that names it. A package's policy is a template, so it
+reacts to nothing until a model takes it with `use` (ADR-0078).
 
 A trait:
 
