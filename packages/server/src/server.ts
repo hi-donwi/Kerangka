@@ -51,6 +51,7 @@ import {
   fieldTypeLookup,
   listMatching,
   MemoryIdempotencyStore,
+  mergePatchWrite,
   pageNumber,
   payloadTooLarge,
   scopedIdempotencyKey,
@@ -291,6 +292,15 @@ function isRefusal(err: unknown): err is Error {
     UnknownFieldError,
     VersionConflictError,
   ].some((type) => err instanceof type);
+}
+
+/** What the route of an entity path answers, `parts` being what follows `/api/`. */
+function allowedMethods(parts: string[]): string[] | undefined {
+  if (parts.length === 1) return ["GET", "POST"];
+  if (parts.length === 2) return ["GET", "PUT", "PATCH", "DELETE"];
+  if (parts.length === 3 && parts[1] === "queries") return ["GET"];
+  if (parts.length === 4 && parts[2] === "actions") return ["POST"];
+  return undefined;
 }
 
 /** What a guard says when it is not the time for an operation. For a timer that is an answer, not a fault. */
@@ -535,7 +545,7 @@ export class KerangkaServer {
 
     // Set CORS headers
     res.setHeader("Access-Control-Allow-Origin", "*");
-    res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
     res.setHeader(
       "Access-Control-Allow-Headers",
       "Content-Type, Authorization, Idempotency-Key, X-Tenant-Id, X-Actor-Id, X-Actor-Roles, X-Expected-Version, If-Match"
@@ -616,7 +626,7 @@ export class KerangkaServer {
 
     const serve = () => this.serveEntity(req, res, url, method, { entityName, parts, tenantId, actor });
     const givenKey = req.headers["idempotency-key"];
-    if (typeof givenKey !== "string" || !givenKey || !["POST", "PUT", "DELETE"].includes(method)) {
+    if (typeof givenKey !== "string" || !givenKey || !["POST", "PUT", "PATCH", "DELETE"].includes(method)) {
       const answer = await serve();
       if (answer) this.sendAnswer(res, answer);
       return;
@@ -729,6 +739,7 @@ export class KerangkaServer {
     // `Accept: text/event-stream`) gets the live stream.
     if (parts.length === 2 && parts[1] === "events" && wantsEventStream(req)) {
       if (method !== "GET") {
+        res.setHeader("Allow", "GET");
         this.sendProblem(
           res,
           405,
@@ -787,7 +798,8 @@ export class KerangkaServer {
         return;
       }
 
-      if (method === "PUT") {
+      // A PATCH is a PUT of what it makes of the stored record (ADR-0070).
+      if (method === "PUT" || method === "PATCH") {
         const body = await this.readJsonObject(req);
         const rawExpectedVersion = (req.headers["if-match"] as string) || (req.headers["x-expected-version"] as string);
         const parsedVersion = rawExpectedVersion ? parseInt(rawExpectedVersion.replace(/"/g, ""), 10) : NaN;
@@ -801,9 +813,10 @@ export class KerangkaServer {
           }
           // Decided against the record as stored, before the change, so a body cannot grant itself.
           if (!this.authorize(res, entityName, "update", actor, existing)) return;
-          if (!this.guard(res, entityName, "update", actor, existing, body)) return;
+          const sent = method === "PATCH" ? mergePatchWrite(existing, body) : body;
+          if (!this.guard(res, entityName, "update", actor, existing, sent)) return;
 
-          const accepted = this.engine.acceptWrite(entityName, body, { existing, tenantId });
+          const accepted = this.engine.acceptWrite(entityName, sent, { existing, tenantId });
           if (!accepted.ok) {
             this.sendWriteRefusal(res, accepted);
             return;
@@ -946,6 +959,14 @@ export class KerangkaServer {
         this.broadcastRun(entityName, id, actionName, existing, stored, tenantId);
         return { status: 200, body: resPayload };
       }
+    }
+
+    const allowed = allowedMethods(parts);
+    if (allowed && !allowed.includes(method)) {
+      res.setHeader("Allow", allowed.join(", "));
+      const detail = `${url.pathname} answers ${allowed.join(", ")}, not ${method}.`;
+      this.sendProblem(res, 405, "Method Not Allowed", detail, "METHOD_NOT_ALLOWED");
+      return;
     }
 
     this.sendProblem(res, 404, "Not Found", `No matching route for ${url.pathname}`, "NOT_FOUND");

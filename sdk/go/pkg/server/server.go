@@ -71,6 +71,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/{entity}", s.handleCreate)
 	s.mux.HandleFunc("GET /api/{entity}/{id}", s.handleGet)
 	s.mux.HandleFunc("PUT /api/{entity}/{id}", s.handleUpdate)
+	s.mux.HandleFunc("PATCH /api/{entity}/{id}", s.handlePatch)
 	s.mux.HandleFunc("DELETE /api/{entity}/{id}", s.handleDelete)
 	s.mux.HandleFunc("POST /api/{entity}/{id}/transitions/{transition}", s.handleTransition)
 }
@@ -158,6 +159,17 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdate(w http.ResponseWriter, r *http.Request) {
+	s.update(w, r, func(_, body map[string]any) map[string]any { return body })
+}
+
+// handlePatch takes a JSON Merge Patch (RFC 7396), which is a PUT of what it makes of the stored
+// record.
+func (s *Server) handlePatch(w http.ResponseWriter, r *http.Request) {
+	s.update(w, r, mergePatchWrite)
+}
+
+// update stores what write makes of the stored record and the request body.
+func (s *Server) update(w http.ResponseWriter, r *http.Request, write func(existing, body map[string]any) map[string]any) {
 	entity, actor, ok := s.open(w, r)
 	if !ok || !s.authorize(w, entity, "update", actor) {
 		return
@@ -171,7 +183,7 @@ func (s *Server) handleUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	accepted := s.engine.AcceptWrite(entity, body, engine.WriteContext{Existing: existing, TenantID: actor.TenantID})
+	accepted := s.engine.AcceptWrite(entity, write(existing, body), engine.WriteContext{Existing: existing, TenantID: actor.TenantID})
 	if !accepted.OK {
 		writeRefusal(w, accepted)
 		return
@@ -190,6 +202,40 @@ func (s *Server) handleUpdate(w http.ResponseWriter, r *http.Request) {
 	if updated, ok := s.save(w, r, entity, existing, record, actor); ok {
 		writeJSON(w, http.StatusOK, s.engine.EncodeRecord(entity, updated))
 	}
+}
+
+// mergePatchWrite is what a patch of a record writes: each property it names with its whole new
+// value. A property that is removed is written as nil, because a store changes the properties it is
+// given and drops none.
+func mergePatchWrite(existing, patch map[string]any) map[string]any {
+	write := make(map[string]any, len(patch))
+	for name, value := range patch {
+		if value == nil {
+			write[name] = nil
+			continue
+		}
+		write[name] = patched(existing[name], value)
+	}
+	return write
+}
+
+// patched is the value after a patch of RFC 7396: nil removes a member, and anything but an object
+// replaces.
+func patched(target, patch any) any {
+	members, ok := patch.(map[string]any)
+	if !ok {
+		return patch
+	}
+	held, _ := target.(map[string]any)
+	out := cloneMap(held)
+	for name, value := range members {
+		if value == nil {
+			delete(out, name)
+			continue
+		}
+		out[name] = patched(out[name], value)
+	}
+	return out
 }
 
 func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {

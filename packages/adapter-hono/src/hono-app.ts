@@ -54,6 +54,7 @@ import {
   scopedIdempotencyKey,
 } from "./idempotency.js";
 import { buildNextCursor, decodeCursor, parseSortParam } from "./cursor.js";
+import { mergePatchWrite } from "./merge-patch.js";
 import { answerNamedQuery, listDenial } from "./named-query.js";
 import { assertQueryFields, BadRequestError, DEFAULT_MAX_BODY_BYTES, pageNumber, payloadTooLarge } from "./query-params.js";
 
@@ -109,6 +110,15 @@ type KerangkaHonoEnv = { Variables: { actor: ActorContext } };
 
 /** `canOperate` asks for the record when only a condition on it could grant (PLAN.md §5.1). */
 const NEEDS_RECORD = "PERMISSION_NEEDS_RECORD";
+
+/** What the routes of an entity answer, `rest` being the path after the entity. */
+function allowedMethods(rest: string[]): string[] | undefined {
+  if (rest.length === 0) return ["GET", "POST"];
+  if (rest.length === 1) return ["GET", "PUT", "PATCH", "DELETE"];
+  if (rest.length === 2 && rest[0] === "queries") return ["GET"];
+  if (rest.length === 3 && (rest[1] === "actions" || rest[1] === "transitions")) return ["POST"];
+  return undefined;
+}
 
 export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOptions = {}): Hono<KerangkaHonoEnv> {
   const app = new Hono<KerangkaHonoEnv>();
@@ -950,31 +960,37 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     return item;
   }
 
-  app.put("/api/:entity/:id", async (c) => {
+  app.on(["PUT", "PATCH"], "/api/:entity/:id", async (c) => {
     const entityParam = c.req.param("entity");
     const id = c.req.param("id");
+    const method = c.req.method;
     const entityName = resolveEntityName(entityParam);
     if (!entityName) {
       return sendProblem(c, 404, "UNKNOWN_ENTITY", `Entity '${entityParam}' does not exist`);
     }
     const refused = refuseWrite(c, entityName, "update");
     if (refused) return refused;
-    return onceForKey(c, "PUT", async () => {
-      const sent = await readJsonBody(c);
+    return onceForKey(c, method, async () => {
+      const body = await readJsonBody(c);
       // Optimistic Concurrency version parsing
       const rawExpectedVersion = c.req.header("If-Match") || c.req.header("X-Expected-Version");
       const parsedVersion = rawExpectedVersion ? parseInt(rawExpectedVersion.replace(/"/g, ""), 10) : NaN;
+      // A PATCH is a PUT of what it makes of the stored record (ADR-0070).
+      const sent = method === "PATCH" ? (existing: Record<string, unknown>) => mergePatchWrite(existing, body) : body;
       const updated = await updateRecord(c, entityName, id, sent, Number.isNaN(parsedVersion) ? undefined : parsedVersion);
       return updated instanceof Response ? updated : { status: 200, body: updated };
     });
   });
 
-  /** Stores what `sent` changes on the record as it is, or as it was at `expectedVersion`. */
+  /**
+   * Stores what `write` changes on the record as it is, or as it was at `expectedVersion`. A function
+   * is given the stored record, once the caller may update it.
+   */
   async function updateRecord(
     c: Context<KerangkaHonoEnv>,
     entityName: string,
     id: string,
-    sent: Record<string, unknown>,
+    write: Record<string, unknown> | ((existing: Record<string, unknown>) => Record<string, unknown>),
     expectedVersion?: number
   ): Promise<Record<string, unknown> | Response> {
     const tenantId = getTenantId(c);
@@ -988,6 +1004,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
       const decided = engine.canOperate(entityName, "update", actor, existing);
       if (!decided.allowed) return sendProblem(c, 403, decided.code ?? "PERMISSION_DENIED", decided.reason);
 
+      const sent = typeof write === "function" ? write(existing) : write;
       const change = engine.canChange(entityName, "update", existing, sent, actor);
       if (!change.allowed) return sendRefusal(c, change);
 
@@ -1295,6 +1312,16 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
       );
     }
     return answerChange(c, entityName, c.req.param("id"), "transition", transitionName);
+  });
+
+  // An entity path answers 405 to a method it has no route for. Said where nothing else matched, so
+  // that a route a host adds to this app still comes first.
+  app.notFound((c) => {
+    const [, root, entityParam = "", ...rest] = c.req.path.split("/");
+    const allowed = root === "api" && resolveEntityName(entityParam) ? allowedMethods(rest) : undefined;
+    if (!allowed || allowed.includes(c.req.method)) return c.text("404 Not Found", 404);
+    c.header("Allow", allowed.join(", "));
+    return sendProblem(c, 405, "METHOD_NOT_ALLOWED", `${c.req.path} answers ${allowed.join(", ")}, not ${c.req.method}.`);
   });
 
   const rawRequest = app.request.bind(app);
