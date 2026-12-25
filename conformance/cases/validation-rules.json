@@ -2213,6 +2213,378 @@
         "errorCode": "UNKNOWN_FIELD",
         "errorField": "price.extra"
       }
+    },
+    {
+      "id": "val-row-rule",
+      "description": "A row is held to the rules of its entity",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-rows",
+          "entities": {
+            "Part": {
+              "embedded": true,
+              "fields": {
+                "qty": "int!"
+              },
+              "rules": [
+                {
+                  "id": "part-qty",
+                  "message": "A part needs a quantity",
+                  "check": "qty > 0"
+                }
+              ]
+            },
+            "Line": {
+              "embedded": true,
+              "fields": {
+                "from": "int!",
+                "to": "int!",
+                "parts": "list(Part)"
+              },
+              "rules": [
+                {
+                  "id": "positive",
+                  "message": "A line starts above zero",
+                  "check": "from > 0"
+                },
+                {
+                  "id": "ends-later",
+                  "message": "A line ends after it starts",
+                  "field": "to",
+                  "check": "to > from"
+                }
+              ],
+              "invariants": [
+                {
+                  "id": "short",
+                  "message": "A line spans at most 10",
+                  "assert": "to - from <= 10"
+                }
+              ]
+            },
+            "Order": {
+              "fields": {
+                "lines": "list(Line)",
+                "first": "ref(Line)"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "record": {
+          "lines": [
+            {
+              "from": 1,
+              "to": 2
+            },
+            {
+              "from": 0,
+              "to": 2
+            }
+          ]
+        }
+      },
+      "expect": {
+        "valid": false,
+        "errorCode": "RULE_FAILED",
+        "errorField": "lines.1"
+      }
+    },
+    {
+      "id": "val-row-rule-field",
+      "description": "A rule of a row that names a field stands at that field",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-rows",
+          "entities": {
+            "Part": {
+              "embedded": true,
+              "fields": {
+                "qty": "int!"
+              },
+              "rules": [
+                {
+                  "id": "part-qty",
+                  "message": "A part needs a quantity",
+                  "check": "qty > 0"
+                }
+              ]
+            },
+            "Line": {
+              "embedded": true,
+              "fields": {
+                "from": "int!",
+                "to": "int!",
+                "parts": "list(Part)"
+              },
+              "rules": [
+                {
+                  "id": "positive",
+                  "message": "A line starts above zero",
+                  "check": "from > 0"
+                },
+                {
+                  "id": "ends-later",
+                  "message": "A line ends after it starts",
+                  "field": "to",
+                  "check": "to > from"
+                }
+              ],
+              "invariants": [
+                {
+                  "id": "short",
+                  "message": "A line spans at most 10",
+                  "assert": "to - from <= 10"
+                }
+              ]
+            },
+            "Order": {
+              "fields": {
+                "lines": "list(Line)",
+                "first": "ref(Line)"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "record": {
+          "lines": [
+            {
+              "from": 5,
+              "to": 4
+            }
+          ]
+        }
+      },
+      "expect": {
+        "valid": false,
+        "errorCode": "RULE_FAILED",
+        "errorField": "lines.0.to"
+      }
+    },
+    {
+      "id": "val-row-invariant",
+      "description": "A row is held to the invariants of its entity",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-rows",
+          "entities": {
+            "Part": {
+              "embedded": true,
+              "fields": {
+                "qty": "int!"
+              },
+              "rules": [
+                {
+                  "id": "part-qty",
+                  "message": "A part needs a quantity",
+                  "check": "qty > 0"
+                }
+              ]
+            },
+            "Line": {
+              "embedded": true,
+              "fields": {
+                "from": "int!",
+                "to": "int!",
+                "parts": "list(Part)"
+              },
+              "rules": [
+                {
+                  "id": "positive",
+                  "message": "A line starts above zero",
+                  "check": "from > 0"
+                },
+                {
+                  "id": "ends-later",
+                  "message": "A line ends after it starts",
+                  "field": "to",
+                  "check": "to > from"
+                }
+              ],
+              "invariants": [
+                {
+                  "id": "short",
+                  "message": "A line spans at most 10",
+                  "assert": "to - from <= 10"
+                }
+              ]
+            },
+            "Order": {
+              "fields": {
+                "lines": "list(Line)",
+                "first": "ref(Line)"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "record": {
+          "first": {
+            "from": 1,
+            "to": 20
+          }
+        }
+      },
+      "expect": {
+        "valid": false,
+        "errorCode": "INVARIANT_FAILED",
+        "errorField": "first"
+      }
+    },
+    {
+      "id": "val-row-in-a-row",
+      "description": "A row inside a row is held to the rules of its entity",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-rows",
+          "entities": {
+            "Part": {
+              "embedded": true,
+              "fields": {
+                "qty": "int!"
+              },
+              "rules": [
+                {
+                  "id": "part-qty",
+                  "message": "A part needs a quantity",
+                  "check": "qty > 0"
+                }
+              ]
+            },
+            "Line": {
+              "embedded": true,
+              "fields": {
+                "from": "int!",
+                "to": "int!",
+                "parts": "list(Part)"
+              },
+              "rules": [
+                {
+                  "id": "positive",
+                  "message": "A line starts above zero",
+                  "check": "from > 0"
+                },
+                {
+                  "id": "ends-later",
+                  "message": "A line ends after it starts",
+                  "field": "to",
+                  "check": "to > from"
+                }
+              ],
+              "invariants": [
+                {
+                  "id": "short",
+                  "message": "A line spans at most 10",
+                  "assert": "to - from <= 10"
+                }
+              ]
+            },
+            "Order": {
+              "fields": {
+                "lines": "list(Line)",
+                "first": "ref(Line)"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "record": {
+          "lines": [
+            {
+              "from": 1,
+              "to": 2,
+              "parts": [
+                {
+                  "qty": 0
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "valid": false,
+        "errorCode": "RULE_FAILED",
+        "errorField": "lines.0.parts.0"
+      }
+    },
+    {
+      "id": "val-row-field-first",
+      "description": "A row with a wrong field is refused for that field, and its rules are not asked",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-rows",
+          "entities": {
+            "Part": {
+              "embedded": true,
+              "fields": {
+                "qty": "int!"
+              },
+              "rules": [
+                {
+                  "id": "part-qty",
+                  "message": "A part needs a quantity",
+                  "check": "qty > 0"
+                }
+              ]
+            },
+            "Line": {
+              "embedded": true,
+              "fields": {
+                "from": "int!",
+                "to": "int!",
+                "parts": "list(Part)"
+              },
+              "rules": [
+                {
+                  "id": "positive",
+                  "message": "A line starts above zero",
+                  "check": "from > 0"
+                },
+                {
+                  "id": "ends-later",
+                  "message": "A line ends after it starts",
+                  "field": "to",
+                  "check": "to > from"
+                }
+              ],
+              "invariants": [
+                {
+                  "id": "short",
+                  "message": "A line spans at most 10",
+                  "assert": "to - from <= 10"
+                }
+              ]
+            },
+            "Order": {
+              "fields": {
+                "lines": "list(Line)",
+                "first": "ref(Line)"
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "record": {
+          "lines": [
+            {
+              "from": "x",
+              "to": 2
+            }
+          ]
+        }
+      },
+      "expect": {
+        "valid": false,
+        "errorCode": "TYPE_MISMATCH",
+        "errorField": "lines.0.from"
+      }
     }
   ]
 }

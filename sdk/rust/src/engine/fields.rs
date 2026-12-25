@@ -229,16 +229,65 @@ impl Engine {
         if let Value::Map(map) = &mut record {
             self.decode(&entity.fields, map, 0);
         }
-        for (name, field) in &entity.fields {
+        self.compute_fields(&entity.fields, &mut record, now, 0)?;
+        Ok(record)
+    }
+
+    /// The rows a record holds are computed first, so that its own fields read what they hold now.
+    fn compute_fields(
+        &self,
+        fields: &Fields,
+        record: &mut Value,
+        now: Option<&str>,
+        depth: usize,
+    ) -> Result<(), Refusal> {
+        if let (Value::Map(map), true) = (&mut *record, depth <= MAX_DEPTH) {
+            for (name, field) in fields {
+                if let Some(value) = map.get_mut(name) {
+                    self.compute_rows(field, value, now, depth + 1)?;
+                }
+            }
+        }
+        for (name, field) in fields {
             if let Some(formula) = &field.compute {
-                let value = match self.value_of(formula, &record, &[], now) {
+                let value = match self.value_of(formula, record, &[], now) {
                     Err(error) if error.undecided => return Err(error.into()),
                     value => value.map_or(Value::Null, |value| field.held(value)),
                 };
                 record.set(name, value);
             }
         }
-        Ok(record)
+        Ok(())
+    }
+
+    /// Computes the rows of embedded entities that a value holds, at every depth.
+    pub(crate) fn compute_rows(
+        &self,
+        field: &Field,
+        value: &mut Value,
+        now: Option<&str>,
+        depth: usize,
+    ) -> Result<(), Refusal> {
+        match (&field.kind, &field.element) {
+            (Kind::List, Some(element)) => {
+                if let Value::List(items) = value {
+                    for item in items {
+                        self.compute_rows(element, item, now, depth + 1)?;
+                    }
+                }
+            }
+            (Kind::Ref(target) | Kind::Named(target), _) if value.as_map().is_some() => {
+                let held = match self.model.entities.get(target) {
+                    Some(entity) => entity.embedded.then_some(&entity.fields),
+                    None => self.model.types.get(target).map(|of| &of.fields),
+                };
+                if let Some(fields) = held {
+                    self.compute_fields(fields, value, now, depth)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
     }
 
     fn value_of(
@@ -273,7 +322,7 @@ impl Engine {
         now: Option<&str>,
     ) -> Vec<Violation> {
         let mut found = Vec::new();
-        self.check_fields(&entity.fields, record, "", &mut found, 0);
+        self.check_fields(&entity.fields, record, "", &mut found, 0, now);
         self.check_rules(entity, record, now, &mut found);
         self.check_invariants(entity, record, now, &mut found);
         found
@@ -341,6 +390,7 @@ impl Engine {
         prefix: &str,
         found: &mut Vec<Violation>,
         depth: usize,
+        now: Option<&str>,
     ) {
         for (name, field) in fields {
             self.check_field(
@@ -349,6 +399,7 @@ impl Engine {
                 &format!("{prefix}{name}"),
                 found,
                 depth,
+                now,
             );
         }
     }
@@ -360,6 +411,7 @@ impl Engine {
         path: &str,
         found: &mut Vec<Violation>,
         depth: usize,
+        now: Option<&str>,
     ) {
         let mut add = |code: &'static str, problem: String| {
             found.push(Violation::new(
@@ -418,7 +470,7 @@ impl Engine {
                 format!("must be one of: {}", field.values.join(", ")),
             );
         }
-        self.check_embedded(field, value, path, found, depth);
+        self.check_embedded(field, value, path, found, depth, now);
     }
 
     /// What a field holds in itself: the entries of a list, or the row of an embedded entity.
@@ -429,6 +481,7 @@ impl Engine {
         path: &str,
         found: &mut Vec<Violation>,
         depth: usize,
+        now: Option<&str>,
     ) {
         if depth > MAX_DEPTH {
             return;
@@ -440,19 +493,26 @@ impl Engine {
                     .enumerate()
                     .filter(|(_, item)| !item.is_blank())
                 {
-                    self.check_field(element, item, &format!("{path}.{index}"), found, depth + 1);
+                    let at = format!("{path}.{index}");
+                    self.check_field(element, item, &at, found, depth + 1, now);
                 }
             }
             (Kind::Ref(target) | Kind::Named(target), _, Value::Map(map)) => {
                 if let Some(of) = self.value_type(target) {
-                    self.check_typed(target, of, value, map, path, found, depth);
+                    self.check_typed(target, of, value, map, path, found, depth, now);
                 } else if let Some(entity) = self
                     .model
                     .entities
                     .get(target)
                     .filter(|entity| entity.embedded)
                 {
-                    self.check_fields(&entity.fields, value, &format!("{path}."), found, depth + 1);
+                    // As for a value type: a rule is only asked about a row whose fields hold.
+                    let before = found.len();
+                    let prefix = format!("{path}.");
+                    self.check_fields(&entity.fields, value, &prefix, found, depth + 1, now);
+                    if found.len() == before {
+                        self.check_held(entity, value, path, now, found);
+                    }
                 }
             }
             _ => {}
@@ -470,6 +530,7 @@ impl Engine {
         path: &str,
         found: &mut Vec<Violation>,
         depth: usize,
+        now: Option<&str>,
     ) {
         if of.fields.values().any(|field| field.uncompiled) {
             let message = format!("The type {name} is not compiled; compile the model again");
@@ -488,14 +549,34 @@ impl Engine {
             let message = format!("Field '{at}' is not a field of {name}");
             found.push(Violation::new("UNKNOWN_FIELD", Some(&at), message));
         }
-        self.check_fields(&of.fields, value, &format!("{path}."), found, depth + 1);
+        self.check_fields(
+            &of.fields,
+            value,
+            &format!("{path}."),
+            found,
+            depth + 1,
+            now,
+        );
         // A rule is only asked about a value whose fields hold, so that it cannot fail for them.
         if found.len() > before {
             return;
         }
         // No period can be chosen by the moment of the call: a type has no versioned rules.
-        self.check_rules(of, value, None, found);
-        self.check_invariants(of, value, None, found);
+        self.check_held(of, value, path, None, found);
+    }
+
+    /// The rules and invariants of what a record holds, a row or a value, under its path.
+    fn check_held(
+        &self,
+        of: &Entity,
+        value: &Value,
+        path: &str,
+        now: Option<&str>,
+        found: &mut Vec<Violation>,
+    ) {
+        let before = found.len();
+        self.check_rules(of, value, now, found);
+        self.check_invariants(of, value, now, found);
         for violation in &mut found[before..] {
             violation.field = Some(match &violation.field {
                 Some(field) => format!("{path}.{field}"),
@@ -504,14 +585,43 @@ impl Engine {
         }
     }
 
+    /// The invariants that the rows of the record break, whatever else is wrong with them.
+    pub(crate) fn check_row_invariants(
+        &self,
+        entity: &Entity,
+        record: &Value,
+        now: &str,
+        found: &mut Vec<Violation>,
+    ) {
+        let mut broken = Vec::new();
+        for (name, field) in &entity.fields {
+            let held = field.element.as_deref().unwrap_or(field);
+            if let Kind::Ref(target) | Kind::Named(target) = &held.kind {
+                if self.is_embedded(target) {
+                    self.check_field(field, record.get(name), name, &mut broken, 0, Some(now));
+                }
+            }
+        }
+        broken.retain(|violation| violation.code.starts_with("INVARIANT_"));
+        found.append(&mut broken);
+    }
+
     /// The first input of an action that is no value of the type it declares. An input that was not
     /// sent is not asked for here.
-    pub(crate) fn check_input(&self, fields: &Fields, input: &Value) -> Result<(), Refusal> {
+    pub(crate) fn check_input(
+        &self,
+        fields: &Fields,
+        input: &Value,
+        now: &str,
+    ) -> Result<(), Refusal> {
         let mut found = Vec::new();
         for (name, field) in fields {
             let value = input.get(name);
             if *value != Value::Null {
-                self.check_field(field, value, name, &mut found, 0);
+                // The rows of an input are checked as they will stand in a record.
+                let mut value = value.clone();
+                self.compute_rows(field, &mut value, Some(now), 0)?;
+                self.check_field(field, &value, name, &mut found, 0, Some(now));
             }
         }
         match found.into_iter().next() {

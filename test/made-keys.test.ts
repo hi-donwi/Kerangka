@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { createKerangkaHonoApp } from "@kerangka/adapter-hono";
 import { SqliteStore } from "@kerangka/adapter-sqlite";
 import { compile, declaredStoreRules } from "@kerangka/compiler";
 import { MemoryStore, type StorePort } from "@kerangka/ports";
-import { KerangkaServer } from "@kerangka/server";
+import type { KerangkaServer } from "@kerangka/server";
+import { hosts, withServer } from "./hosts.js";
 
 /**
  * A record that comes without a key gets one, and that key is a value of the type the model gives
@@ -34,7 +34,6 @@ const model = (type: string) =>
 
 type Kir = ReturnType<typeof model>;
 type Body = Record<string, any>;
-type Send = (method: string, path: string, body?: Body) => Promise<{ status: number; body: Body }>;
 
 const stores: Record<string, (kir: Kir) => StorePort> = {
   memory: (kir) => new MemoryStore(undefined, declaredStoreRules(kir)),
@@ -45,32 +44,7 @@ const stores: Record<string, (kir: Kir) => StorePort> = {
   },
 };
 
-const headers = { "content-type": "application/json" };
-
-async function withServer(kir: Kir, store: StorePort, test: (send: Send, server: KerangkaServer) => Promise<void>, quiet = true) {
-  const server = new KerangkaServer(kir, { port: 0, store, quiet, enablePolicies: true });
-  await server.start();
-  try {
-    await test(async (method, path, body) => {
-      const res = await fetch(`http://localhost:${server.port}${path}`, { method, headers, ...(body ? { body: JSON.stringify(body) } : {}) });
-      return { status: res.status, body: (await res.json()) as Body };
-    }, server);
-  } finally {
-    await server.stop();
-  }
-}
-
-async function withHono(kir: Kir, store: StorePort, test: (send: Send) => Promise<void>) {
-  const app = createKerangkaHonoApp(kir, { store });
-  await test(async (method, path, body) => {
-    const res = await app.request(path, { method, headers, ...(body ? { body: JSON.stringify(body) } : {}) });
-    return { status: res.status, body: (await res.json()) as Body };
-  });
-}
-
-const hosts = { "the server": withServer, "the Hono adapter": withHono };
-
-describe.each(Object.entries(hosts))("a record that %s gives a key", (_, host) => {
+describe.each(hosts)("a record that %s gives a key", (_, host) => {
   it.each([
     ["uuid", "memory", UUID],
     ["uuid", "SQLite", UUID],
@@ -102,6 +76,21 @@ describe.each(Object.entries(hosts))("a record that %s gives a key", (_, host) =
   });
 });
 
+describe.each(hosts)("a key of a named type on %s", (_, host) => {
+  it("is made as a value of what the type is based on", () => {
+    const kir = compile({
+      kerangka: "0.1",
+      app: "shop",
+      types: { OrderId: "uuid" },
+      entities: { Order: { fields: { id: "OrderId", note: "string" } } },
+    } as never);
+    return host(kir, new MemoryStore(), async (send) => {
+      const made = await send("POST", "/api/Order", { note: "a" });
+      expect([made.status, made.body.id]).toEqual([201, expect.stringMatching(UUID)]);
+    });
+  });
+});
+
 describe("a record that a policy or a schedule creates", () => {
   const settle = async (server: KerangkaServer, at?: string) => {
     while ((await server.runner.tick(at)) > 0);
@@ -122,7 +111,7 @@ describe("a record that a policy or a schedule creates", () => {
       const { items } = await server.store.find<Body>("Log");
       expect(items.length).toBeGreaterThan(1);
       for (const { id } of items) expect(id).toMatch(type === "uuid" ? UUID : /^log_/);
-    });
+    }, { enablePolicies: true });
   });
 
   it("is refused with the reason where the key is a number that nobody gave", async () => {
@@ -136,7 +125,7 @@ describe("a record that a policy or a schedule creates", () => {
       await settle(server, "2099-01-01T00:59:00.000Z");
       await settle(server, "2099-01-01T01:00:00.000Z");
       expect((await server.store.find("Log")).items).toEqual([]);
-    }, false);
+    }, { enablePolicies: true, quiet: false });
     const said = warn.mock.calls.map(([text]) => String(text)).join("\n");
     vi.restoreAllMocks();
     expect(said).toContain("The policy 'note' does not react to 'OrderPlaced': the key of Log is a number");

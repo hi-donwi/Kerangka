@@ -58,6 +58,7 @@ All `compute` expressions must be **pure functions**:
 3. **Recomputation Points:**
    - Evaluated during record instantiation (after defaults are applied), and after the change of an update, in both cases before validating rules and invariants.
    - Re-evaluated in step 6 of action execution (`run`), after all state mutation statements have executed on the working copy, immediately prior to validating rules and invariants.
+   - Each time, the computed fields of the embedded rows come first, at every depth: a computed field of the record may read them.
 4. **Persistence and Projections:**
    - Storage adapters (PostgreSQL, SQLite) may persist computed values as standard columns or virtual generated columns.
    - API projections (REST, GraphQL, MCP) serialize computed fields as normal readable properties.

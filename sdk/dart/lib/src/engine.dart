@@ -679,6 +679,11 @@ class ReferenceEngine {
     final fields = (entity['fields'] as Map<String, dynamic>?) ?? {};
     final result = Map<String, dynamic>.from(record);
 
+    // The rows of a record are computed first, so that its own fields read what they hold now.
+    for (final entry in record.entries) {
+      result[entry.key] = _computeRows(fields[entry.key], entry.value, 0);
+    }
+
     for (final entry in fields.entries) {
       final fieldName = entry.key;
       final rawDef = entry.value;
@@ -691,78 +696,124 @@ class ReferenceEngine {
         result[fieldName] = fieldDef['default'];
       }
 
-      final computeExpr = fieldDef['compute'];
-      if (computeExpr != null) {
-        if (computeExpr is String && computeExpr.contains('(') && computeExpr.endsWith(')')) {
-          final openIdx = computeExpr.indexOf('(');
-          final funcName = computeExpr.substring(0, openIdx).trim();
-          final argsStr = computeExpr.substring(openIdx + 1, computeExpr.length - 1).trim();
-          final argNames = argsStr.isNotEmpty
-              ? argsStr.split(',').map((p) => p.trim()).where((p) => p.isNotEmpty).toList()
-              : <String>[];
-          final inputMap = <String, dynamic>{};
-          for (final argName in argNames) {
-            inputMap[argName] = result[argName];
+      _computeField(fieldName, fieldDef, result);
+    }
+
+    return plain(result) as Map<String, dynamic>;
+  }
+
+  /// The value with the rows of embedded entities that it holds computed, at every depth.
+  dynamic _computeRows(dynamic field, dynamic value, int depth) {
+    if (depth > 16 || field is! Map) return value;
+    if (field['type'] == 'list') {
+      if (value is! List) return value;
+      return [for (final item in value) _computeRows(field['element'], item, depth + 1)];
+    }
+    final valueTypes = ValueTypes(document, entities);
+    final name = valueTypes.named(field);
+    final entity = entities[name];
+    final holder = entity is Map && entity['embedded'] == true ? entity : valueTypes.of(name);
+    if (holder == null || value is! Map) return value;
+    final fields = (holder['fields'] as Map?) ?? const {};
+    final row = <String, dynamic>{
+      for (final inner in value.entries)
+        inner.key as String: _computeRows(fields[inner.key], inner.value, depth + 1),
+    };
+    for (final inner in fields.entries) {
+      final def = inner.value;
+      _computeField(inner.key as String, def is Map<String, dynamic> ? def : const {}, row);
+    }
+    return row;
+  }
+
+  /// Gives a computed field its value, where this engine can evaluate its compute.
+  void _computeField(String fieldName, Map<String, dynamic> fieldDef, Map<String, dynamic> result) {
+    final computeExpr = fieldDef['compute'];
+    if (computeExpr != null) {
+      if (computeExpr is String && computeExpr.contains('(') && computeExpr.endsWith(')')) {
+        final openIdx = computeExpr.indexOf('(');
+        final funcName = computeExpr.substring(0, openIdx).trim();
+        final argsStr = computeExpr.substring(openIdx + 1, computeExpr.length - 1).trim();
+        final argNames = argsStr.isNotEmpty
+            ? argsStr.split(',').map((p) => p.trim()).where((p) => p.isNotEmpty).toList()
+            : <String>[];
+        final inputMap = <String, dynamic>{};
+        for (final argName in argNames) {
+          inputMap[argName] = result[argName];
+        }
+        final res = evaluateDecision(funcName, inputMap);
+        if (res.matched) {
+          final outVal = res.outputs;
+          if (outVal is Map && outVal.length == 1) {
+            result[fieldName] = outVal.values.first;
+          } else {
+            result[fieldName] = outVal;
           }
-          final res = evaluateDecision(funcName, inputMap);
-          if (res.matched) {
-            final outVal = res.outputs;
-            if (outVal is Map && outVal.length == 1) {
-              result[fieldName] = outVal.values.first;
-            } else {
-              result[fieldName] = outVal;
-            }
-          }
-        } else if (computeExpr is Map<String, dynamic>) {
-          if (computeExpr['type'] == 'call' && computeExpr['func'] == 'sum') {
-            final args = computeExpr['args'];
-            if (args is List && args.isNotEmpty) {
-              final firstArg = args[0];
-              if (firstArg is Map<String, dynamic> && firstArg['type'] == 'ref') {
-                final collectionKey = firstArg['name'] as String?;
-                if (collectionKey != null) {
-                  final lines = result[collectionKey];
-                  if (lines is List) {
-                    var total = Decimal(BigInt.zero, 0);
-                    for (final item in lines) {
-                      if (item is Map) {
-                        final qty = _amount(item['qty']);
-                        final unitPrice = _amount(item['unitPrice']);
-                        total += qty * unitPrice;
-                      }
+        }
+      } else if (computeExpr is Map<String, dynamic>) {
+        if (computeExpr['type'] == 'call' && computeExpr['func'] == 'sum') {
+          final args = computeExpr['args'];
+          if (args is List && args.isNotEmpty) {
+            final firstArg = args[0];
+            if (firstArg is Map<String, dynamic> && firstArg['type'] == 'ref') {
+              final collectionKey = firstArg['name'] as String?;
+              if (collectionKey != null) {
+                final lines = result[collectionKey];
+                if (lines is List) {
+                  var total = Decimal(BigInt.zero, 0);
+                  for (final item in lines) {
+                    if (item is Map) {
+                      final qty = _amount(item['qty']);
+                      final unitPrice = _amount(item['unitPrice']);
+                      total += qty * unitPrice;
                     }
-                    result[fieldName] = total.held;
                   }
+                  result[fieldName] = total.held;
                 }
               }
             }
-          } else if (computeExpr['type'] == 'call') {
-            final funcName = computeExpr['func'] as String?;
-            if (funcName != null) {
-              final inputMap = <String, dynamic>{};
-              final rawArgs = computeExpr['args'];
-              if (rawArgs is List) {
-                for (var i = 0; i < rawArgs.length; i++) {
-                  final arg = rawArgs[i];
-                  if (arg is Map && arg['type'] == 'ref') {
-                    final refName = arg['name'] as String?;
-                    if (refName != null) inputMap[refName] = result[refName];
-                  } else {
-                    inputMap['arg$i'] = arg;
-                  }
+          }
+        } else if (computeExpr['type'] == 'call') {
+          final funcName = computeExpr['func'] as String?;
+          if (funcName != null) {
+            final inputMap = <String, dynamic>{};
+            final rawArgs = computeExpr['args'];
+            if (rawArgs is List) {
+              for (var i = 0; i < rawArgs.length; i++) {
+                final arg = rawArgs[i];
+                if (arg is Map && arg['type'] == 'ref') {
+                  final refName = arg['name'] as String?;
+                  if (refName != null) inputMap[refName] = result[refName];
+                } else {
+                  inputMap['arg$i'] = arg;
                 }
               }
-              final res = evaluateDecision(funcName, inputMap);
-              if (res.matched) {
-                result[fieldName] = res.outputs;
-              }
+            }
+            final res = evaluateDecision(funcName, inputMap);
+            if (res.matched) {
+              result[fieldName] = res.outputs;
             }
           }
         }
       }
     }
+  }
 
-    return plain(result) as Map<String, dynamic>;
+  /// The invariants that the rows of the record break, or that this engine cannot evaluate.
+  List<Refused> _rowInvariants(String entityName, Map<String, dynamic> record) {
+    final valueTypes = ValueTypes(document, entities);
+    final fields = ((entities[entityName] as Map?)?['fields'] as Map?) ?? const {};
+    final broken = <Refused>[];
+    for (final entry in fields.entries) {
+      final def = entry.value;
+      if (def is! Map) continue;
+      final entity = entities[valueTypes.named(def['type'] == 'list' ? def['element'] : def)];
+      if (entity is! Map || entity['embedded'] != true) continue;
+      broken.addAll(valueTypes
+          .find(def, record[entry.key], entry.key as String)
+          .where((found) => found.code.startsWith('INVARIANT_')));
+    }
+    return broken;
   }
 
   /// Validates fields, requiredness, types, and enum values.
@@ -943,6 +994,10 @@ class ReferenceEngine {
     }
 
     final finalRecord = compute(entityName, nextRecord);
+    final broken = _rowInvariants(entityName, finalRecord);
+    if (broken.isNotEmpty) {
+      return ExecutionResult(ok: false, error: broken.first.code, message: broken.first.message);
+    }
     return ExecutionResult(
       ok: true,
       record: finalRecord,

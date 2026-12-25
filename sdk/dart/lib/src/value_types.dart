@@ -5,7 +5,8 @@ import 'eval.dart';
 ///
 /// A value of one is an object with no key besides the fields of its type, each held to what its
 /// field says, and the whole to the rules of the type. It is found wherever a field holds it:
-/// itself, as an entry of a list, or in a row of an embedded entity.
+/// itself, as an entry of a list, or in a row of an embedded entity. A row is held to the rules of
+/// its entity on the way.
 
 const _maxDepth = 16;
 const _largestWhole = 9007199254740991;
@@ -61,10 +62,38 @@ class ValueTypes {
     if (type != null) return _typed(name!, type, value, path, depth);
     final entity = _embedded(name);
     if (entity == null || value is! Map) return const [];
-    return [
+    final broken = [
       for (final inner in ((entity['fields'] as Map?) ?? const {}).entries)
         ...find(inner.value, value[inner.key], '$path.${inner.key}', depth + 1),
     ];
+    // As for a value of a type: a rule is only asked about a row whose fields hold.
+    return broken.isNotEmpty ? broken : _heldRow(entity, value, path);
+  }
+
+  /// What the rules and invariants of an embedded entity say of a row of it. One that reads a
+  /// computed field that this engine has no value for cannot be evaluated.
+  List<Refused> _heldRow(Map entity, Map value, String path) {
+    final record = Map<String, dynamic>.from(value);
+    final fields = (entity['fields'] as Map?) ?? const {};
+    final empty = <String>{
+      for (final field in fields.entries)
+        if (field.value is Map && (field.value as Map)['compute'] != null && record[field.key] == null)
+          field.key as String,
+    };
+    return [
+      ..._unheld(entity['rules'], 'check', 'RULE', record, path, empty),
+      ..._unheld(entity['invariants'], 'assert', 'INVARIANT', record, path, empty),
+    ];
+  }
+
+  static bool _reads(Object? node, Set<String> names) {
+    if (node is List) return node.any((inner) => _reads(inner, names));
+    if (node is! Map) return false;
+    final path = node[r'$bind'];
+    if (path is String) {
+      return names.contains((path.startsWith('record.') ? path.substring(7) : path).split('.').first);
+    }
+    return _reads(node['args'], names);
   }
 
   List<Refused> _typed(String name, Map type, Object? value, String path, int depth) {
@@ -94,14 +123,22 @@ class ValueTypes {
 
   /// The rules of a type that a value does not hold to, and those that cannot be evaluated here,
   /// which are refused rather than skipped.
-  List<Refused> _unheld(Object? declared, String check, String code, Map<String, dynamic> record, String path) {
+  List<Refused> _unheld(
+    Object? declared,
+    String check,
+    String code,
+    Map<String, dynamic> record,
+    String path, [
+    Set<String> empty = const {},
+  ]) {
     final broken = <Refused>[];
     for (final entry in declared is List ? declared : const []) {
       final rule = entry is Map ? entry : const {};
       final node = rule[check];
       final field = rule['field'] == null ? path : '$path.${rule['field']}';
       final versioned = rule['versions'] != null || rule['when'] != null;
-      final outcome = versioned || node is! Map && node is! List ? null : evalNode(node, record, null);
+      final unknown = versioned || node is! Map && node is! List || _reads(node, empty);
+      final outcome = unknown ? null : evalNode(node, record, null);
       if (outcome == null || !outcome.supported) {
         broken.add((
           field: field,
@@ -178,9 +215,11 @@ class ValueTypes {
       if (type != null) {
         found.addAll(_typed(name!, type, value, path, depth));
       } else if (entity != null) {
+        final before = found.length;
         for (final inner in ((entity['fields'] as Map?) ?? const {}).entries) {
           found.addAll(_field(inner.value as Map, value[inner.key], '$path.${inner.key}', depth + 1));
         }
+        if (found.length == before) found.addAll(_heldRow(entity, value, path));
       }
     }
     return found;

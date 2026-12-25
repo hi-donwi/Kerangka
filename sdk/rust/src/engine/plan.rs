@@ -219,7 +219,7 @@ impl Engine {
         let working = self.computed(request.entity, request.record.clone(), Some(&request.now))?;
         self.guarded(&operation, &request, &working)?;
         if let Declared::Action(action) = request.declared {
-            self.check_input(&action.input, &request.input)?;
+            self.check_input(&action.input, &request.input, &request.now)?;
         }
 
         let Request {
@@ -455,7 +455,7 @@ impl Engine {
     /// Whether the fields an operation changed can hold their new values, and the invariants hold.
     ///
     /// A field it left alone is not checked again, so a record that is older than a constraint can
-    /// still move through its workflow.
+    /// still move through its workflow. An invariant of a row is one of the record, and is.
     fn check_changes(
         &self,
         entity: &Entity,
@@ -466,10 +466,11 @@ impl Engine {
         let mut found = Vec::new();
         for (name, field) in &entity.fields {
             if before.get(name) != after.get(name) {
-                self.check_field(field, after.get(name), name, &mut found, 0);
+                self.check_field(field, after.get(name), name, &mut found, 0, Some(now));
             }
         }
         if found.is_empty() {
+            self.check_row_invariants(entity, after, now, &mut found);
             self.check_invariants(entity, after, Some(now), &mut found);
         }
         found

@@ -163,8 +163,14 @@ func (e *ReferenceEngine) validateValue(def, value any, path string, depth int) 
 			}
 		}
 	case map[string]any:
-		if entity := e.doc.Entities[e.embeddedIn(def)]; entity.Embedded {
-			errs = append(errs, e.validateFields(entity.Fields, held, path+".", depth+1)...)
+		if name := e.embeddedIn(def); e.doc.Entities[name].Embedded {
+			entity := e.doc.Entities[name]
+			broken := e.validateFields(entity.Fields, held, path+".", depth+1)
+			// As for a value type: a rule is only asked about a row whose fields hold.
+			if len(broken) == 0 {
+				broken = e.checkHeld(name, entity, held, path)
+			}
+			errs = append(errs, broken...)
 		}
 		if of, typed := e.valueType(targetName(def)); typed {
 			errs = append(errs, e.validateTyped(targetName(def), of, held, path, depth)...)

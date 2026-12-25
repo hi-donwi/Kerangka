@@ -913,9 +913,25 @@ export class Engine {
     const entity = this.ir.entities?.[entityName];
     if (!entity) return { ...record };
 
-    const result = this.exactRecord(entityName, record);
+    return this.computeFields(entity.fields ?? {}, this.exactRecord(entityName, record), now, 0);
+  }
 
-    for (const [fieldName, fieldDef] of Object.entries(entity.fields ?? {})) {
+  /** The rows a record holds are computed first, so that its own fields read what they hold now. */
+  private computeFields(
+    defs: Record<string, unknown>,
+    record: Record<string, unknown>,
+    now: string | Date | undefined,
+    depth: number
+  ): Record<string, unknown> {
+    const result = { ...record };
+    if (depth <= MAX_DECODE_DEPTH) {
+      for (const [name, def] of Object.entries(defs)) {
+        if (result[name] === undefined || result[name] === null) continue;
+        result[name] = this.computeRows(def, result[name], now, depth + 1);
+      }
+    }
+
+    for (const [fieldName, fieldDef] of Object.entries(defs)) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const f = fieldDef as any;
       if (f.compute && typeof f.compute === "object") {
@@ -938,6 +954,22 @@ export class Engine {
     }
 
     return result;
+  }
+
+  private computeRows(def: unknown, value: unknown, now: string | Date | undefined, depth: number): unknown {
+    const type = fieldTypeName(def);
+    if (type === "list") {
+      const element = (def as { element?: unknown }).element;
+      return Array.isArray(value) && element !== undefined
+        ? value.map((entry) => this.computeRows(element, entry, now, depth + 1))
+        : value;
+    }
+    const target = type === "ref" ? (def as { target?: string }).target : type;
+    if (!target || !isPlainRecord(value)) return value;
+    const entity = this.ir.entities?.[target];
+    if (entity) return entity.embedded ? this.computeFields(entity.fields ?? {}, value, now, depth) : value;
+    const valueType = this.valueTypeOf(def);
+    return valueType ? this.computeFields(valueType.fields, value, now, depth) : value;
   }
 
   /**
@@ -1143,30 +1175,64 @@ export class Engine {
     }
     this.validateFields(type.fields, value, `${path}.`, errors, depth + 1, now);
     if (errors.length > before) return;
+    this.checkConditions(type, value, path, errors, now);
+  }
 
+  /**
+   * The rules and invariants of an entity or an object type, for one record of it. A row or a value
+   * has a `path`, under which its findings stand; the record itself has none.
+   */
+  private checkConditions(
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    owner: any,
+    record: Record<string, unknown>,
+    path: string | undefined,
+    errors: ValidationErrorItem[],
+    now?: string | Date
+  ): void {
     const holds = (check: unknown): boolean | undefined => {
       try {
-        return Boolean(evaluate(check as ExprNode, this.evalContext({ record: value, data: value, now })));
+        return Boolean(evaluate(check as ExprNode, this.evalContext({ record, data: record, now })));
       } catch {
         return undefined;
       }
     };
-    for (const rule of type.rules ?? []) {
-      const passed = holds(rule.check);
+    const at = (field: string | undefined) =>
+      path === undefined ? field : field === undefined ? path : `${path}.${field}`;
+
+    for (const rule of owner.rules ?? []) {
+      // A versioned rule (PLAN.md §5.12) keeps the check that was valid when the
+      // record happened, so a rate change does not rewrite history.
+      let check: unknown = rule.check;
+      let message: string = rule.message;
+      if (Array.isArray(rule.versions) && rule.versions.length > 0) {
+        const chosen = this.applicableVersion(rule.versions, this.effectiveDateOf(rule.effectiveDate, record, now));
+        if (chosen.error !== undefined) {
+          errors.push({ id: rule.id, field: at(rule.field), message: chosen.error, code: chosen.code });
+          continue;
+        }
+        check = chosen.version.check;
+        message = chosen.version.message ?? rule.message;
+      }
+
+      // A check that nobody compiled: a record is let by, as it was; a row or a value is refused.
+      if (path === undefined && (!check || typeof check !== "object")) continue;
+      const passed = holds(check);
       if (passed) continue;
       errors.push({
         id: rule.id,
-        field: rule.field === undefined ? path : `${path}.${rule.field}`,
-        message: rule.message,
+        field: at(rule.field),
+        message,
         code: passed === false ? "RULE_FAILED" : "RULE_EVALUATION_ERROR",
       });
     }
-    for (const invariant of type.invariants ?? []) {
+    for (const invariant of owner.invariants ?? []) {
+      if (path === undefined && (!invariant.assert || typeof invariant.assert !== "object")) continue;
       const passed = holds(invariant.assert);
       if (passed) continue;
       errors.push({
         id: invariant.id,
-        field: path,
+        ...(path === undefined ? {} : { field: path }),
         message: invariant.message,
         code: passed === false ? "INVARIANT_FAILED" : "INVARIANT_EVALUATION_ERROR",
       });
@@ -1187,7 +1253,10 @@ export class Engine {
     const errors: ValidationErrorItem[] = [];
     for (const [name, def] of Object.entries(defs ?? {})) {
       const value = input?.[name];
-      if (value !== undefined && value !== null) this.validateValue(def, value, name, errors, 0, now);
+      // The rows of an input are checked as they will stand in a record: with their computed fields.
+      if (value !== undefined && value !== null) {
+        this.validateValue(def, this.computeRows(def, value, now, 0), name, errors, 0, now);
+      }
     }
     return errors[0];
   }
@@ -1216,7 +1285,12 @@ export class Engine {
     const target = type === "ref" ? (def as { target?: string }).target : type;
     if (!target || !isPlainRecord(value)) return;
     const entity = this.ir.entities?.[target];
-    if (entity?.embedded) this.validateFields(entity.fields ?? {}, value, `${path}.`, errors, depth + 1, now);
+    if (entity?.embedded) {
+      // As for a value of an object type: a rule is only asked about a row whose fields hold.
+      const before = errors.length;
+      this.validateFields(entity.fields ?? {}, value, `${path}.`, errors, depth + 1, now);
+      if (errors.length === before) this.checkConditions(entity, value, path, errors, now);
+    }
     const valueType = this.valueTypeOf(def);
     if (valueType) this.validateTyped(valueType, value, path, errors, depth, now);
   }
@@ -1240,78 +1314,8 @@ export class Engine {
     // 1. Field-level validation, and the rows of an embedded entity the record holds
     this.validateFields(entity.fields ?? {}, record, "", errors, 0, now);
 
-    // 2. Business Rules validation
-    if (Array.isArray(entity.rules)) {
-      for (const rule of entity.rules) {
-        // A versioned rule (PLAN.md §5.12) keeps the check that was valid when the
-        // record happened, so a rate change does not rewrite history.
-        let check: unknown = rule.check;
-        let message: string = rule.message;
-        if (Array.isArray(rule.versions) && rule.versions.length > 0) {
-          const chosen = this.applicableVersion(rule.versions, this.effectiveDateOf(
-            rule.effectiveDate,
-            record,
-            now
-          ));
-          if (chosen.error !== undefined) {
-            errors.push({
-              id: rule.id,
-              field: rule.field,
-              message: chosen.error,
-              code: chosen.code,
-            });
-            continue;
-          }
-          check = chosen.version.check;
-          message = chosen.version.message ?? rule.message;
-        }
-
-        if (check && typeof check === "object") {
-          try {
-            const passed = Boolean(evaluate(check as ExprNode, this.evalContext({ record, data: record, now })));
-            if (!passed) {
-              errors.push({
-                id: rule.id,
-                field: rule.field,
-                message,
-                code: "RULE_FAILED",
-              });
-            }
-          } catch {
-            errors.push({
-              id: rule.id,
-              field: rule.field,
-              message,
-              code: "RULE_EVALUATION_ERROR",
-            });
-          }
-        }
-      }
-    }
-
-    // 3. Domain Invariants validation
-    if (Array.isArray(entity.invariants)) {
-      for (const inv of entity.invariants) {
-        if (inv.assert && typeof inv.assert === "object") {
-          try {
-            const passed = Boolean(evaluate(inv.assert as ExprNode, this.evalContext({ record, data: record, now })));
-            if (!passed) {
-              errors.push({
-                id: inv.id,
-                message: inv.message,
-                code: "INVARIANT_FAILED",
-              });
-            }
-          } catch {
-            errors.push({
-              id: inv.id,
-              message: inv.message,
-              code: "INVARIANT_EVALUATION_ERROR",
-            });
-          }
-        }
-      }
-    }
+    // 2. Business rules and domain invariants
+    this.checkConditions(entity, record, undefined, errors, now);
 
     return {
       valid: errors.length === 0,
