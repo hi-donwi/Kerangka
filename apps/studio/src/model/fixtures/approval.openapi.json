@@ -161,7 +161,7 @@
       },
       "post": {
         "summary": "Create a new Request",
-        "description": "Who may call it: the roles `employee`, each only for the records that a condition allows.",
+        "description": "Who may call it: the role `employee`, only for the records that a condition allows.",
         "operationId": "createRequest",
         "tags": [
           "Request"
@@ -643,7 +643,7 @@
       ],
       "post": {
         "summary": "Execute submit transition on Request",
-        "description": "Transitions Request from draft to submitted.\n\nWho may call it: a caller with one of the roles `employee`. A guard of the model must also hold.",
+        "description": "Transitions Request from draft to submitted.\n\nWho may call it: a caller with the role `employee`. A guard of the model must also hold.",
         "operationId": "request_submit",
         "tags": [
           "Request"
@@ -859,7 +859,7 @@
       ],
       "post": {
         "summary": "Execute approve transition on Request",
-        "description": "Transitions Request from submitted to approved.\n\nWho may call it: a caller with one of the roles `manager`. A guard of the model must also hold.",
+        "description": "Transitions Request from submitted to approved.\n\nWho may call it: a caller with the role `manager`. A guard of the model must also hold.",
         "operationId": "request_approve",
         "tags": [
           "Request"
@@ -1075,7 +1075,7 @@
       ],
       "post": {
         "summary": "Execute reject transition on Request",
-        "description": "Transitions Request from submitted to rejected.\n\nWho may call it: a caller with one of the roles `manager`. A guard of the model must also hold.",
+        "description": "Transitions Request from submitted to rejected.\n\nWho may call it: a caller with the role `manager`. A guard of the model must also hold.",
         "operationId": "request_reject",
         "tags": [
           "Request"

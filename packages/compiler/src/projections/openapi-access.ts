@@ -92,6 +92,7 @@ export function mayNotRead(change: AccessDescription, read: AccessDescription): 
 }
 
 const names = (roles: readonly string[]): string => roles.map((role) => `\`${role}\``).join(", ");
+const theRoles = (roles: readonly string[]): string => `the ${roles.length === 1 ? "role" : "roles"} ${names(roles)}`;
 
 /** The same facts in plain words, for the description of the operation. */
 export function accessSentences(access: AccessDescription): string {
@@ -102,16 +103,15 @@ export function accessSentences(access: AccessDescription): string {
     sentences.push("Who may call it: nobody.");
   } else {
     const { roles = [], conditionalRoles = [] } = access;
-    if (roles.length > 0) sentences.push(`Who may call it: a caller with one of the roles ${names(roles)}.`);
+    if (roles.length > 0) sentences.push(`Who may call it: a caller with ${roles.length > 1 ? "one of " : ""}${theRoles(roles)}.`);
     if (conditionalRoles.length > 0) {
       sentences.push(
-        `${roles.length > 0 ? "Also" : "Who may call it:"} the roles ${names(conditionalRoles)}, ` +
-        "each only for the records that a condition allows."
+        `${roles.length > 0 ? "Also" : "Who may call it:"} ${theRoles(conditionalRoles)}, ` +
+        `${conditionalRoles.length > 1 ? "each " : ""}only for the records that a condition allows.`
       );
     }
-    if (access.alsoRequiresOneOf) {
-      sentences.push(`The caller needs one of ${names(access.alsoRequiresOneOf)} as well.`);
-    }
+    const also = access.alsoRequiresOneOf;
+    if (also) sentences.push(`The caller needs ${also.length > 1 ? "one of " : ""}${theRoles(also)} as well.`);
   }
   if (access.readFilter) {
     sentences.push("A read filter applies: a record outside it is not listed, and asking for it is refused.");
@@ -140,8 +140,8 @@ export function fieldAccessSchema(
     access[operation] = describeAccess([requirement]);
     const { roles, conditionalRoles } = requirement;
     const who = [
-      ...(roles.length > 0 ? [`the roles ${names(roles)}`] : []),
-      ...(conditionalRoles.length > 0 ? [`the roles ${names(conditionalRoles)} where a condition on the record allows it`] : []),
+      ...(roles.length > 0 ? [theRoles(roles)] : []),
+      ...(conditionalRoles.length > 0 ? [`${theRoles(conditionalRoles)} where a condition on the record allows it`] : []),
     ];
     sentences.push(...(who.length > 0 ? [`${start} ${who.join(", and by ")}.`, others] : [nobody]));
   }
