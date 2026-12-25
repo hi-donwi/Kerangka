@@ -266,7 +266,7 @@ func TestAStoreThatIgnoresTheTenantDoesNotOpenIt(t *testing.T) {
 
 func TestWhatTheServerKeepsIsNotTheCallersToSet(t *testing.T) {
 	srv := server.New(tenantDocument(), nil)
-	forged := `"createdBy":"boss","updatedBy":"boss","createdAt":"2001-01-01T00:00:00Z","version":40,"deleted":true,"created_by":"boss"`
+	forged := `"createdBy":"boss","updatedBy":"boss","createdAt":"2001-01-01T00:00:00Z","version":404040,"deleted":true,"created_by":"boss"`
 	created := alpha.record(t, srv, 201, "POST", "/api/Contract", `{"id":"c-1","title":"One",`+forged+`}`)
 	if created["createdBy"] != "u-a" || created["updatedBy"] != "u-a" {
 		t.Fatalf("the create is not signed by its caller: %v", created)
@@ -276,7 +276,8 @@ func TestWhatTheServerKeepsIsNotTheCallersToSet(t *testing.T) {
 		t.Fatalf("the update did not keep who created the record, or who changed it: %v", updated)
 	}
 	text := alpha.send(t, srv, "GET", "/api/Contract/c-1", "").Body.String()
-	for _, value := range []string{"boss", "2001-01-01", "40", "deleted", "now()", "actor.id"} {
+	// No value here may be part of a time of day, for the answer has two.
+	for _, value := range []string{"boss", "2001-01-01", "404040", "deleted", "now()", "actor.id"} {
 		if strings.Contains(text, value) {
 			t.Fatalf("%q was stored: %s", value, text)
 		}
