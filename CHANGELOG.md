@@ -6,6 +6,24 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-25
+
+Access rights down to the single field, and a REST API that documents itself: roles that include roles, closed models,
+lists under a condition, `PATCH`, a base path, and a reference page at `/docs`. **Upgrade if anyone but you can reach a
+server that runs your model.** Six entries under Security close ways to read or change more than the model allows.
+
+This version refuses callers that 0.9.0 let through. To upgrade:
+
+1. Raise the version. A project on `^0.9.0` does not take this one by itself. Raise the engines of the other languages
+   with it: an engine of 0.9.0 does not know the `permissions` of a field and answers with all of them.
+2. Run `kerangka verify` on the model, and look for `"roles": []`. It let everyone run the action or transition, and now
+   lets nobody. Leave `roles` out, or write `"everyone"`, where everyone should.
+3. For an action called `create`, `update` or `delete`, check that `permissions` names every role that has to run it.
+4. Check that your proxy or host sets the actor headers for `/api/mcp/call` as for the REST routes.
+5. Compile the model again if you deploy a compiled one. `kerangka access <model>` then shows who may do what.
+6. Look at your clients. The Hono adapter writes a decimal as a string, and a caller who may not read a record gets only
+   its key as the answer to a change. In Rust, `accept_write` takes the actor.
+
 ### Security
 
 - **An attribute that the actor lacks grants nothing, in `permissions` and in `when`.** Where `update` is granted under
