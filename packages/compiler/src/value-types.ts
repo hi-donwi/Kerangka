@@ -188,7 +188,7 @@ export class ValueTypes {
       if (own[key] !== undefined && own[key] !== base[key]) widened(`it changes the ${key}`, "Declare another type for another size.");
     }
     if (own.unique) result.unique = true;
-    for (const key of ["default", "description", "compute", "renamedFrom"] as const) {
+    for (const key of ["default", "description", "compute", "renamedFrom", "system", "immutable"] as const) {
       if (own[key] !== undefined) (result as unknown as Record<string, unknown>)[key] = own[key];
     }
     return result;

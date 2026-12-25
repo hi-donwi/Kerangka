@@ -1,3 +1,4 @@
+import { Engine } from "@kerangka/engine-ts";
 import { OFFICIAL_PACKS, STD_PACKAGE } from "@kerangka/std";
 import { describe, expect, it } from "vitest";
 import { compile, CompilerError } from "../src/index.js";
@@ -46,6 +47,18 @@ describe("named types", () => {
     expect(fields.tag).toMatchObject({ type: "enum", values: ["a"] });
     expect(fields.rate).toMatchObject({ type: "decimal", precision: 5, scale: 2, min: 0 });
     expect(kir.types).toBeUndefined();
+  });
+
+  it("keeps what a trait says of its field, which only the server sets", () => {
+    const kir = compile({
+      kerangka: "0.1",
+      app: "value-types",
+      types: { Mail: "string <= 50" },
+      traits: { signed: { fields: { signer: { type: "Mail!", system: true, immutable: true } } } },
+      entities: { Doc: { traits: ["signed"], fields: { id: "string!" } } },
+    } as never);
+    expect(kir.entities.Doc!.fields.signer).toEqual({ type: "string", max: 50, required: true, system: true, immutable: true });
+    expect(new Engine(kir).acceptWrite("Doc", { id: "d-1", signer: "someone@else" })).toEqual({ ok: true, values: { id: "d-1" } });
   });
 
   it("compiles object types under one name, with their nested types", () => {
