@@ -8,7 +8,7 @@
  */
 
 import { pointer, SourceLocator, suggestion } from "../diagnostics.js";
-import { AccessRules, PERMISSION_OPERATIONS, roleNames } from "../access.js";
+import { AccessRules, conditionsOf, listProblem, PERMISSION_OPERATIONS, roleNames, writtenFilter } from "../access.js";
 import { CompilerDiagnostic, KIRDocument } from "../types.js";
 import { roleGranted, screenRequirement } from "../navigation.js";
 
@@ -501,6 +501,31 @@ function nobodyRuns(what: string, access: unknown, example: string): Pick<Compil
 }
 
 /**
+ * Conditions for `read` that a list cannot evaluate. They hold for a record on its own, and the
+ * roles that have them cannot list (ADR-0072).
+ */
+function verifyListedReads(entities: Record<string, unknown>, locator?: SourceLocator): CompilerDiagnostic[] {
+  return Object.entries(entities).flatMap(([name, entity]) => {
+    if (!isRecord(entity) || !isRecord(entity.permissions)) return [];
+    const fields = isRecord(entity.fields) ? entity.fields : {};
+    const conditions = conditionsOf(entity.permissions.read);
+    const problem = conditions.map(([, condition]) => listProblem(condition, fields)).find((found) => found !== undefined);
+    if (!problem) return [];
+    const path = pointer("entities", name, "permissions", "read");
+    const position = locator?.locate(path);
+    return {
+      severity: "warning" as const,
+      code: "PERMISSION_READ_NOT_LISTED",
+      message: `${listed(conditions.map(([role]) => `'${role}'`))} may read one '${name}' at a time, and cannot list them: a condition ${problem}.`,
+      path,
+      line: position?.line,
+      column: position?.column,
+      hint: "Compare fields, literals, attributes of the actor and now(), such as \"ownerId == actor.id\", to let a list apply it.",
+    };
+  });
+}
+
+/**
  * Conditions that ask `actor.roles` for a role that another role includes. Whoever has only the
  * other role does not have this one, because including a role gives its grants and not its name.
  */
@@ -540,7 +565,7 @@ function verifyIncludedRoles(doc: KIRDocument | Record<string, unknown>, locator
     const parts = Array.isArray(node) ? node : Array.isArray((node as { args?: unknown }).args) ? (node as { args: unknown[] }).args : [];
     if (parts.some(isRoles)) {
       for (const part of parts) {
-        const value = isRecord(part) ? part.literal : part;
+        const value = isRecord(part) ? part.literal : Array.isArray(part) && part[0] === "literal" ? part[1] : part;
         if (typeof value === "string" && includers.has(value)) report(value, path);
       }
     }
@@ -548,7 +573,9 @@ function verifyIncludedRoles(doc: KIRDocument | Record<string, unknown>, locator
     const condition = Array.isArray(node) ? typeof node[0] === "string" : "$expr" in node;
     for (const [key, value] of Object.entries(node)) visit(value, condition || key === "args" ? path : [...path, key]);
   };
-  visit(doc.entities, ["entities"]);
+  for (const [name, entity] of Object.entries(isRecord(doc.entities) ? doc.entities : {})) {
+    visit(isRecord(entity) ? { ...entity, readFilter: writtenFilter(entity) } : entity, ["entities", name]);
+  }
   return [...findings.values()];
 }
 
@@ -682,6 +709,8 @@ export function verifyPermissions(
       }
     }
   }
+
+  findings.push(...verifyListedReads(entities, locator));
 
   // A model that names no role has no access control to complete.
   if (appRoles.length > 0 || activeRoles.size > 0) findings.push(...open);

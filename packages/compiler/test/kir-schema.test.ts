@@ -51,7 +51,7 @@ const everything = {
         },
       ],
       invariants: [{ id: "positive", assert: "total >= 0", message: "Not below zero" }],
-      permissions: { read: ["admin", "clerk"], update: { admin: true, clerk: "status == 'open'" }, delete: [], create: "everyone" },
+      permissions: { read: { admin: true, clerk: "status != 'paid'" }, update: { admin: true, clerk: "status == 'open'" }, delete: [], create: "everyone" },
       workflow: {
         field: "status",
         states: ["open", "sent", "paid"],

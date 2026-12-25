@@ -1,14 +1,14 @@
 package server_test
 
-// The Go engine has no expression evaluator yet. Whatever it cannot decide (a guard, a
-// conditional permission, a read filter) it must refuse rather than skip: skipping grants
-// what the model forbids (ADR-0008, ADR-0044). These tests failed against the previous server,
-// which enforced no entity permissions, ignored guards, and stored updates unvalidated.
+// Whatever this server cannot decide (a guard outside the subset it evaluates, a conditional
+// permission, a read filter that was not compiled) it must refuse rather than skip: skipping
+// grants what the model forbids (ADR-0008, ADR-0044).
 
 import (
 	"bytes"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/hi-donwi/kerangka/sdk/go/pkg/kir"
@@ -42,6 +42,10 @@ func guardedDocument() *kir.Document {
 			"Note": {
 				Fields:     map[string]any{"id": map[string]any{"type": "string", "required": true}},
 				ReadFilter: []any{"==", []any{"get", "ownerId"}, []any{"actor", "id"}},
+			},
+			"Draft": {
+				Fields:     map[string]any{"id": map[string]any{"type": "string", "required": true}},
+				ReadFilter: "ownerId == actor.id",
 			},
 		},
 	}
@@ -118,13 +122,12 @@ func TestAGuardIsRefusedNotSkipped(t *testing.T) {
 	}
 }
 
-func TestAReadFilterIsRefusedNotSkipped(t *testing.T) {
+func TestAReadFilterThatWasNotCompiledIsRefusedNotSkipped(t *testing.T) {
 	srv := server.New(guardedDocument(), nil)
-	if w := do(t, srv, "GET", "/api/Note", "admin", ""); w.Code != http.StatusNotImplemented {
-		t.Fatalf("list under read filter: expected 501, got %d", w.Code)
-	}
-	if w := do(t, srv, "GET", "/api/Note/n-1", "admin", ""); w.Code != http.StatusNotImplemented {
-		t.Fatalf("get under read filter: expected 501, got %d", w.Code)
+	for _, path := range []string{"/api/Draft", "/api/Draft/n-1"} {
+		if w := do(t, srv, "GET", path, "admin", ""); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "READ_FILTER_NOT_COMPILED") {
+			t.Errorf("%s: expected 403 READ_FILTER_NOT_COMPILED, got %d: %s", path, w.Code, w.Body)
+		}
 	}
 }
 

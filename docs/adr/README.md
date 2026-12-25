@@ -74,3 +74,4 @@ This directory records all significant architectural, semantic, and structural d
 | [0068](0068-a-model-with-roles-says-who-may-do-what.md) | A Model With Roles Says Who May Do What | Accepted | 2026-12-25 |
 | [0069](0069-roles-include-roles-and-a-model-can-be-closed.md) | Roles Include Roles, and a Model Can Be Closed | Accepted | 2026-12-25 |
 | [0070](0070-patch-is-a-json-merge-patch.md) | `PATCH` Is a JSON Merge Patch | Accepted | 2026-12-25 |
+| [0072](0072-a-condition-for-read-filters-lists.md) | A Condition for `read` Filters Lists | Accepted | 2026-12-25 |

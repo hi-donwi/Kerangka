@@ -46,14 +46,14 @@ describe("a role that includes others", () => {
     const { permissions } = memoOf({
       permissions: {
         update: { member: "ownerId == actor.id", clerk: "status == 'draft'" },
-        read: { member: "ownerId == actor.id", clerk: true },
+        create: { member: "ownerId == actor.id", clerk: true },
         delete: { member: true, manager: false },
       },
     });
     const both = "(status == 'draft') || (ownerId == actor.id)";
     expect(permissions).toEqual({
       update: { member: "ownerId == actor.id", clerk: both, manager: both },
-      read: { member: "ownerId == actor.id", clerk: true, manager: true },
+      create: { member: "ownerId == actor.id", clerk: true, manager: true },
       delete: { member: true, manager: false, clerk: true },
     });
   });
@@ -98,6 +98,70 @@ describe("a role that includes others", () => {
     expect(found(memo("contains(actor.roles, 'manager') || ownerId == 'clerk'"))).toEqual([]);
     expect(found(model({ permissions: { ...every, update: { auditor: "contains(actor.roles, 'member')" } } }))).toEqual([
       "warning PERMISSION_INCLUDED_ROLE_MISSED /entities/Memo/permissions/update/auditor",
+    ]);
+  });
+});
+
+describe("a condition for `read`", () => {
+  const roles = ["actor", "roles"];
+  const has = (role: string) => ["in", ["literal", role], roles];
+  const own = ["==", ["get", "ownerId"], ["actor", "id"]];
+
+  it("is written into the read filter, where a list applies it", () => {
+    const memo = memoOf({ permissions: { read: { member: "ownerId == actor.id", clerk: true, auditor: false } } });
+    expect(memo.permissions).toEqual({ read: { member: true, clerk: true, auditor: false, manager: true } });
+    expect(memo.readConditions).toEqual({ member: "ownerId == actor.id" });
+    expect(memo.readFilter).toEqual(["or", ["not", has("member")], ["or", has("clerk"), has("manager")], ["and", has("member"), own]]);
+  });
+
+  it("adds to the read filter that the model has", () => {
+    const { readFilter } = memoOf({ readFilter: "status == 'final'", permissions: { read: { auditor: "ownerId == actor.id" } } });
+    expect(readFilter).toEqual(["and", ["==", ["get", "status"], ["literal", "final"]], ["or", ["not", has("auditor")], ["and", has("auditor"), own]]]);
+  });
+
+  it("may ask for a role, and name a field `state`", () => {
+    const memo = {
+      fields: { id: "string!", state: "string" },
+      permissions: { read: { auditor: "state == 'open' || contains(actor.roles, 'lead')" } },
+    };
+    expect(memoOf(memo).readFilter).toEqual([
+      "or",
+      ["not", has("auditor")],
+      ["and", has("auditor"), ["or", ["==", ["get", "state"], ["literal", "open"]], has("lead")]],
+    ]);
+  });
+
+  it("stays with the permission, for all roles, where a list cannot evaluate one", () => {
+    const memo = { permissions: { ...every, read: { member: "ownerId == actor.id", auditor: "len(ownerId) > 3", clerk: true } } };
+    const { permissions, readFilter, readConditions } = memoOf(memo);
+    expect(permissions!.read).toEqual({ member: "ownerId == actor.id", auditor: "len(ownerId) > 3", clerk: true, manager: true });
+    expect([readFilter, readConditions]).toEqual([undefined, undefined]);
+    const [warning] = verifyDocument(compile(model(memo))).warnings.filter(({ code }) => code === "PERMISSION_READ_NOT_LISTED");
+    expect(warning).toMatchObject({ path: "/entities/Memo/permissions/read" });
+    expect(warning!.message).toMatch(/^'member' and 'auditor' may read one 'Memo' at a time, and cannot list them: a condition compares the result of 'len'/);
+  });
+
+  it("lets each role see its own records in the engine, and leaves a store only what is about them", () => {
+    const engine = new Engine(
+      compile(model({ permissions: { read: { member: "ownerId == actor.id", auditor: "status == 'final'", manager: true, clerk: false } } }))
+    );
+    const where = (...held: string[]) => (engine.authorizeRead("Memo", { id: "u", roles: held }) as { where: unknown }).where;
+    const final = ["==", ["get", "status"], ["literal", "final"]];
+    expect(where("member")).toEqual(own);
+    expect(where("member", "auditor")).toEqual(["or", own, final]);
+    expect(where("member", "manager")).toBeNull();
+    // Whoever may not read at all is refused by the permission. An update finds its record.
+    expect(where("clerk")).toBeNull();
+    expect(engine.canOperate("Memo", "read", { roles: ["member"] }).allowed).toBe(true);
+    expect(engine.canOperate("Memo", "read", { roles: ["clerk"] })).toMatchObject({ allowed: false, code: "PERMISSION_DENIED" });
+    expect(engine.canOperate("Memo", "read", undefined)).toMatchObject({ allowed: false, code: "PERMISSION_DENIED" });
+  });
+
+  it("is no missed role for `verify`, which still warns of one in a filter that the model wrote", () => {
+    const memo = (readFilter?: string) => model({ ...(readFilter ? { readFilter } : {}), permissions: { ...every, read: { member: "ownerId == actor.id" } } });
+    expect(found(memo())).toEqual([]);
+    expect(found(memo("in('clerk', actor.roles) || status == 'final'"))).toEqual([
+      "warning PERMISSION_INCLUDED_ROLE_MISSED /entities/Memo/readFilter",
     ]);
   });
 });

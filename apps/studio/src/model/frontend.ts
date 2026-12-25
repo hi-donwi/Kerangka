@@ -117,7 +117,8 @@ export function screenAccess(screen: Pick<FlowScreen, "requirement">, role: stri
   if (roleGranted(permissions, need.operation, role, false, actions)) return { kind: "allowed" };
   if (need.conditional && roleGranted(permissions, need.operation, role, true, actions)) return { kind: "on-submit" };
   if (need.operation === "read" && roleGranted(permissions, "read", role, true)) {
-    return { kind: "refused", reason: `${who} may read ${need.entity} only under a condition, which a list cannot apply.` };
+    if (!entity?.readNotListed) return { kind: "allowed" };
+    return { kind: "refused", reason: `${who} may read ${need.entity} only under a condition that a list cannot evaluate.` };
   }
   return { kind: "refused", reason: `${who} is not granted ${need.operation} on ${need.entity}.` };
 }

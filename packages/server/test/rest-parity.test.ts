@@ -23,7 +23,7 @@ const kir = compile({
       },
       permissions: {
         create: ["clerk"],
-        read: { clerk: true, keeper: "label == actor.id" },
+        read: { clerk: true, keeper: "len(label) > 1 && label == actor.id" },
         update: ["clerk"],
         delete: ["clerk"],
       },

@@ -164,7 +164,7 @@ describe("the other way round", () => {
   it("says who may call, and names the actor headers where the answer depends on them", () => {
     const paths = (generateOpenAPI(kir) as any).paths;
     expect(paths["/api/order"].post["x-kerangka-access"]).toEqual({ access: "roles", roles: ["clerk", "admin"] });
-    expect(paths["/api/order"].get["x-kerangka-access"]).toEqual({ access: "roles", roles: ["admin"] });
+    expect(paths["/api/order"].get["x-kerangka-access"]).toEqual({ access: "roles", roles: ["admin"], conditionalRoles: ["clerk"] });
     expect(paths["/api/order/{id}"].get["x-kerangka-access"]).toEqual({ access: "roles", roles: ["admin"], conditionalRoles: ["clerk"] });
     expect(paths["/api/order/{id}"].delete["x-kerangka-access"]).toEqual({ access: "none" });
     expect(paths["/api/order/{id}/actions/pay"].post["x-kerangka-access"]).toEqual({ access: "open", guard: true });

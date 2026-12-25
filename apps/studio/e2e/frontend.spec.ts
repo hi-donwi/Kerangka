@@ -93,14 +93,14 @@ test("adds a list to navigation, filters it by role, and saves the list to the s
 
 test("draws a route the host will refuse as a refusal", async ({ page }) => {
   const varied = JSON.parse(model);
-  varied.entities.Request.permissions.read = { employee: "employeeId == actor.id", manager: true };
+  varied.entities.Request.permissions.read = { employee: "len(title) > 3", manager: true };
   varied.navigation = ["requests"];
   await writeFile(join(root, "app.kerangka.json"), JSON.stringify(varied, null, 2));
   await openFrontend(page);
   await expect(canvas(page).locator(".react-flow__edge.edge-refused")).toHaveCount(1);
   await page.getByRole("button", { name: "Role employee", exact: true }).click();
   const refused = details(page).getByRole("region", { name: "Refused routes" });
-  await expect(refused).toContainText("may read Request only under a condition, which a list cannot apply.");
+  await expect(refused).toContainText("may read Request only under a condition that a list cannot evaluate.");
   await page.getByRole("button", { name: "Role manager", exact: true }).click();
   await expect(details(page).getByRole("region", { name: "Refused routes" })).toHaveCount(0);
 });

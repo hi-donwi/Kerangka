@@ -1,0 +1,1032 @@
+{
+  "suite": "access",
+  "description": "Which records an actor may read, list, change and delete",
+  "cases": [
+    {
+      "id": "a-role-of-the-list",
+      "description": "A list of roles lets each of them do it to every record",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "access-test",
+          "roles": ["admin", "clerk", "member", "guest"],
+          "entities": {
+            "Note": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "status": "enum(draft, final) = draft",
+                "team": "string",
+                "total": "decimal(12,2)",
+                "locked": "bool"
+              },
+              "permissions": {"read": ["clerk", "member"]}
+            }
+          }
+        },
+        "entity": "Note",
+        "operation": "read",
+        "actor": {"id": "ann", "roles": ["member"]},
+        "records": [
+          {"id": "n-1", "ownerId": "ann", "status": "draft", "team": "red", "total": "9.50", "locked": false},
+          {"id": "n-2", "ownerId": "bea", "status": "final", "team": "red", "total": "120.00", "locked": true},
+          {"id": "n-3", "ownerId": "ann", "status": "final", "total": "1000.00"},
+          {"id": "n-4", "status": "draft"}
+        ]
+      },
+      "expect": {"records": ["n-1", "n-2", "n-3", "n-4"], "list": ["n-1", "n-2", "n-3", "n-4"]}
+    },
+    {
+      "id": "a-role-outside-the-list",
+      "description": "A role that the list does not name may not",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "access-test",
+          "roles": ["admin", "clerk", "member", "guest"],
+          "entities": {
+            "Note": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "status": "enum(draft, final) = draft",
+                "team": "string",
+                "total": "decimal(12,2)",
+                "locked": "bool"
+              },
+              "permissions": {"read": ["clerk", "member"]}
+            }
+          }
+        },
+        "entity": "Note",
+        "operation": "read",
+        "actor": {"id": "ann", "roles": ["guest"]},
+        "records": [
+          {"id": "n-1", "ownerId": "ann", "status": "draft", "team": "red", "total": "9.50", "locked": false},
+          {"id": "n-2", "ownerId": "bea", "status": "final", "team": "red", "total": "120.00", "locked": true},
+          {"id": "n-3", "ownerId": "ann", "status": "final", "total": "1000.00"},
+          {"id": "n-4", "status": "draft"}
+        ]
+      },
+      "expect": {"records": [], "list": "PERMISSION_DENIED"}
+    },
+    {
+      "id": "an-empty-list",
+      "description": "An empty list lets nobody do it",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "access-test",
+          "roles": ["admin", "clerk", "member", "guest"],
+          "entities": {
+            "Note": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "status": "enum(draft, final) = draft",
+                "team": "string",
+                "total": "decimal(12,2)",
+                "locked": "bool"
+              },
+              "permissions": {"read": []}
+            }
+          }
+        },
+        "entity": "Note",
+        "operation": "read",
+        "actor": {"id": "ann", "roles": ["admin"]},
+        "records": [
+          {"id": "n-1", "ownerId": "ann", "status": "draft", "team": "red", "total": "9.50", "locked": false},
+          {"id": "n-2", "ownerId": "bea", "status": "final", "team": "red", "total": "120.00", "locked": true},
+          {"id": "n-3", "ownerId": "ann", "status": "final", "total": "1000.00"},
+          {"id": "n-4", "status": "draft"}
+        ]
+      },
+      "expect": {"records": [], "list": "PERMISSION_DENIED"}
+    },
+    {
+      "id": "nobody-asks",
+      "description": "Without an actor there is no role",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "access-test",
+          "roles": ["admin", "clerk", "member", "guest"],
+          "entities": {
+            "Note": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "status": "enum(draft, final) = draft",
+                "team": "string",
+                "total": "decimal(12,2)",
+                "locked": "bool"
+              },
+              "permissions": {"read": ["member"]}
+            }
+          }
+        },
+        "entity": "Note",
+        "operation": "read",
+        "actor": null,
+        "records": [
+          {"id": "n-1", "ownerId": "ann", "status": "draft", "team": "red", "total": "9.50", "locked": false},
+          {"id": "n-2", "ownerId": "bea", "status": "final", "team": "red", "total": "120.00", "locked": true},
+          {"id": "n-3", "ownerId": "ann", "status": "final", "total": "1000.00"},
+          {"id": "n-4", "status": "draft"}
+        ]
+      },
+      "expect": {"records": [], "list": "PERMISSION_DENIED"}
+    },
+    {
+      "id": "not-mentioned-in-an-open-model",
+      "description": "What an open model does not mention, everyone may do",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "access-test",
+          "roles": ["admin", "clerk", "member", "guest"],
+          "entities": {
+            "Note": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "status": "enum(draft, final) = draft",
+                "team": "string",
+                "total": "decimal(12,2)",
+                "locked": "bool"
+              },
+              "permissions": {"update": ["clerk"]}
+            }
+          }
+        },
+        "entity": "Note",
+        "operation": "read",
+        "actor": null,
+        "records": [
+          {"id": "n-1", "ownerId": "ann", "status": "draft", "team": "red", "total": "9.50", "locked": false},
+          {"id": "n-2", "ownerId": "bea", "status": "final", "team": "red", "total": "120.00", "locked": true},
+          {"id": "n-3", "ownerId": "ann", "status": "final", "total": "1000.00"},
+          {"id": "n-4", "status": "draft"}
+        ]
+      },
+      "expect": {"records": ["n-1", "n-2", "n-3", "n-4"], "list": ["n-1", "n-2", "n-3", "n-4"]}
+    },
+    {
+      "id": "not-mentioned-in-a-closed-model",
+      "description": "What a closed model does not mention, nobody may do",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "access-test",
+          "roles": ["admin", "clerk", "member", "guest"],
+          "access": "closed",
+          "entities": {
+            "Note": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "status": "enum(draft, final) = draft",
+                "team": "string",
+                "total": "decimal(12,2)",
+                "locked": "bool"
+              },
+              "permissions": {"update": ["clerk"]}
+            }
+          }
+        },
+        "entity": "Note",
+        "operation": "read",
+        "actor": {"id": "ann", "roles": ["admin"]},
+        "records": [
+          {"id": "n-1", "ownerId": "ann", "status": "draft", "team": "red", "total": "9.50", "locked": false},
+          {"id": "n-2", "ownerId": "bea", "status": "final", "team": "red", "total": "120.00", "locked": true},
+          {"id": "n-3", "ownerId": "ann", "status": "final", "total": "1000.00"},
+          {"id": "n-4", "status": "draft"}
+        ]
+      },
+      "expect": {"records": [], "list": "PERMISSION_DENIED"}
+    },
+    {
+      "id": "everyone-in-a-closed-model",
+      "description": "`everyone` opens an operation of a closed model",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "access-test",
+          "roles": ["admin", "clerk", "member", "guest"],
+          "access": "closed",
+          "entities": {
+            "Note": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "status": "enum(draft, final) = draft",
+                "team": "string",
+                "total": "decimal(12,2)",
+                "locked": "bool"
+              },
+              "permissions": {"read": "everyone"}
+            }
+          }
+        },
+        "entity": "Note",
+        "operation": "read",
+        "actor": null,
+        "records": [
+          {"id": "n-1", "ownerId": "ann", "status": "draft", "team": "red", "total": "9.50", "locked": false},
+          {"id": "n-2", "ownerId": "bea", "status": "final", "team": "red", "total": "120.00", "locked": true},
+          {"id": "n-3", "ownerId": "ann", "status": "final", "total": "1000.00"},
+          {"id": "n-4", "status": "draft"}
+        ]
+      },
+      "expect": {"records": ["n-1", "n-2", "n-3", "n-4"], "list": ["n-1", "n-2", "n-3", "n-4"]}
+    },
+    {
+      "id": "a-grant-of-false",
+      "description": "A role that the map gives `false` may not",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "access-test",
+          "roles": ["admin", "clerk", "member", "guest"],
+          "entities": {
+            "Note": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "status": "enum(draft, final) = draft",
+                "team": "string",
+                "total": "decimal(12,2)",
+                "locked": "bool"
+              },
+              "permissions": {"read": {"clerk": true, "guest": false}}
+            }
+          }
+        },
+        "entity": "Note",
+        "operation": "read",
+        "actor": {"id": "ann", "roles": ["guest"]},
+        "records": [
+          {"id": "n-1", "ownerId": "ann", "status": "draft", "team": "red", "total": "9.50", "locked": false},
+          {"id": "n-2", "ownerId": "bea", "status": "final", "team": "red", "total": "120.00", "locked": true},
+          {"id": "n-3", "ownerId": "ann", "status": "final", "total": "1000.00"},
+          {"id": "n-4", "status": "draft"}
+        ]
+      },
+      "expect": {"records": [], "list": "PERMISSION_DENIED"}
+    },
+    {
+      "id": "a-condition-to-read",
+      "description": "A role with a condition reads and lists the records that the condition allows",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "access-test",
+          "roles": ["admin", "clerk", "member", "guest"],
+          "entities": {
+            "Note": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "status": "enum(draft, final) = draft",
+                "team": "string",
+                "total": "decimal(12,2)",
+                "locked": "bool"
+              },
+              "permissions": {"read": {"admin": true, "member": "ownerId == actor.id"}}
+            }
+          }
+        },
+        "entity": "Note",
+        "operation": "read",
+        "actor": {"id": "ann", "roles": ["member"]},
+        "records": [
+          {"id": "n-1", "ownerId": "ann", "status": "draft", "team": "red", "total": "9.50", "locked": false},
+          {"id": "n-2", "ownerId": "bea", "status": "final", "team": "red", "total": "120.00", "locked": true},
+          {"id": "n-3", "ownerId": "ann", "status": "final", "total": "1000.00"},
+          {"id": "n-4", "status": "draft"}
+        ]
+      },
+      "expect": {"records": ["n-1", "n-3"], "list": ["n-1", "n-3"]}
+    },
+    {
+      "id": "a-condition-beside-an-open-grant",
+      "description": "One role without a condition is enough",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "access-test",
+          "roles": ["admin", "clerk", "member", "guest"],
+          "entities": {
+            "Note": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "status": "enum(draft, final) = draft",
+                "team": "string",
+                "total": "decimal(12,2)",
+                "locked": "bool"
+              },
+              "permissions": {"read": {"admin": true, "member": "ownerId == actor.id"}}
+            }
+          }
+        },
+        "entity": "Note",
+        "operation": "read",
+        "actor": {"id": "ann", "roles": ["member", "admin"]},
+        "records": [
+          {"id": "n-1", "ownerId": "ann", "status": "draft", "team": "red", "total": "9.50", "locked": false},
+          {"id": "n-2", "ownerId": "bea", "status": "final", "team": "red", "total": "120.00", "locked": true},
+          {"id": "n-3", "ownerId": "ann", "status": "final", "total": "1000.00"},
+          {"id": "n-4", "status": "draft"}
+        ]
+      },
+      "expect": {"records": ["n-1", "n-2", "n-3", "n-4"], "list": ["n-1", "n-2", "n-3", "n-4"]}
+    },
+    {
+      "id": "two-conditions",
+      "description": "An actor with two roles gets what either condition allows",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "access-test",
+          "roles": ["admin", "clerk", "member", "guest"],
+          "entities": {
+            "Note": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "status": "enum(draft, final) = draft",
+                "team": "string",
+                "total": "decimal(12,2)",
+                "locked": "bool"
+              },
+              "permissions": {"read": {"clerk": "status == 'final'", "member": "ownerId == actor.id"}}
+            }
+          }
+        },
+        "entity": "Note",
+        "operation": "read",
+        "actor": {"id": "ann", "roles": ["member", "clerk"]},
+        "records": [
+          {"id": "n-1", "ownerId": "ann", "status": "draft", "team": "red", "total": "9.50", "locked": false},
+          {"id": "n-2", "ownerId": "bea", "status": "final", "team": "red", "total": "120.00", "locked": true},
+          {"id": "n-3", "ownerId": "ann", "status": "final", "total": "1000.00"},
+          {"id": "n-4", "status": "draft"}
+        ]
+      },
+      "expect": {"records": ["n-1", "n-2", "n-3"], "list": ["n-1", "n-2", "n-3"]}
+    },
+    {
+      "id": "another-roles-condition",
+      "description": "The condition of a role that the actor does not have gives nothing",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "access-test",
+          "roles": ["admin", "clerk", "member", "guest"],
+          "entities": {
+            "Note": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "status": "enum(draft, final) = draft",
+                "team": "string",
+                "total": "decimal(12,2)",
+                "locked": "bool"
+              },
+              "permissions": {"read": {"clerk": "status == 'final'", "member": "ownerId == actor.id"}}
+            }
+          }
+        },
+        "entity": "Note",
+        "operation": "read",
+        "actor": {"id": "ann", "roles": ["guest"]},
+        "records": [
+          {"id": "n-1", "ownerId": "ann", "status": "draft", "team": "red", "total": "9.50", "locked": false},
+          {"id": "n-2", "ownerId": "bea", "status": "final", "team": "red", "total": "120.00", "locked": true},
+          {"id": "n-3", "ownerId": "ann", "status": "final", "total": "1000.00"},
+          {"id": "n-4", "status": "draft"}
+        ]
+      },
+      "expect": {"records": [], "list": "PERMISSION_DENIED"}
+    },
+    {
+      "id": "a-condition-of-no-other-role",
+      "description": "A role that the map does not name may not read, though a condition does not hold it back",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "access-test",
+          "roles": ["admin", "clerk", "member", "guest"],
+          "entities": {
+            "Note": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "status": "enum(draft, final) = draft",
+                "team": "string",
+                "total": "decimal(12,2)",
+                "locked": "bool"
+              },
+              "permissions": {"read": {"member": "ownerId == actor.id"}}
+            }
+          }
+        },
+        "entity": "Note",
+        "operation": "read",
+        "actor": {"id": "ann", "roles": ["guest", "stranger"]},
+        "records": [
+          {"id": "n-1", "ownerId": "ann", "status": "draft", "team": "red", "total": "9.50", "locked": false},
+          {"id": "n-2", "ownerId": "bea", "status": "final", "team": "red", "total": "120.00", "locked": true},
+          {"id": "n-3", "ownerId": "ann", "status": "final", "total": "1000.00"},
+          {"id": "n-4", "status": "draft"}
+        ]
+      },
+      "expect": {"records": [], "list": "PERMISSION_DENIED"}
+    },
+    {
+      "id": "a-condition-and-a-read-filter",
+      "description": "The read filter of the entity holds as well",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "access-test",
+          "roles": ["admin", "clerk", "member", "guest"],
+          "entities": {
+            "Note": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "status": "enum(draft, final) = draft",
+                "team": "string",
+                "total": "decimal(12,2)",
+                "locked": "bool"
+              },
+              "readFilter": "status == 'final'",
+              "permissions": {"read": {"admin": true, "member": "ownerId == actor.id"}}
+            }
+          }
+        },
+        "entity": "Note",
+        "operation": "read",
+        "actor": {"id": "ann", "roles": ["member"]},
+        "records": [
+          {"id": "n-1", "ownerId": "ann", "status": "draft", "team": "red", "total": "9.50", "locked": false},
+          {"id": "n-2", "ownerId": "bea", "status": "final", "team": "red", "total": "120.00", "locked": true},
+          {"id": "n-3", "ownerId": "ann", "status": "final", "total": "1000.00"},
+          {"id": "n-4", "status": "draft"}
+        ]
+      },
+      "expect": {"records": ["n-3"], "list": ["n-3"]}
+    },
+    {
+      "id": "a-read-filter-for-an-open-grant",
+      "description": "The read filter of the entity holds for a role without a condition too",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "access-test",
+          "roles": ["admin", "clerk", "member", "guest"],
+          "entities": {
+            "Note": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "status": "enum(draft, final) = draft",
+                "team": "string",
+                "total": "decimal(12,2)",
+                "locked": "bool"
+              },
+              "readFilter": "status == 'final'",
+              "permissions": {"read": {"admin": true, "member": "ownerId == actor.id"}}
+            }
+          }
+        },
+        "entity": "Note",
+        "operation": "read",
+        "actor": {"id": "ann", "roles": ["admin"]},
+        "records": [
+          {"id": "n-1", "ownerId": "ann", "status": "draft", "team": "red", "total": "9.50", "locked": false},
+          {"id": "n-2", "ownerId": "bea", "status": "final", "team": "red", "total": "120.00", "locked": true},
+          {"id": "n-3", "ownerId": "ann", "status": "final", "total": "1000.00"},
+          {"id": "n-4", "status": "draft"}
+        ]
+      },
+      "expect": {"records": ["n-2", "n-3"], "list": ["n-2", "n-3"]}
+    },
+    {
+      "id": "an-attribute-that-the-actor-lacks",
+      "description": "An attribute that the actor does not have equals nothing, not even a missing value",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "access-test",
+          "roles": ["admin", "clerk", "member", "guest"],
+          "entities": {
+            "Note": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "status": "enum(draft, final) = draft",
+                "team": "string",
+                "total": "decimal(12,2)",
+                "locked": "bool"
+              },
+              "permissions": {"read": {"member": "team == actor.team"}}
+            }
+          }
+        },
+        "entity": "Note",
+        "operation": "read",
+        "actor": {"id": "ann", "roles": ["member"]},
+        "records": [
+          {"id": "n-1", "ownerId": "ann", "status": "draft", "team": "red", "total": "9.50", "locked": false},
+          {"id": "n-2", "ownerId": "bea", "status": "final", "team": "red", "total": "120.00", "locked": true},
+          {"id": "n-3", "ownerId": "ann", "status": "final", "total": "1000.00"},
+          {"id": "n-4", "status": "draft"}
+        ]
+      },
+      "expect": {"records": [], "list": []}
+    },
+    {
+      "id": "an-attribute-of-the-actor",
+      "description": "An attribute of the actor is compared with the field",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "access-test",
+          "roles": ["admin", "clerk", "member", "guest"],
+          "entities": {
+            "Note": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "status": "enum(draft, final) = draft",
+                "team": "string",
+                "total": "decimal(12,2)",
+                "locked": "bool"
+              },
+              "permissions": {"read": {"member": "team == actor.team"}}
+            }
+          }
+        },
+        "entity": "Note",
+        "operation": "read",
+        "actor": {"id": "ann", "roles": ["member"], "team": "red"},
+        "records": [
+          {"id": "n-1", "ownerId": "ann", "status": "draft", "team": "red", "total": "9.50", "locked": false},
+          {"id": "n-2", "ownerId": "bea", "status": "final", "team": "red", "total": "120.00", "locked": true},
+          {"id": "n-3", "ownerId": "ann", "status": "final", "total": "1000.00"},
+          {"id": "n-4", "status": "draft"}
+        ]
+      },
+      "expect": {"records": ["n-1", "n-2"], "list": ["n-1", "n-2"]}
+    },
+    {
+      "id": "a-flag-that-was-never-set",
+      "description": "A flag that was never set is equal to false",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "access-test",
+          "roles": ["admin", "clerk", "member", "guest"],
+          "entities": {
+            "Note": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "status": "enum(draft, final) = draft",
+                "team": "string",
+                "total": "decimal(12,2)",
+                "locked": "bool"
+              },
+              "permissions": {"read": {"member": "locked == false"}}
+            }
+          }
+        },
+        "entity": "Note",
+        "operation": "read",
+        "actor": {"id": "ann", "roles": ["member"]},
+        "records": [
+          {"id": "n-1", "ownerId": "ann", "status": "draft", "team": "red", "total": "9.50", "locked": false},
+          {"id": "n-2", "ownerId": "bea", "status": "final", "team": "red", "total": "120.00", "locked": true},
+          {"id": "n-3", "ownerId": "ann", "status": "final", "total": "1000.00"},
+          {"id": "n-4", "status": "draft"}
+        ]
+      },
+      "expect": {"records": ["n-1", "n-3", "n-4"], "list": ["n-1", "n-3", "n-4"]}
+    },
+    {
+      "id": "a-decimal-in-a-condition",
+      "description": "A decimal is compared as a number, and a missing one is not below anything",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "access-test",
+          "roles": ["admin", "clerk", "member", "guest"],
+          "entities": {
+            "Note": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "status": "enum(draft, final) = draft",
+                "team": "string",
+                "total": "decimal(12,2)",
+                "locked": "bool"
+              },
+              "permissions": {"read": {"member": "total < 500"}}
+            }
+          }
+        },
+        "entity": "Note",
+        "operation": "read",
+        "actor": {"id": "ann", "roles": ["member"]},
+        "records": [
+          {"id": "n-1", "ownerId": "ann", "status": "draft", "team": "red", "total": "9.50", "locked": false},
+          {"id": "n-2", "ownerId": "bea", "status": "final", "team": "red", "total": "120.00", "locked": true},
+          {"id": "n-3", "ownerId": "ann", "status": "final", "total": "1000.00"},
+          {"id": "n-4", "status": "draft"}
+        ]
+      },
+      "expect": {"records": ["n-1", "n-2"], "list": ["n-1", "n-2"]}
+    },
+    {
+      "id": "a-condition-that-asks-for-a-role",
+      "description": "A condition may ask for another role of the actor",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "access-test",
+          "roles": ["admin", "clerk", "member", "guest"],
+          "entities": {
+            "Note": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "status": "enum(draft, final) = draft",
+                "team": "string",
+                "total": "decimal(12,2)",
+                "locked": "bool"
+              },
+              "permissions": {"read": {"member": "status == 'final' || contains(actor.roles, 'clerk')"}}
+            }
+          }
+        },
+        "entity": "Note",
+        "operation": "read",
+        "actor": {"id": "ann", "roles": ["member", "clerk"]},
+        "records": [
+          {"id": "n-1", "ownerId": "ann", "status": "draft", "team": "red", "total": "9.50", "locked": false},
+          {"id": "n-2", "ownerId": "bea", "status": "final", "team": "red", "total": "120.00", "locked": true},
+          {"id": "n-3", "ownerId": "ann", "status": "final", "total": "1000.00"},
+          {"id": "n-4", "status": "draft"}
+        ]
+      },
+      "expect": {"records": ["n-1", "n-2", "n-3", "n-4"], "list": ["n-1", "n-2", "n-3", "n-4"]}
+    },
+    {
+      "id": "a-condition-that-asks-for-a-role-not-held",
+      "description": "A role that the actor does not have changes nothing",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "access-test",
+          "roles": ["admin", "clerk", "member", "guest"],
+          "entities": {
+            "Note": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "status": "enum(draft, final) = draft",
+                "team": "string",
+                "total": "decimal(12,2)",
+                "locked": "bool"
+              },
+              "permissions": {"read": {"member": "status == 'final' || contains(actor.roles, 'clerk')"}}
+            }
+          }
+        },
+        "entity": "Note",
+        "operation": "read",
+        "actor": {"id": "ann", "roles": ["member"]},
+        "records": [
+          {"id": "n-1", "ownerId": "ann", "status": "draft", "team": "red", "total": "9.50", "locked": false},
+          {"id": "n-2", "ownerId": "bea", "status": "final", "team": "red", "total": "120.00", "locked": true},
+          {"id": "n-3", "ownerId": "ann", "status": "final", "total": "1000.00"},
+          {"id": "n-4", "status": "draft"}
+        ]
+      },
+      "expect": {"records": ["n-2", "n-3"], "list": ["n-2", "n-3"]}
+    },
+    {
+      "id": "a-condition-that-no-list-evaluates",
+      "description": "A role whose condition is not one for a list reads one record at a time",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "access-test",
+          "roles": ["admin", "clerk", "member", "guest"],
+          "entities": {
+            "Note": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "status": "enum(draft, final) = draft",
+                "team": "string",
+                "total": "decimal(12,2)",
+                "locked": "bool"
+              },
+              "permissions": {"read": {"admin": true, "member": "ownerId == actor.id && startsWith(status, 'fin')"}}
+            }
+          }
+        },
+        "entity": "Note",
+        "operation": "read",
+        "actor": {"id": "ann", "roles": ["member"]},
+        "records": [
+          {"id": "n-1", "ownerId": "ann", "status": "draft", "team": "red", "total": "9.50", "locked": false},
+          {"id": "n-2", "ownerId": "bea", "status": "final", "team": "red", "total": "120.00", "locked": true},
+          {"id": "n-3", "ownerId": "ann", "status": "final", "total": "1000.00"},
+          {"id": "n-4", "status": "draft"}
+        ]
+      },
+      "expect": {"records": ["n-3"], "list": "PERMISSION_NEEDS_RECORD"}
+    },
+    {
+      "id": "an-open-grant-beside-such-a-condition",
+      "description": "The other roles list as before",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "access-test",
+          "roles": ["admin", "clerk", "member", "guest"],
+          "entities": {
+            "Note": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "status": "enum(draft, final) = draft",
+                "team": "string",
+                "total": "decimal(12,2)",
+                "locked": "bool"
+              },
+              "permissions": {"read": {"admin": true, "member": "ownerId == actor.id && startsWith(status, 'fin')"}}
+            }
+          }
+        },
+        "entity": "Note",
+        "operation": "read",
+        "actor": {"id": "ann", "roles": ["admin"]},
+        "records": [
+          {"id": "n-1", "ownerId": "ann", "status": "draft", "team": "red", "total": "9.50", "locked": false},
+          {"id": "n-2", "ownerId": "bea", "status": "final", "team": "red", "total": "120.00", "locked": true},
+          {"id": "n-3", "ownerId": "ann", "status": "final", "total": "1000.00"},
+          {"id": "n-4", "status": "draft"}
+        ]
+      },
+      "expect": {"records": ["n-1", "n-2", "n-3", "n-4"], "list": ["n-1", "n-2", "n-3", "n-4"]}
+    },
+    {
+      "id": "a-role-includes-another",
+      "description": "A role may do what the roles that it includes may do",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "access-test",
+          "roles": {"admin": {"includes": ["clerk"]}, "clerk": {"includes": ["member"]}, "member": {}, "guest": {}},
+          "entities": {
+            "Note": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "status": "enum(draft, final) = draft",
+                "team": "string",
+                "total": "decimal(12,2)",
+                "locked": "bool"
+              },
+              "permissions": {"read": ["member"]}
+            }
+          }
+        },
+        "entity": "Note",
+        "operation": "read",
+        "actor": {"id": "ann", "roles": ["admin"]},
+        "records": [
+          {"id": "n-1", "ownerId": "ann", "status": "draft", "team": "red", "total": "9.50", "locked": false},
+          {"id": "n-2", "ownerId": "bea", "status": "final", "team": "red", "total": "120.00", "locked": true},
+          {"id": "n-3", "ownerId": "ann", "status": "final", "total": "1000.00"},
+          {"id": "n-4", "status": "draft"}
+        ]
+      },
+      "expect": {"records": ["n-1", "n-2", "n-3", "n-4"], "list": ["n-1", "n-2", "n-3", "n-4"]}
+    },
+    {
+      "id": "a-role-is-not-what-includes-it",
+      "description": "An included role does not get what the other may do",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "access-test",
+          "roles": {"admin": {"includes": ["clerk"]}, "clerk": {"includes": ["member"]}, "member": {}, "guest": {}},
+          "entities": {
+            "Note": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "status": "enum(draft, final) = draft",
+                "team": "string",
+                "total": "decimal(12,2)",
+                "locked": "bool"
+              },
+              "permissions": {"read": ["clerk"]}
+            }
+          }
+        },
+        "entity": "Note",
+        "operation": "read",
+        "actor": {"id": "ann", "roles": ["member"]},
+        "records": [
+          {"id": "n-1", "ownerId": "ann", "status": "draft", "team": "red", "total": "9.50", "locked": false},
+          {"id": "n-2", "ownerId": "bea", "status": "final", "team": "red", "total": "120.00", "locked": true},
+          {"id": "n-3", "ownerId": "ann", "status": "final", "total": "1000.00"},
+          {"id": "n-4", "status": "draft"}
+        ]
+      },
+      "expect": {"records": [], "list": "PERMISSION_DENIED"}
+    },
+    {
+      "id": "a-role-includes-a-condition",
+      "description": "The condition of an included role comes with it",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "access-test",
+          "roles": {"admin": {"includes": ["clerk"]}, "clerk": {"includes": ["member"]}, "member": {}, "guest": {}},
+          "entities": {
+            "Note": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "status": "enum(draft, final) = draft",
+                "team": "string",
+                "total": "decimal(12,2)",
+                "locked": "bool"
+              },
+              "permissions": {"read": {"member": "ownerId == actor.id"}}
+            }
+          }
+        },
+        "entity": "Note",
+        "operation": "read",
+        "actor": {"id": "ann", "roles": ["clerk"]},
+        "records": [
+          {"id": "n-1", "ownerId": "ann", "status": "draft", "team": "red", "total": "9.50", "locked": false},
+          {"id": "n-2", "ownerId": "bea", "status": "final", "team": "red", "total": "120.00", "locked": true},
+          {"id": "n-3", "ownerId": "ann", "status": "final", "total": "1000.00"},
+          {"id": "n-4", "status": "draft"}
+        ]
+      },
+      "expect": {"records": ["n-1", "n-3"], "list": ["n-1", "n-3"]}
+    },
+    {
+      "id": "conditions-of-two-included-roles",
+      "description": "The conditions of two included roles are joined",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "access-test",
+          "roles": {"admin": {"includes": ["clerk"]}, "clerk": {"includes": ["member"]}, "member": {}, "guest": {}},
+          "entities": {
+            "Note": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "status": "enum(draft, final) = draft",
+                "team": "string",
+                "total": "decimal(12,2)",
+                "locked": "bool"
+              },
+              "permissions": {"read": {"clerk": "status == 'final'", "member": "ownerId == actor.id"}}
+            }
+          }
+        },
+        "entity": "Note",
+        "operation": "read",
+        "actor": {"id": "ann", "roles": ["admin"]},
+        "records": [
+          {"id": "n-1", "ownerId": "ann", "status": "draft", "team": "red", "total": "9.50", "locked": false},
+          {"id": "n-2", "ownerId": "bea", "status": "final", "team": "red", "total": "120.00", "locked": true},
+          {"id": "n-3", "ownerId": "ann", "status": "final", "total": "1000.00"},
+          {"id": "n-4", "status": "draft"}
+        ]
+      },
+      "expect": {"records": ["n-1", "n-2", "n-3"], "list": ["n-1", "n-2", "n-3"]}
+    },
+    {
+      "id": "a-condition-to-update",
+      "description": "A condition for another operation is asked of the record",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "access-test",
+          "roles": ["admin", "clerk", "member", "guest"],
+          "entities": {
+            "Note": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "status": "enum(draft, final) = draft",
+                "team": "string",
+                "total": "decimal(12,2)",
+                "locked": "bool"
+              },
+              "permissions": {"update": {"admin": true, "member": "status == 'draft'"}}
+            }
+          }
+        },
+        "entity": "Note",
+        "operation": "update",
+        "actor": {"id": "ann", "roles": ["member"]},
+        "records": [
+          {"id": "n-1", "ownerId": "ann", "status": "draft", "team": "red", "total": "9.50", "locked": false},
+          {"id": "n-2", "ownerId": "bea", "status": "final", "team": "red", "total": "120.00", "locked": true},
+          {"id": "n-3", "ownerId": "ann", "status": "final", "total": "1000.00"},
+          {"id": "n-4", "status": "draft"}
+        ]
+      },
+      "expect": {"records": ["n-1", "n-4"]}
+    },
+    {
+      "id": "a-declared-update",
+      "description": "The roles of an action called `update` count for the operation too",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "access-test",
+          "roles": ["admin", "clerk", "member", "guest"],
+          "entities": {
+            "Note": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "status": "enum(draft, final) = draft",
+                "team": "string",
+                "total": "decimal(12,2)",
+                "locked": "bool"
+              },
+              "permissions": {"update": ["clerk", "member"]},
+              "actions": {"update": {"roles": ["clerk"]}}
+            }
+          }
+        },
+        "entity": "Note",
+        "operation": "update",
+        "actor": {"id": "ann", "roles": ["member"]},
+        "records": [
+          {"id": "n-1", "ownerId": "ann", "status": "draft", "team": "red", "total": "9.50", "locked": false},
+          {"id": "n-2", "ownerId": "bea", "status": "final", "team": "red", "total": "120.00", "locked": true},
+          {"id": "n-3", "ownerId": "ann", "status": "final", "total": "1000.00"},
+          {"id": "n-4", "status": "draft"}
+        ]
+      },
+      "expect": {"records": []}
+    },
+    {
+      "id": "a-delete-by-everyone",
+      "description": "`everyone` counts for any operation",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "access-test",
+          "roles": ["admin", "clerk", "member", "guest"],
+          "access": "closed",
+          "entities": {
+            "Note": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "status": "enum(draft, final) = draft",
+                "team": "string",
+                "total": "decimal(12,2)",
+                "locked": "bool"
+              },
+              "permissions": {"delete": "everyone"}
+            }
+          }
+        },
+        "entity": "Note",
+        "operation": "delete",
+        "actor": {"id": "ann", "roles": ["guest"]},
+        "records": [
+          {"id": "n-1", "ownerId": "ann", "status": "draft", "team": "red", "total": "9.50", "locked": false},
+          {"id": "n-2", "ownerId": "bea", "status": "final", "team": "red", "total": "120.00", "locked": true},
+          {"id": "n-3", "ownerId": "ann", "status": "final", "total": "1000.00"},
+          {"id": "n-4", "status": "draft"}
+        ]
+      },
+      "expect": {"records": ["n-1", "n-2", "n-3", "n-4"]}
+    }
+  ]
+}

@@ -451,6 +451,7 @@ function inspect(input: SourceSnapshot): InspectionResult {
           ],
           permissions: entity.permissions,
           everyone: entity.everyone,
+          readConditions: entity.readConditions,
         })),
         outputs: {
           openapi: JSON.stringify(generateOpenAPI(kir)),

@@ -241,6 +241,12 @@
           "minItems": 1,
           "description": "The operations that the model opens to every caller. They are not in `permissions`, which would restrict them."
         },
+        "readConditions": {
+          "type": "object",
+          "additionalProperties": { "type": "string" },
+          "minProperties": 1,
+          "description": "The condition under which a role may read a record, as the model says it. `readFilter` applies it, so an engine does not need this."
+        },
         "workflow": {
           "$ref": "#/$defs/workflow"
         },

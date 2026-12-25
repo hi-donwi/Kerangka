@@ -161,7 +161,7 @@
       },
       "post": {
         "summary": "Create a new Request",
-        "description": "Who may call it: the roles `employee`, each only when a condition on the record holds.",
+        "description": "Who may call it: the roles `employee`, each only for the records that a condition allows.",
         "operationId": "createRequest",
         "tags": [
           "Request"

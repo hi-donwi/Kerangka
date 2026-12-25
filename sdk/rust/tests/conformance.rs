@@ -229,6 +229,44 @@ fn operations() {
 }
 
 #[test]
+fn access() {
+    let engine = engines("access");
+    each_case("access", 30, |case, id| {
+        let (engine, input) = (engine(id), &case["input"]);
+        let (entity, actor) = (entity(case), actor(&input["actor"]));
+        let operation = input["operation"].as_str().expect("an operation");
+        let scope = (operation == "read")
+            .then(|| engine.authorize_read(&entity, actor.as_ref()))
+            .transpose()
+            .map_err(|refusal| refusal.to_string())?;
+        let records = input["records"].as_array().expect("a list of records");
+        let kept: Vec<Record> = records
+            .iter()
+            .map(object)
+            .filter(|record| scope.as_ref().is_none_or(|scope| scope.allows(record)))
+            .collect();
+        let ids = |records: &[&Record]| records.iter().map(|record| record["id"].clone()).collect();
+        let may = |record: Option<&Record>| {
+            engine.can_operate(&entity, operation, actor.as_ref(), record)
+        };
+
+        let allowed: Vec<&Record> = kept
+            .iter()
+            .filter(|record| may(Some(record)).is_ok())
+            .collect();
+        same("the records", &ids(&allowed), &case["expect"]["records"])?;
+        let Some(expected) = case["expect"].get("list") else {
+            return Ok(());
+        };
+        let list = match may(None) {
+            Ok(()) => ids(&kept.iter().collect::<Vec<_>>()),
+            Err(refusal) => json!(refusal.code),
+        };
+        same("the list", &list, expected)
+    });
+}
+
+#[test]
 fn decimal_output() {
     let engine = engines("decimal-output");
     each_case("decimal-output", 8, |case, id| {

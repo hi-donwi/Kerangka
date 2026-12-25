@@ -12,13 +12,13 @@ import { applySelect, listMatching, QueryEvaluationError } from "./query-eval.js
 import { assertQueryFields, pageCursor, pageNumber } from "./query-params.js";
 
 /**
- * A list cannot decide a per-record read grant without reading rows the actor may not see, and
- * filtering them after the fact would make totals and pages lie. Row-level reads are a
- * readFilter's job (ADR-0040), so a conditional read on a list is refused with that advice.
+ * The compiler writes the conditions of `read` into the read filter, which a list applies (ADR-0072).
+ * One is left when a list cannot evaluate it. Filtering the page after the fact would make totals
+ * and pages lie, so the list is refused.
  */
 export function listDenial(result: { code?: string; reason?: string }): string | undefined {
   if (result.code !== "PERMISSION_NEEDS_RECORD") return result.reason;
-  return `${result.reason ?? "This read is conditional"}; a list cannot apply a per-record read condition, so declare it as the entity's readFilter instead`;
+  return `${result.reason ?? "This read is conditional"}, and a list cannot evaluate the condition. \`kerangka verify\` says why`;
 }
 
 export interface NamedQueryRequest {

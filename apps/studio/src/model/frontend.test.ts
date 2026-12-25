@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import type { ScreenInfo } from "../../../../packages/studio-server/src/contracts.js";
+import type { Inspection, ScreenInfo } from "../../../../packages/studio-server/src/contracts.js";
 import {
   ANY_ROLE,
   addEntry,
@@ -22,10 +22,13 @@ const reference = JSON.parse(
   readFileSync(new URL("../../../../packages/cli/test/fixtures/studio/approval.kerangka.json", import.meta.url), "utf8"),
 ) as Record<string, any>;
 
-function modelWith(change: (document: Record<string, any>) => void) {
+/** The model, and with `read` the grants that the compiler makes of its `permissions.read`. */
+function modelWith(change: (document: Record<string, any>) => void, read?: Record<string, unknown>, readConditions?: Record<string, string>) {
   const document = structuredClone(reference);
   change(document);
-  return readModel({ format: "json", text: JSON.stringify(document, null, 2) }, null);
+  const entities = [{ name: "Request", fields: [], operations: [], permissions: { read }, readConditions }];
+  const inspection = { roles: [], navigation: [], screens: [], entities } as unknown as Inspection;
+  return readModel({ format: "json", text: JSON.stringify(document, null, 2) }, read ? inspection : null);
 }
 
 const screens = [
@@ -81,18 +84,33 @@ describe("frontend flow (ADR-0052)", () => {
   });
 
   it("marks a route the host will refuse, and reads a grant written true as a grant", () => {
+    const read = { employee: "len(title) > 3", manager: true };
     const model = modelWith((document) => {
-      document.entities.Request.permissions.read = { employee: "employeeId == actor.id", manager: true };
+      document.entities.Request.permissions.read = read;
       document.navigation = ["requests"];
-    });
+    }, read);
     const flow = buildFrontendFlow(screens, model);
     const routes = flow.links.filter((link) => link.kind === "lands");
     expect(routes.map((link) => [link.from, link.refused])).toEqual([
-      ["role:employee", "'employee' may read Request only under a condition, which a list cannot apply."],
+      ["role:employee", "'employee' may read Request only under a condition that a list cannot evaluate."],
       ["role:manager", undefined],
     ]);
     const list = flow.screens[0]!;
     expect(screenAccess(list, "manager", model)).toEqual({ kind: "allowed" });
+  });
+
+  it("lets a role with a condition list, where the compiler wrote it into the read filter", () => {
+    const own = "employeeId == actor.id";
+    const change = (document: Record<string, any>) => {
+      document.entities.Request.permissions.read = { employee: own, manager: true };
+    };
+    const compiled = modelWith(change, { employee: true, manager: true }, { employee: own });
+    expect(compiled.entities[0]!.access.read).toEqual({ employee: own, manager: "true" });
+    for (const model of [compiled, modelWith(change)]) {
+      const list = buildFrontendFlow(screens, model).screens[0]!;
+      expect(screenAccess(list, "employee", model)).toEqual({ kind: "allowed" });
+      expect(screenAccess(list, "guest", model).kind).toBe("refused");
+    }
   });
 
   it("lets a form open on a conditional create, which is decided on submit", () => {

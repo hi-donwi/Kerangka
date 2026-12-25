@@ -290,7 +290,9 @@ class ReferenceEngine:
         record: Optional[Dict[str, Any]],
         actor: Optional[Dict[str, Any]] = None,
     ) -> bool:
-        """Whether a list keeps a record. A condition this engine cannot evaluate keeps none."""
+        """Whether a list keeps a record. A condition this engine cannot evaluate keeps none.
+
+        Give it the record as `decode_record` reads it, since a decimal on the wire is a text."""
         if predicate is None:
             return True
         ok, val = eval_list_condition(predicate, record, actor)

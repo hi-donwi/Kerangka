@@ -27,6 +27,7 @@ const kir = compile({
       fields: { text: "string!", ownerId: "string!" },
       permissions: { read: { admin: true, viewer: "ownerId == actor.id" } },
     },
+    Draft: { fields: { text: "string!" }, permissions: { read: { admin: true, viewer: "len(text) > 3" } } },
   },
 } as never);
 
@@ -37,7 +38,9 @@ async function setup() {
     const res = await app.request("/api/invoice", { method: "POST", headers: as("admin"), body: JSON.stringify({ id, number: id, status }) });
     expect(res.status).toBe(201);
   }
-  await app.request("/api/note", { method: "POST", headers: as("admin"), body: JSON.stringify({ id: "n-1", text: "x", ownerId: "u-1" }) });
+  for (const [id, ownerId] of [["n-1", "u-1"], ["n-2", "u-2"]]) {
+    await app.request("/api/note", { method: "POST", headers: as("admin"), body: JSON.stringify({ id, text: "x", ownerId }) });
+  }
   return { app, as };
 }
 
@@ -68,11 +71,24 @@ describe("role-map permissions on the HTTP path", () => {
     expect((await app.request("/api/note/n-1", { headers: as("viewer", "u-2") })).status).toBe(403);
   });
 
-  it("refuses to list under a conditional read, and says to use a readFilter", async () => {
+  it("lists the records that the condition of a role allows", async () => {
     const { app, as } = await setup();
-    const res = await app.request("/api/note", { headers: as("viewer", "u-1") });
+    const listed = async (roles: string, id?: string) => {
+      const res = await app.request("/api/note", { headers: as(roles, id) });
+      const body = (await res.json()) as { items?: { id: string }[]; total?: number };
+      return [res.status, body.items?.map((item) => item.id), body.total];
+    };
+    expect(await listed("viewer", "u-1")).toEqual([200, ["n-1"], 1]);
+    expect(await listed("viewer", "u-3")).toEqual([200, [], 0]);
+    expect(await listed("viewer,admin", "u-1")).toEqual([200, ["n-1", "n-2"], 2]);
+    expect((await listed("billing"))[0]).toBe(403);
+  });
+
+  it("refuses to list under a condition that a list cannot evaluate", async () => {
+    const { app, as } = await setup();
+    const res = await app.request("/api/draft", { headers: as("viewer", "u-1") });
     expect(res.status).toBe(403);
-    expect(JSON.stringify(await res.json())).toContain("readFilter");
-    expect((await app.request("/api/note", { headers: as("admin") })).status).toBe(200);
+    expect(await res.json()).toMatchObject({ code: "PERMISSION_NEEDS_RECORD", detail: expect.stringContaining("kerangka verify") });
+    expect((await app.request("/api/draft", { headers: as("admin") })).status).toBe(200);
   });
 });

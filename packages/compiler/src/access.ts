@@ -3,9 +3,11 @@
  *
  * A model may say it in fewer words than an engine reads: a role that includes others, the word
  * `everyone`, and `"access": "closed"` for what nobody declares. All three are written out here, so
- * the IR has only lists and maps of roles, and every engine decides as before.
+ * the IR has only lists and maps of roles, and every engine decides as before. So are the conditions
+ * of `read`, as a part of the read filter, which a list can apply (ADR-0072).
  */
 
+import { holdsAnyRole, lowerReadFilter, ReadFilterLoweringError } from "./read-filter.js";
 import type { KIRDocument, RoleDefinition } from "./types.js";
 
 /** The word for any caller, with or without a role. No role can have this name. */
@@ -36,6 +38,47 @@ export function roleIncludes(roles: unknown): Map<string, string[]> {
     if (included.length > 0) found.set(role, included.filter((name): name is string => typeof name === "string"));
   }
   return found;
+}
+
+/** The conditions in a map of grants, by role. */
+export function conditionsOf(grants: unknown): [role: string, condition: string][] {
+  return Object.entries(isRecord(grants) ? grants : {}).filter((entry): entry is [string, string] => typeof entry[1] === "string");
+}
+
+/** What keeps a list from evaluating a condition on its records, or undefined when it can. */
+export function listProblem(condition: string, fields: object = {}): string | undefined {
+  try {
+    lowerReadFilter(condition, fields);
+    return undefined;
+  } catch (error) {
+    return error instanceof ReadFilterLoweringError ? error.problem : String(error);
+  }
+}
+
+/**
+ * The records that a map of grants lets its roles read, as a predicate, or undefined when a list
+ * cannot evaluate each of its conditions.
+ *
+ * It holds back only whom a condition is about. Who may not read at all is refused by the
+ * permission, and an operation such as an update finds its record as it would without the condition.
+ */
+function readScope(grants: Record<string, unknown>, fields: object): unknown {
+  const conditions = conditionsOf(grants);
+  if (conditions.some(([, condition]) => listProblem(condition, fields))) return undefined;
+  const always = Object.keys(grants).filter((role) => grants[role] === true);
+  return [
+    "or",
+    ["not", holdsAnyRole(conditions.map(([role]) => role))],
+    ...(always.length > 0 ? [holdsAnyRole(always)] : []),
+    ...conditions.map(([role, condition]) => ["and", holdsAnyRole([role]), lowerReadFilter(condition, fields)]),
+  ];
+}
+
+/** The read filter that a model wrote: that of the IR, without what `readScope` added. */
+export function writtenFilter(entity: { readFilter?: unknown; readConditions?: unknown }): unknown {
+  const { readFilter, readConditions } = entity;
+  if (readConditions === undefined || !Array.isArray(readFilter)) return readFilter;
+  return readFilter[0] === "and" ? readFilter[1] : undefined;
 }
 
 /** The first circle of roles that include each other, as `a`, `b`, `a`. */
@@ -113,6 +156,13 @@ export class AccessRules {
 
     const written: Entity = { ...entity, permissions };
     if (Object.keys(permissions).length === 0) delete written.permissions;
+    const conditions = conditionsOf(permissions.read);
+    const scope = conditions.length > 0 ? readScope(permissions.read as Record<string, unknown>, entity.fields) : undefined;
+    if (scope) {
+      permissions.read = { ...(permissions.read as object), ...Object.fromEntries(conditions.map(([role]) => [role, true])) };
+      written.readFilter = (entity.readFilter === undefined ? scope : ["and", entity.readFilter, scope]) as Entity["readFilter"];
+      written.readConditions = Object.fromEntries(conditions);
+    }
     return {
       ...written,
       ...(everyone.length > 0 ? { everyone } : {}),

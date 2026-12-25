@@ -5,6 +5,7 @@
  * License: Apache-2.0
  */
 
+import { filterForRoles } from "./read-scope.js";
 import { decideWrite, hasProperty, sameValue, type WriteContext, type WriteDecision } from "./write-boundary.js";
 import {
   evaluate,
@@ -2414,7 +2415,8 @@ export class Engine {
       };
     }
     if (declared) {
-      conditions.push(declared as unknown as ExprNode);
+      const filter = filterForRoles(declared, Array.isArray(actor?.roles) ? actor.roles : []);
+      if (filter !== true) conditions.push(filter as ExprNode);
     }
 
     if (conditions.length === 0) return { allowed: true, where: null };
@@ -2451,7 +2453,8 @@ export class Engine {
    * Whether the actor may perform a CRUD operation on an entity.
    *
    * Permissions name roles as a list (`"read": ["admin"]`) or as a map from role to grant
-   * (`"update": { "admin": true, "billing": "status == 'draft'" }`, PLAN.md §5.1). An operation
+   * (`"update": { "admin": true, "billing": "status == 'draft'" }`, PLAN.md §5.1). A conditional
+   * grant to read is a part of the read filter, which `authorizeRead` returns (ADR-0072). An operation
    * the model does not mention is open; an empty list or a map that grants none of the actor's
    * roles is closed. A conditional grant is decided against `record`; without one the answer is
    * `PERMISSION_NEEDS_RECORD`, so a caller loads the record and asks again rather than guessing.

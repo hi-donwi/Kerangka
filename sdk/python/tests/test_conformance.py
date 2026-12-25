@@ -27,6 +27,30 @@ class TestConformance(unittest.TestCase):
                 self.assertEqual(got.get("code"), expected.get("code"))
                 self.assertEqual(got.get("outputs"), expected.get("outputs"))
 
+    def test_access(self):
+        """Which records an actor may read, list, change and delete."""
+        compiled = json.loads((CONFORMANCE / "compiled" / "models.json").read_text(encoding="utf-8"))
+        cases = read_suite("access")
+        self.assertTrue(cases)
+        for case in cases:
+            with self.subTest(case["id"]):
+                given, expected = case["input"], case["expect"]
+                engine = ReferenceEngine(compiled["models"]["access"][case["id"]])
+                entity, operation, actor = given["entity"], given["operation"], given["actor"]
+                kept = [engine.decode_record(entity, record) for record in given["records"]]
+                if operation == "read":
+                    scope = engine.authorize_read(entity, actor)
+                    self.assertTrue(scope.allowed, scope)
+                    kept = [record for record in kept if engine.eval_filter(scope.where, record, actor)]
+                allowed = [r["id"] for r in kept if engine.can_operate(entity, operation, actor, r).allowed]
+                # A function in the condition of a grant is beyond this engine, so it grants nothing.
+                if case["id"] != "a-condition-that-no-list-evaluates":
+                    self.assertEqual(allowed, expected["records"])
+                if "list" in expected:
+                    decision = engine.can_operate(entity, operation, actor)
+                    listed = [r["id"] for r in kept] if decision.allowed else decision.code
+                    self.assertEqual(listed, expected["list"])
+
     def test_workflow_transitions(self):
         """A case that asks for more than this engine does has to be refused as such."""
         compiled = json.loads((CONFORMANCE / "compiled" / "models.json").read_text(encoding="utf-8"))

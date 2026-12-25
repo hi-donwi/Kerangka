@@ -29,6 +29,10 @@ func (e *NotUniqueError) Error() string {
 func (e *NotUniqueError) Unwrap() error { return ErrNotUnique }
 
 // QueryOptions specifies pagination, sorting, and tenant scoping.
+//
+// A list under a read filter asks for one page after the other, from the Offset after the last
+// record it has, until it has Total records. A store that answers with a part of the records must
+// start at Offset, and keep one order from page to page.
 type QueryOptions struct {
 	TenantID string
 	Limit    int

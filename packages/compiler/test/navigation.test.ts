@@ -30,7 +30,7 @@ const leave = (navigation: unknown[]) => ({
     },
     Approval: {
       fields: { note: "string" },
-      permissions: { read: { manager: true, employee: "note == ''" } },
+      permissions: { read: { manager: true, employee: "len(note) == 0" } },
     },
   },
   views: {
@@ -120,10 +120,16 @@ describe("navigation structure", () => {
 });
 
 describe("navigation permission warning", () => {
-  it("warns when a list is shown to a role that may not read its entity without a condition", () => {
+  it("warns when a list is shown to a role with a condition that a list cannot evaluate", () => {
     expect(warnings([{ view: "approvals", roles: ["manager", "employee"] }])).toEqual([
       expect.objectContaining({ severity: "warning", path: "/navigation/0/roles", message: expect.stringContaining("role 'employee'") }),
     ]);
+  });
+
+  it("accepts a list for a role with a condition that a list evaluates", () => {
+    const model = leave([{ view: "approvals", roles: ["manager", "employee"] }]);
+    model.entities.Approval.permissions.read.employee = "note == ''";
+    expect(verifyDocument(compile(JSON.stringify(model))).warnings.map(({ code }) => code)).not.toContain("NAVIGATION_ROLE_CANNOT_OPEN");
   });
 
   it("accepts a conditional create grant for a form, which is decided when the form is submitted", () => {

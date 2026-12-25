@@ -745,6 +745,7 @@ func (e *ReferenceEngine) ReadFilter(entityName string, actor *ActorContext) any
 
 // EvalFilter reports whether a list keeps a record: the condition holds as conditions on a list do
 // (spec/semantics/expressions.md, section 4). A condition this engine cannot evaluate keeps none.
+// Give it the record as DecodeRecord reads it, since a decimal on the wire is a text.
 func (e *ReferenceEngine) EvalFilter(predicate any, record map[string]any, actor *ActorContext) bool {
 	if predicate == nil {
 		return true
@@ -753,8 +754,8 @@ func (e *ReferenceEngine) EvalFilter(predicate any, record map[string]any, actor
 	return outcome.Supported && truthy(outcome.Value)
 }
 
-// HasReadFilter reports whether reads of the entity are filtered per record (ADR-0040), which
-// this engine cannot apply yet, so a server must refuse the read instead of skipping the filter.
+// HasReadFilter reports whether reads of the entity are filtered per record (ADR-0040): a server
+// must hold every record it answers with to EvalFilter, or refuse the read.
 func (e *ReferenceEngine) HasReadFilter(entityName string) bool {
 	entity, ok := e.doc.Entities[entityName]
 	return ok && entity.ReadFilter != nil

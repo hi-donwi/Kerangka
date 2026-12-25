@@ -243,6 +243,43 @@ EvalOutcome evalCall(
   return const EvalOutcome.unsupported();
 }
 
+/// A condition on a list. It differs from an expression in two comparisons with a value that is
+/// missing: what the actor does not have equals nothing, and a flag that was never set equals false
+/// (spec/semantics/expressions.md, section 4).
+EvalOutcome evalListCondition(
+  Object? node, [
+  Map<String, dynamic>? record,
+  Map<String, dynamic>? actor,
+]) {
+  if (node is! List || node.isEmpty) return evalNode(node, record, actor);
+  final op = node[0];
+  final args = node.sublist(1);
+  if ((op == 'and' || op == 'or') && args.isNotEmpty) {
+    for (final arg in args) {
+      final outcome = evalListCondition(arg, record, actor);
+      if (!outcome.supported || truthy(outcome.value) == (op == 'or')) return outcome;
+    }
+    return EvalOutcome.supported(op == 'and');
+  }
+  if (op == 'not' && args.length == 1) {
+    final outcome = evalListCondition(args[0], record, actor);
+    return outcome.supported ? EvalOutcome.supported(!truthy(outcome.value)) : outcome;
+  }
+  if (op == '==' && args.length == 2) {
+    final sides = [for (final arg in args) evalNode(arg, record, actor)];
+    if (sides.any((side) => !side.supported)) return const EvalOutcome.unsupported();
+    final values = [for (final side in sides) side.value];
+    for (var i = 0; i < 2; i++) {
+      final arg = args[i];
+      if (values[i] == null && arg is List && arg.isNotEmpty && arg[0] == 'actor') {
+        return const EvalOutcome.supported(false);
+      }
+    }
+    if (values.contains(null) && values.contains(false)) return const EvalOutcome.supported(true);
+  }
+  return evalNode(node, record, actor);
+}
+
 EvalOutcome evalTuple(
   List<dynamic> tuple, [
   Map<String, dynamic>? record,

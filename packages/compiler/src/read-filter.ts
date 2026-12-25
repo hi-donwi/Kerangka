@@ -23,9 +23,8 @@ import type { ExprNode as K1Node } from "@kerangka/k1";
  * serious bug survives a security review looking correct.
  *
  * A path into anything other than the record or the actor — `user.x`, `state.y`, `data.z` — is
- * rejected rather than guessed at. It would be a record read by default, and a record field
- * called `user` is a legitimate thing to filter on, so the honest answer is to require the author
- * to say which they meant. See ADR-0040.
+ * rejected rather than guessed at. `user` and `state` are read off the record where the caller of
+ * this function says that the entity has a field of that name. See ADR-0040 and ADR-0072.
  */
 
 /** The tuple form the engine evaluates. Kept structural; `ports` may not depend on the engine. */
@@ -35,20 +34,25 @@ export class ReadFilterLoweringError extends Error {
   readonly code = "READ_FILTER_LOWERING_FAILED";
 
   constructor(
-    message: string,
+    /** What is wrong with the condition, as what it does: "uses 'len', which …". */
+    readonly problem: string,
     /** The author's source, so the diagnostic points at something they wrote. */
     readonly source: string
   ) {
-    super(`${message} in readFilter: ${source}`);
+    super(`${problem} in readFilter: ${source}`);
     this.name = "ReadFilterLoweringError";
   }
 }
 
 /** Bind roots that name the caller. Everything else must be an explicit record field. */
 const ACTOR_ROOT = "actor";
+const ACTOR_ROLES = [ACTOR_ROOT, "roles"];
 
 /** Bind roots that mean something else entirely, and so cannot be lowered to a record read. */
-const FOREIGN_ROOTS = new Set(["user", "state", "data", "functions", "now", "record"]);
+const FOREIGN_ROOTS: ReadonlySet<string> = new Set(["user", "state", "data", "functions", "now", "record"]);
+
+/** Those that a condition of a model never has, so that a field of this name is meant. */
+const FIELD_NAMES: ReadonlySet<string> = new Set(["user", "state"]);
 
 /** Conditions on two values. Everything else a list can evaluate is made of these. */
 const COMPARISONS: ReadonlySet<string> = new Set(["==", "!=", "<>", "<", "<=", ">", ">=", "in"]);
@@ -56,7 +60,14 @@ const COMPARISONS: ReadonlySet<string> = new Set(["==", "!=", "<>", "<", "<=", "
 const HAS_VALUE = "isSet";
 const NO_VALUE: ReadonlySet<string> = new Set(["is_null", "isNull"]);
 
-export function lowerReadFilter(source: string): TupleExpr {
+/** The condition being lowered, and the fields of the entity that it is about. */
+interface Condition {
+  text: string;
+  fields: object;
+}
+
+/** The predicate of a condition on the records of a list. `fields` are those of their entity, by name. */
+export function lowerReadFilter(source: string, fields: object = {}): TupleExpr {
   let ast: K1Node;
   try {
     ast = compileExpression(source);
@@ -66,7 +77,13 @@ export function lowerReadFilter(source: string): TupleExpr {
       source
     );
   }
-  return lowerCondition(ast, source);
+  return lowerCondition(ast, { text: source, fields });
+}
+
+/** Whether the actor has one of these roles, as a predicate. */
+export function holdsAnyRole(roles: readonly string[]): TupleExpr {
+  const tests = roles.map((role) => ["in", ["literal", role], ACTOR_ROLES]);
+  return tests.length === 1 ? tests[0] : ["or", ...tests];
 }
 
 /**
@@ -114,7 +131,7 @@ function firstProblem(nodes: readonly unknown[], problemOf: (node: unknown) => s
   return undefined;
 }
 
-function lowerCondition(node: K1Node, source: string): TupleExpr {
+function lowerCondition(node: K1Node, source: Condition): TupleExpr {
   if (node !== null && typeof node === "object") {
     if ("$bind" in node) {
       const value = lowerBind(node.$bind, source) as unknown[];
@@ -123,10 +140,10 @@ function lowerCondition(node: K1Node, source: string): TupleExpr {
     }
     if ("$expr" in node) return lowerCall(node.$expr, node.args ?? [], source);
   }
-  throw new ReadFilterLoweringError("holds a value where it needs a condition", source);
+  throw new ReadFilterLoweringError("holds a value where it needs a condition", source.text);
 }
 
-function lowerOperand(node: K1Node, source: string): TupleExpr {
+function lowerOperand(node: K1Node, source: Condition): TupleExpr {
   if (node !== null && typeof node === "object") {
     // `["literal", v]`, so that a text is not taken for the name of a field.
     if ("literal" in node) return ["literal", node.literal];
@@ -139,33 +156,33 @@ function lowerOperand(node: K1Node, source: string): TupleExpr {
     if ("$expr" in node) {
       throw new ReadFilterLoweringError(
         `compares the result of '${node.$expr}', and a list compares only fields, literals, attributes of the actor and now()`,
-        source
+        source.text
       );
     }
   }
-  throw new ReadFilterLoweringError("compares something that is no value", source);
+  throw new ReadFilterLoweringError("compares something that is no value", source.text);
 }
 
-function lowerBind(path: string, source: string): TupleExpr {
+function lowerBind(path: string, source: Condition): TupleExpr {
   const segments = path.split(".");
   const root = segments[0];
 
   if (!root) {
-    throw new ReadFilterLoweringError("names an empty field", source);
+    throw new ReadFilterLoweringError("names an empty field", source.text);
   }
   const rest = segments.slice(1);
 
   if (root === ACTOR_ROOT) {
     if (rest.length === 0) {
-      throw new ReadFilterLoweringError("'actor' on its own is not a value", source);
+      throw new ReadFilterLoweringError("'actor' on its own is not a value", source.text);
     }
     return ["actor", rest.join(".")];
   }
 
-  if (FOREIGN_ROOTS.has(root)) {
+  if (FOREIGN_ROOTS.has(root) && !(FIELD_NAMES.has(root) && Object.hasOwn(source.fields, root))) {
     throw new ReadFilterLoweringError(
       `'${root}' is not a record field or a property of the caller, so it cannot be used in a readFilter`,
-      source
+      source.text
     );
   }
 
@@ -173,7 +190,7 @@ function lowerBind(path: string, source: string): TupleExpr {
   return ["get", ...path.split(".")];
 }
 
-function lowerCall(op: string, args: K1Node[], source: string): TupleExpr {
+function lowerCall(op: string, args: K1Node[], source: Condition): TupleExpr {
   // k1 spells conjunction and disjunction `&&` and `||`; the engine spells them `and` and `or`.
   // k1 also parses `a && b && c` as a binary tree, left-associative, so the arguments arrive
   // already nested: `[["and", a, b], c]`. Flattening is therefore recursive — one level of
@@ -191,11 +208,15 @@ function lowerCall(op: string, args: K1Node[], source: string): TupleExpr {
   if (first && second && args.length === 2 && COMPARISONS.has(op)) {
     return [op, lowerOperand(first, source), lowerOperand(second, source)];
   }
-  throw new ReadFilterLoweringError(`uses '${op}', which a list cannot evaluate`, source);
+  // `contains` looks for a part of a text too. The roles of the actor are a list.
+  if (op === "contains" && first && second && args.length === 2 && "$bind" in first && first.$bind === ACTOR_ROLES.join(".")) {
+    return ["in", lowerOperand(second, source), ACTOR_ROLES];
+  }
+  throw new ReadFilterLoweringError(`uses '${op}', which a list cannot evaluate`, source.text);
 }
 
 /** `["and", a, b, c]`, with any nested `and` spliced into the same list. */
-function flatten(connector: "and" | "or", args: K1Node[], source: string): TupleExpr {
+function flatten(connector: "and" | "or", args: K1Node[], source: Condition): TupleExpr {
   const flat: TupleExpr[] = [];
   for (const arg of args) {
     const lowered = lowerCondition(arg, source);

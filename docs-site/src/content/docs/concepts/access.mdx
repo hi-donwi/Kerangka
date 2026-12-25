@@ -6,7 +6,7 @@ description: Say who may read, change, and run what, with roles, conditions, and
 A model says who may do what. The engine decides it for every request, whichever server or language runs
 the model.
 
-Role maps, `"everyone"`, and closed models need version 0.10.0.
+Role maps, `"everyone"`, closed models, and lists under a condition need version 0.10.0.
 
 ## Roles
 
@@ -45,13 +45,26 @@ manager there.
 | `[]` | Nobody |
 | `"everyone"` | Any caller, with or without a role |
 
-A condition reads the fields of the record and the actor. A list cannot test each record, so a role that
-may read only under a condition cannot list. Use a read filter to say which records a list shows. It holds
-for every role:
+A condition reads the fields of the record and the actor. With one for `read`, a list has the records that
+the caller may read:
 
 ```json
-"readFilter": "createdBy == actor.id"
+"permissions": { "read": { "clerk": "createdBy == actor.id", "manager": true } }
 ```
+
+A list evaluates simple conditions: comparisons of fields, literals, `now()`, and attributes of the actor,
+joined with `&&`, `||`, and `!`. If one is more than that, such as `len(note) > 3`, its roles read one record
+at a time and cannot list. `kerangka verify` tells you.
+
+## Read filters
+
+`readFilter` narrows down what everyone reads, whatever their role:
+
+```json
+"readFilter": "archived == false"
+```
+
+It adds to `permissions` and never opens what they close.
 
 ## Actions and transitions
 
