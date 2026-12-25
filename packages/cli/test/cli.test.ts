@@ -358,7 +358,7 @@ describe("Kerangka CLI Commands", () => {
     expect(fs.existsSync(lockPath)).toBe(true);
 
     const lock = JSON.parse(fs.readFileSync(lockPath, "utf-8"));
-    expect(lock.lockfileVersion).toBe(1);
+    expect(lock.lockfileVersion).toBe(2);
     expect(lock.packages["@kerangka/std"]).toBeDefined();
 
     const listOk = pkgCommand("list", examplePath);

@@ -12,6 +12,10 @@ All notable changes to this project are documented here. The format follows
   declares is open to everyone. An entity that got its permissions from a trait alone could be read and changed by any
   caller. This holds up to 0.8.1. Look for `permissions` under `traits` in your models, in those of your packages too.
 
+- **The hash in `kerangka.lock` covers the contents of a package.** It covered the name and the version, and not what is
+  in a type, a trait or a template, so a package that had changed under the same version passed as the locked one. This
+  holds up to 0.8.1. Run `kerangka pkg lock` once, after a look at the packages you use.
+
 ### Added
 
 - A trait may hold `permissions`, written as on an entity. Where the entity and a trait, or two traits, say who may do
@@ -42,6 +46,9 @@ All notable changes to this project are documented here. The format follows
   nothing reads it. An aggregate belongs in `aggregates`.
 - Two contexts that declare the same entity, event, decision, trait or query in different ways are refused. Before, the
   one that was read last won.
+
+- `kerangka.lock` has version 2. A project that has the file is refused until `kerangka pkg lock` writes it again. A
+  lockfile that is no valid JSON, or that has no hash for a package, is refused too. Before, it was passed over.
 
 ### Fixed
 

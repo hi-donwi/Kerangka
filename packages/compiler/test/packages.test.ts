@@ -5,12 +5,21 @@ import { describe, expect, it } from "vitest";
 import {
   compile,
   CompilerError,
+  computePackageIntegrity,
   generateLockfile,
   PackageResolver,
   readLockfile,
   verifyLockfile,
   writeLockfile,
 } from "../src/index.js";
+
+type Manifest = Parameters<typeof computePackageIntegrity>[0];
+const MANIFEST: Manifest = {
+  package: "@acme/core",
+  version: "1.0.0",
+  types: { Address: { type: "value", fields: { city: "string!" }, rules: ["city != ''", "size(city) < 90"] } },
+  traits: { owned: { trait: "owned", fields: { ownerId: "uuid!" } } },
+};
 
 describe("Package Resolution & kerangka.lock", () => {
   it("resolves built-in @kerangka/std by default", () => {
@@ -38,7 +47,7 @@ describe("Package Resolution & kerangka.lock", () => {
     const resolution = resolver.resolve();
     const lock = generateLockfile(resolution);
 
-    expect(lock.lockfileVersion).toBe(1);
+    expect(lock.lockfileVersion).toBe(2);
     expect(lock.packages["@kerangka/std"]).toBeDefined();
     expect(lock.packages["@kerangka/std"]?.version).toBe("0.1.0");
     expect(lock.packages["@kerangka/std"]?.integrity).toMatch(/^sha256-/);
@@ -63,6 +72,54 @@ describe("Package Resolution & kerangka.lock", () => {
     const check = verifyLockfile(lock, resolution);
     expect(check.valid).toBe(false);
     expect(check.diagnostics[0]?.code).toBe("LOCKFILE_INTEGRITY_MISMATCH");
+  });
+
+  it.each([
+    ["another type for a field of a trait", (m: Manifest) => (m.traits!.owned!.fields!.ownerId = "string")],
+    ["a field more in a type", (m: Manifest) => (m.types!.Address!.fields.zip = "string")],
+    ["another order of a list", (m: Manifest) => m.types!.Address!.rules!.reverse()],
+  ])("gives another hash to a package with %s", (_what, change) => {
+    const changed = structuredClone(MANIFEST);
+    change(changed);
+    expect(computePackageIntegrity(changed)).not.toBe(computePackageIntegrity(MANIFEST));
+  });
+
+  it("does not count the order in which the keys of a package are written", () => {
+    const { traits, types, ...rest } = MANIFEST;
+    expect(computePackageIntegrity({ types, traits, ...rest })).toBe(computePackageIntegrity(MANIFEST));
+  });
+
+  describe("beside a model", () => {
+    const compileBeside = (lockfile: string) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kerangka-lock-test-"));
+      try {
+        fs.writeFileSync(path.join(dir, "kerangka.lock"), lockfile);
+        compile({ kerangka: "0.1", app: "test-app", entities: {} }, { sourcePath: path.join(dir, "test-app.kerangka.json") });
+        return [];
+      } catch (error) {
+        return (error as CompilerError).diagnostics;
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    };
+    const current = () => generateLockfile(new PackageResolver({ kerangka: "0.1", app: "test-app" }).resolve());
+
+    it("accepts the lockfile that 'pkg lock' writes", () => {
+      expect(compileBeside(JSON.stringify(current()))).toEqual([]);
+    });
+
+    it("asks for a new lockfile, once, where the format is the old one", () => {
+      const found = compileBeside(JSON.stringify({ ...current(), lockfileVersion: 1 }));
+      expect(found.map((d) => d.code)).toEqual(["LOCKFILE_VERSION_MISMATCH"]);
+      expect(found[0]!.hint).toContain("kerangka pkg lock");
+    });
+
+    it("refuses a lockfile that cannot be read, or that leaves the hash out", () => {
+      expect(compileBeside("{ not json").map((d) => d.code)).toEqual(["LOCKFILE_INVALID"]);
+      const lock = current();
+      delete (lock.packages["@kerangka/std"] as { integrity?: string }).integrity;
+      expect(compileBeside(JSON.stringify(lock)).map((d) => d.code)).toEqual(["LOCKFILE_INTEGRITY_MISMATCH"]);
+    });
   });
 
   it("writes and reads lockfile to disk", () => {
