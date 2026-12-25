@@ -47,7 +47,9 @@ test("shows who may do what, in words, and why", async ({ page }) => {
   await expect(cell(page, "Read", "No role")).toContainText("No");
   await expect(cell(page, "Create", "employee")).toContainText("If");
   await cell(page, "Create", "employee").click();
-  await expect(inspector(page)).toContainText("employeeId == actor.id && status == 'draft'");
+  // The answer is the compiled condition, which no actor without an id meets. What is edited is the written one.
+  await expect(inspector(page)).toContainText("employeeId == actor.id && actor.id != null && status == 'draft'");
+  await expect(inspector(page).getByLabel("Condition", { exact: true })).toHaveValue("employeeId == actor.id && status == 'draft'");
   await expect(inspector(page)).toContainText("Named in the permissions of Request.");
   // A long condition wraps, and a radio button stands beside its label.
   expect(await inspector(page).evaluate((panel) => panel.scrollWidth <= panel.clientWidth)).toBe(true);
