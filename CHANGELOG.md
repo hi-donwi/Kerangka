@@ -76,6 +76,11 @@ All notable changes to this project are documented here. The format follows
   are 400 `QUERY_INVALID`.
 - A named query answered more records than its `maxLimit` when a caller asked for them.
 - A `cursor` that cannot be read was ignored. It is 400 `INPUT_INVALID`.
+- A `where` that named a field the entity does not have found nothing, or everything with `!=`. It is 400
+  `UNKNOWN_FIELD`. A value compared with a field is read as its type, as a filter is: `"3"` for a number is 3, and a
+  text that is no number is 400 `INPUT_INVALID`.
+- `kerangka serve` and `kerangka dev` ignored a `sort` with a direction that is none. It is 400, as with the Hono
+  adapter, and they accept `-name` for descending as it does.
 
 ## [0.9.0] - 2026-12-25
 

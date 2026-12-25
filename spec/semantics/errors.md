@@ -77,7 +77,7 @@ The use of `defs` (see `expressions.md`, section 5) is refused with one of these
 | `INVALID_DECIMAL` | A decimal is not a number, or has more digits than its `precision` and `scale` allow, or more than 28 |
 | `DECIMAL_PRECISION` | The store behind the server cannot keep every digit of the decimal |
 | `READ_ONLY_FIELD` | A create or an update sets the workflow state, or changes the key of a record |
-| `UNKNOWN_FIELD` | A record, a filter or a sort names a field the entity does not have (also reported at compile time, see 3.1) |
+| `UNKNOWN_FIELD` | A record, a filter, a sort or the `where` of a request names a field the entity does not have (also reported at compile time, see 3.1) |
 | `INVALID_ENUM_VALUE` | Value is not one of the `values` of an enum field |
 | `PATTERN_MISMATCH` | Reserved. String does not match a declared regular expression; no engine emits it, because a field has no pattern |
 | `INVALID_FORMAT` | String is not in the format its type specifies (`email`, `url`, `uuid`) |

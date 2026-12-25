@@ -43,6 +43,8 @@ import {
   assertQueryFields,
   parseWhere,
   typedFilter,
+  typedWhere,
+  parseSortParam,
   BadRequestError,
   beginIdempotent,
   bothOf,
@@ -247,17 +249,6 @@ function notDelivered(failed: readonly UndeliveredEffect[]): string {
 function wantsEventStream(req: http.IncomingMessage): boolean {
   const accept = req.headers.accept;
   return typeof accept === "string" && accept.includes("text/event-stream");
-}
-
-function parseSortParam(value: string | null): Record<string, "asc" | "desc"> | undefined {
-  if (!value) return undefined;
-  const sort: Record<string, "asc" | "desc"> = {};
-  for (const clause of value.split(",")) {
-    const [field, direction = "asc"] = clause.split(":", 2);
-    if (!field || (direction !== "asc" && direction !== "desc")) return undefined;
-    sort[field] = direction;
-  }
-  return Object.keys(sort).length > 0 ? sort : undefined;
 }
 
 /**
@@ -699,8 +690,8 @@ export class KerangkaServer {
 
         const limit = pageNumber(url.searchParams.get("limit"), "limit", 50);
         const offset = pageNumber(url.searchParams.get("offset"), "offset", 0);
-        const sort = parseSortParam(url.searchParams.get("sort"));
-        const where = parseWhere(url.searchParams.get("where"));
+        const sort = parseSortParam(url.searchParams.get("sort") ?? undefined);
+        const where = typedWhere(this.kir, this.engine, entityName, parseWhere(url.searchParams.get("where")));
         const search = url.searchParams.get("search") || undefined;
         const filter: Record<string, unknown> = {};
         for (const [key, value] of url.searchParams.entries()) {
@@ -1220,7 +1211,7 @@ export class KerangkaServer {
 
         const limit = pageNumber(args.limit, "limit", 50);
         const offset = pageNumber(args.offset, "offset", 0);
-        const sort = parseSortParam(args.sort);
+        const sort = parseSortParam(String(args.sort ?? ""));
         assertQueryFields(this.engine, entityName, args.filter, sort);
         const { items } = await listMatching(this.store, this.kir, entityName, {
           where: scope.where,

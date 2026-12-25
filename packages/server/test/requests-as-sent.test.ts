@@ -15,8 +15,9 @@ const kir = compile({
   kerangka: "0.1",
   app: "requests-as-sent",
   roles: ["clerk", "boss"],
-  types: { Money: "decimal(20,2)" },
+  types: { Money: "decimal(20,2)", Fee: { fields: { amount: "decimal(12,2)!", count: "int", note: "string" } } },
   entities: {
+    Line: { embedded: true, fields: { sku: "string" } },
     Bin: { fields: { id: "int!" }, permissions: { create: ["clerk"], read: ["clerk"] } },
     Item: {
       fields: {
@@ -28,6 +29,10 @@ const kir = compile({
         urgent: "bool",
         bin: "ref(Bin)",
         roles: "string",
+        fee: "Fee",
+        line: "Line",
+        tags: "list<int>",
+        meta: "json",
       },
       permissions: { create: ["clerk"], read: ["clerk"], update: ["clerk"], delete: ["boss"] },
       actions: { mark: { input: { actorId: "string!" }, roles: ["boss"], do: [{ set: { roles: "input.actorId" } }] } },
@@ -80,7 +85,10 @@ describe.each(cases)("the %s host over %s", (host, kind) => {
     }
     expect((await ask("POST", "/api/Bin", { id: 7 })).status).toBe(201);
     const items = [
-      { id: "a", qty: 3, ratio: 1.5, price: "12.50", total: "123456789012.34", urgent: true, bin: 7 },
+      {
+        id: "a", qty: 3, ratio: 1.5, price: "12.50", total: "123456789012.34", urgent: true, bin: 7,
+        fee: { amount: "2.50", count: 2 }, line: { sku: "x" }, tags: [1, 2], meta: { any: { depth: 1 } },
+      },
       { id: "b", qty: 4, ratio: 2, price: "3", total: "3", urgent: false },
       { id: "c", qty: 5 },
     ];
@@ -136,6 +144,74 @@ describe.each(cases)("the %s host over %s", (host, kind) => {
     const { status, body } = await ask("GET", `/api/Item?where=${encodeURIComponent(where)}`);
     expect([status, body.code]).toEqual([400, "QUERY_INVALID"]);
     expect(body.detail).toContain(says);
+  });
+
+  const query = (where: unknown) => `/api/Item?where=${encodeURIComponent(JSON.stringify(where))}`;
+
+  it.each([
+    [["==", ["get", "qty"], "3"], ["a"]],
+    [["==", ["get", "qty"], ["literal", 3]], ["a"]],
+    [["==", "3", ["get", "qty"]], ["a"]],
+    [[">", ["get", "qty"], "4"], ["c"]],
+    [["==", ["get", "price"], "12.50"], ["a"]],
+    [["==", ["get", "total"], "123456789012.34"], ["a"]],
+    [["==", ["get", "urgent"], "true"], ["a"]],
+    [["==", ["get", "bin"], "7"], ["a"]],
+    [["in", ["get", "qty"], ["literal", ["3", 4]]], ["a", "b"]],
+    [["in", "2", ["get", "tags"]], ["a"]],
+    [["and", ["==", ["get", "version"], "1"], ["not", ["is_null", ["get", "price"]]]], ["a", "b"]],
+    [["==", ["get", "fee", "amount"], "2.50"], ["a"]],
+    [["==", ["get", "fee", "count"], "2"], ["a"]],
+    [["==", ["get", "line", "sku"], "x"], ["a"]],
+    [["==", ["get", "meta", "any", "depth"], 1], ["a"]],
+    [["is_null", ["get", "qty"]], []],
+    [["==", ["get", "price"], null], ["c"]],
+    [["!=", ["get", "createdAt"], "never"], ["a", "b", "c"]],
+  ])("reads the where %j", async (where, ids) => {
+    expect((await listed(query(where))).sort()).toEqual(ids);
+  });
+
+  it.each([
+    [["==", ["get", "nope"], 1], "nope"],
+    [["!=", ["get", "nope"], 1], "nope"],
+    [["or", ["is_null", ["get", "qty"]], ["get", "nope"]], "nope"],
+    [["==", 1, ["get", "fee", "nope"]], "fee.nope"],
+    [["==", ["get", "line", "nope"], 1], "line.nope"],
+    [["==", ["get", "bin", "id"], 7], "bin.id"],
+    [["==", ["get", "qty", "x"], 1], "qty.x"],
+    [["==", ["get", "fee.amount"], 1], "fee.amount"],
+  ])("refuses the where %j, which names no field", async (where, name) => {
+    const { status, body } = await ask("GET", query(where));
+    expect([status, body.code]).toEqual([400, "UNKNOWN_FIELD"]);
+    expect(body.detail).toContain(`'${name}'`);
+  });
+
+  it.each([
+    [["==", ["get", "qty"], "three"], "qty"],
+    [["<", "x", ["get", "ratio"]], "ratio"],
+    [["==", ["get", "urgent"], 1], "urgent"],
+    [["in", ["get", "qty"], ["literal", [3, "x"]]], "qty"],
+    [["in", "x", ["get", "tags"]], "tags"],
+    [["==", ["get", "fee", "amount"], "1,5"], "fee.amount"],
+  ])("refuses the where %j, whose value is of another type", async (where, name) => {
+    const { status, body } = await ask("GET", query(where));
+    expect([status, body.code]).toEqual([400, "INPUT_INVALID"]);
+    expect(body.detail).toContain(`'${name}'`);
+  });
+
+  it.each([
+    ["sort=qty:up", "INPUT_INVALID"],
+    ["sort=qty:", "INPUT_INVALID"],
+    ["sort=nope:asc", "UNKNOWN_FIELD"],
+    ["sort=-", "UNKNOWN_FIELD"],
+  ])("refuses %s", async (sort, code) => {
+    const { status, body } = await ask("GET", `/api/Item?${sort}`);
+    expect([status, body.code]).toEqual([400, code]);
+  });
+
+  it("sorts as either form of a sort says", async () => {
+    expect(await listed("/api/Item?sort=qty:desc")).toEqual(["c", "b", "a"]);
+    expect(await listed("/api/Item?sort=-qty")).toEqual(["c", "b", "a"]);
   });
 
   it("holds a named query to its maxLimit", async () => {

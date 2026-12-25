@@ -65,6 +65,7 @@ import {
   parseWhere,
   payloadTooLarge,
   typedFilter,
+  typedWhere,
 } from "./query-params.js";
 
 /** Whom a screen is projected for: the actor's roles, which filter its navigation (ADR-0052). */
@@ -784,7 +785,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     const limit = pageNumber(c.req.query("limit"), "limit", 50);
     const sort = parseSortParam(c.req.query("sort"));
     const search = c.req.query("search")?.trim() || undefined;
-    const requestedWhere = parseWhere(c.req.query("where"));
+    const requestedWhere = typedWhere(kir, engine, entityName, parseWhere(c.req.query("where")));
     const combinedWhere = bothOf(readScope.where, requestedWhere);
     const cursor = pageCursor(c.req.query("cursor"));
 
