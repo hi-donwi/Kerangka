@@ -30,7 +30,7 @@ export * from "./lint/linter.js";
 export * from "./verify/verifier.js";
 export * from "./navigation.js";
 export * from "./access-matrix.js";
-export { EVERYONE, PERMISSION_OPERATIONS, writtenFilter } from "./access.js";
+export { EVERYONE, FIELD_PERMISSION_OPERATIONS, PERMISSION_OPERATIONS, writtenFilter } from "./access.js";
 export * from "./base-path.js";
 export * from "./packages/index.js";
 export { suggestion } from "./diagnostics.js";

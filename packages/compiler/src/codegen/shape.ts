@@ -9,6 +9,7 @@
  * that JSON is, is decided here.
  */
 
+import { isAlwaysAnswered } from "../access.js";
 import { FieldDefinition, KIRDocument } from "../types.js";
 
 /** What a value is on the wire. */
@@ -20,7 +21,10 @@ export type Shape =
 
 export interface FieldShape {
   name: string;
+  /** Every record that a caller is answered has it. */
   required: boolean;
+  /** Who creates a record has to say it, where the model has no default for it. */
+  requiredToCreate: boolean;
   shape: Shape;
   /** A default that is a plain value. One that is an expression is for the engine to fill in. */
   literal?: string | number | boolean;
@@ -46,7 +50,8 @@ export function entityShapes(kir: KIRDocument): EntityShape[] {
       const shape = shapeOf(kir, name, field, definition);
       return {
         name: field,
-        required: Boolean(definition.required),
+        required: isAlwaysAnswered(definition),
+        requiredToCreate: Boolean(definition.required),
         shape,
         literal: literalDefault(definition.default, shape),
         computed: definition.compute !== undefined,
@@ -54,7 +59,7 @@ export function entityShapes(kir: KIRDocument): EntityShape[] {
       };
     });
     if (!entity.fields[key] && !embedded) {
-      fields.unshift({ name: key, required: false, shape: { kind: "text" }, computed: false, hasDefault: false });
+      fields.unshift({ name: key, required: false, requiredToCreate: false, shape: { kind: "text" }, computed: false, hasDefault: false });
     }
     return { name, embedded, key, fields };
   });

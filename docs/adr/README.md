@@ -78,3 +78,4 @@ This directory records all significant architectural, semantic, and structural d
 | [0072](0072-a-condition-for-read-filters-lists.md) | A Condition for `read` Filters Lists | Accepted | 2026-12-25 |
 | [0073](0073-an-answer-holds-what-its-caller-may-read.md) | An Answer Holds What Its Caller May Read | Accepted | 2026-12-25 |
 | [0074](0074-a-server-answers-under-a-base-path.md) | A Server Answers Under a Base Path | Accepted | 2026-12-25 |
+| [0076](0076-a-field-says-who-may-read-it-and-set-it.md) | A Field Says Who May Read It and Set It | Accepted | 2026-12-25 |

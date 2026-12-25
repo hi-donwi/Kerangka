@@ -231,7 +231,7 @@ fn operations() {
 #[test]
 fn access() {
     let engine = engines("access");
-    each_case("access", 30, |case, id| {
+    each_case("access", 31, |case, id| {
         let (engine, input) = (engine(id), &case["input"]);
         let (entity, actor) = (entity(case), actor(&input["actor"]));
         let operation = input["operation"].as_str().expect("an operation");
@@ -263,6 +263,41 @@ fn access() {
             Err(refusal) => json!(refusal.code),
         };
         same("the list", &list, expected)
+    });
+}
+
+#[test]
+fn field_access() {
+    let engine = engines("field-access");
+    each_case("field-access", 24, |case, id| {
+        let (engine, input) = (engine(id), &case["input"]);
+        let (entity, actor) = (entity(case), actor(&input["actor"]));
+        let operation = input["operation"].as_str().expect("an operation");
+        let record = input.get("record").map(object);
+        let refused = |refusal: kerangka::Refusal| refusal.to_string();
+        let expected: Vec<&str> = case["expect"]["fields"]
+            .as_array()
+            .expect("a list of fields")
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        for field in ["id", "ownerId", "team", "status", "salary", "grade"] {
+            let found =
+                engine.can_use_field(&entity, field, operation, actor.as_ref(), record.as_ref());
+            let known = field != "grade" || id == "a-field-of-a-trait";
+            if known && found.is_ok() != expected.contains(&field) {
+                return Err(format!("{operation} of {field}: {found:?}"));
+            }
+        }
+        let (Some(record), "read") = (record, operation) else {
+            return Ok(());
+        };
+        let visible = engine
+            .visible_record(&entity, &record, actor.as_ref())
+            .map_err(refused)?;
+        let mut shown = record;
+        shown.retain(|name, _| expected.contains(&name.as_str()));
+        same("the visible record", &json!(visible), &json!(shown))
     });
 }
 

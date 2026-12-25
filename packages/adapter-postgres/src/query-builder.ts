@@ -137,7 +137,8 @@ export class PostgresQueryBuilder {
     if (search) {
       const searchableFields = Object.entries(entity?.fields ?? {})
         .filter(([, field]) => ["string", "text", "enum", "ref"].includes(String((field as { type?: unknown }).type)))
-        .map(([field]) => field);
+        .map(([field]) => field)
+        .filter((field) => !options?.unsearched?.includes(field));
       if (entity?.key && !searchableFields.includes(entity.key)) searchableFields.push(entity.key);
       if (searchableFields.length > 0) {
         whereClauses.push(`(${searchableFields.map((field) => `${sqlIdentifier(toSnakeCase(field))}${this.isText(entityName, field) ? "" : "::text"} ILIKE $${paramIndex}`).join(" OR ")})`);

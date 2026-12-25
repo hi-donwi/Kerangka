@@ -255,5 +255,12 @@ for (const { name, skip, open } of stores) {
       expect((await store.find("Item", undefined, { search: "OPEN" })).total).toBeGreaterThan(0);
       expect((await store.find("Slot", undefined, { search: "sev" })).total).toBe(1);
     });
+
+    it("does not find a record by a field that is not searched", async () => {
+      const found = async (search: string, unsearched?: string[]) => (await store.find("Slot", undefined, { search, unsearched })).total;
+      expect(await found("sev", ["name"])).toBe(0);
+      expect(await found("7", ["name"])).toBe(1);
+      expect(await found("sev", [])).toBe(1);
+    });
   });
 }

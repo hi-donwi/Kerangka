@@ -37,6 +37,8 @@ type WriteContext struct {
 	Existing map[string]any
 	// TenantID is the tenant the request acts in, which is the tenant of what it writes.
 	TenantID string
+	// Actor is who writes, which the permissions of a field ask for (ADR-0076). Nobody, where it is nil.
+	Actor *ActorContext
 }
 
 // WriteDecision is what of a record its caller may write, or why it may not.
@@ -44,7 +46,8 @@ type WriteDecision struct {
 	OK bool
 	// Values are the properties the caller may set, less those that change nothing.
 	Values map[string]any
-	// Code is PERMISSION_DENIED for a record outside the caller's tenant, else INPUT_INVALID.
+	// Code is PERMISSION_DENIED for a record outside the caller's tenant and for a field that is not
+	// the caller's to set, else INPUT_INVALID.
 	Code   string
 	Reason string
 	Errors []ValidationError
@@ -74,13 +77,15 @@ func (e *ReferenceEngine) TenantField(entityName string) string {
 // AcceptWrite decides, property by property, what of input a caller may write.
 //
 //   - A property that already has that value changes nothing, so it is dropped whatever it is: a
-//     client may send back the whole record it read.
+//     client may send back the whole record it read. One that the actor may not read it did not get,
+//     and dropping it would tell a caller who guesses that the guess is right.
 //   - The tenant is the request's. Another one is refused.
 //   - The workflow's state starts in a starting state and moves by a transition. Any other value is
 //     refused, not ignored: a caller that asked for an approval must not be told it succeeded.
 //   - The key of a stored record is fixed.
 //   - What the server keeps is ignored: a `system` field, a store's own property, a computed field.
 //   - A property the entity does not have is refused, so a misspelt one is not lost in silence.
+//   - A field with permissions is refused to an actor whom they do not name.
 //
 // Ask before Validate, which checks the values of the fields and not whose they are to set.
 func (e *ReferenceEngine) AcceptWrite(entityName string, input map[string]any, ctx WriteContext) WriteDecision {
@@ -93,6 +98,10 @@ func (e *ReferenceEngine) AcceptWrite(entityName string, input map[string]any, c
 	existing := e.DecodeRecord(entityName, ctx.Existing)
 	key := keyOf(entity)
 	stateField := workflowField(entity.Workflow)
+	var hidden []string
+	if existing != nil {
+		hidden = e.HiddenFields(entityName, ctx.Actor, existing)
+	}
 
 	values := make(map[string]any, len(input))
 	var errs []ValidationError
@@ -108,7 +117,7 @@ func (e *ReferenceEngine) AcceptWrite(entityName string, input map[string]any, c
 
 	for _, name := range names {
 		value := input[name]
-		if stored, has := existing[name]; has && sameJSON(stored, value) {
+		if stored, has := existing[name]; has && !slices.Contains(hidden, name) && sameJSON(stored, value) {
 			continue
 		}
 		def, declared := entity.Fields[name]
@@ -164,7 +173,37 @@ func (e *ReferenceEngine) AcceptWrite(entityName string, input map[string]any, c
 	if len(errs) > 0 {
 		return WriteDecision{Code: "INPUT_INVALID", Reason: "The record sets fields a caller cannot set", Errors: errs}
 	}
+	if errs := e.notTheirs(entityName, values, existing, ctx); len(errs) > 0 {
+		reasons := make([]string, len(errs))
+		for i, err := range errs {
+			reasons[i] = err.Message
+		}
+		return WriteDecision{Code: "PERMISSION_DENIED", Reason: strings.Join(reasons, "; "), Errors: errs}
+	}
 	return WriteDecision{OK: true, Values: values}
+}
+
+// notTheirs has an error for each value of a field that the actor may not set. The record that a
+// condition asks is the one to be stored in a create, and the stored one in an update.
+func (e *ReferenceEngine) notTheirs(entityName string, values, existing map[string]any, ctx WriteContext) []ValidationError {
+	operation, record := "update", existing
+	if existing == nil {
+		operation, record = "create", make(map[string]any, len(values)+1)
+		for name, value := range values {
+			record[name] = value
+		}
+		if ctx.TenantID != "" {
+			record[e.TenantField(entityName)] = ctx.TenantID
+		}
+	}
+	var errs []ValidationError
+	for name := range values {
+		if decision := e.CanUseField(entityName, name, operation, ctx.Actor, record); !decision.Allowed {
+			errs = append(errs, ValidationError{Field: name, Code: "PERMISSION_DENIED", Message: decision.Reason})
+		}
+	}
+	slices.SortFunc(errs, func(a, b ValidationError) int { return strings.Compare(a.Field, b.Field) })
+	return errs
 }
 
 // KeepSystemFields returns the record with the `system` fields that a write sets, such as who made

@@ -6,7 +6,7 @@
 ## 1. Overview
 
 A model says who may do what. The engine decides it, and a server asks the engine before it answers. This document gathers
-what ADR-0040, ADR-0044, ADR-0056, ADR-0064, ADR-0068, ADR-0069, ADR-0072 and ADR-0073 decide.
+what ADR-0040, ADR-0044, ADR-0056, ADR-0064, ADR-0068, ADR-0069, ADR-0072, ADR-0073 and ADR-0076 decide.
 
 Every check fails closed (ADR-0008): a condition that is `false`, `null` or no truth value, or that cannot be evaluated,
 grants nothing.
@@ -58,7 +58,43 @@ who may, an actor needs both.
 An actor may be allowed to change a record that they may not read. A server then does it, and answers with the key of the
 record and nothing else of it, also in the events of the answer. What counts is the record after the change.
 
-## 5. Conditions
+## 5. Fields
+
+`permissions` of a field narrows what its entity allows:
+
+```json
+"salary": {
+  "type": "decimal(12,2)",
+  "permissions": { "read": { "hr": true, "clerk": "ownerId == actor.id" }, "create": ["hr"], "update": ["hr"] }
+}
+```
+
+The grants are those of section 4, for `read`, `create` and `update`. An operation that a field says nothing about is up
+to the entity, also in a closed model, and `"everyone"` says so in words. Included roles count as they do for an entity.
+
+- **Reading.** Whoever may read the record and not the field gets the record without it. It is left out, and not
+  answered as `null`: an answer without a field says nothing of what is stored.
+- **Asking.** A request that filters or sorts by a field is refused when its caller may not read the field of every
+  record, and a search does not look in it. What a named query does with a field is the author's decision, and its answer
+  is filtered as any other.
+- **Setting.** A create or an update that has a value for a field that its caller may not set is refused as a whole with
+  `PERMISSION_DENIED`, and `errors` names the field. A caller who sends back the value that they read sets nothing. One
+  who may not read the field is refused with any value: accepting the right one would confirm a guess.
+- **Running.** What an action or a transition sets is decided by who may run it. The permissions of the fields hold for
+  what its caller reads of the answer: the events come without `data` for a caller who may not read every field.
+
+A condition is about the record of section 6. An attribute that the actor lacks equals nothing in it.
+
+A field that identifies its record, which is the key, `id`, `version` and the tenant, and a field of an embedded entity
+or an object type take no permissions. What nobody sets takes none for `create` and `update`: a computed field, a
+`system` field, and the state of a workflow (`PERMISSION_FIELD_INVALID`). The permissions of a field that holds a list or
+an object are about the whole of it.
+
+A rule, a guard and a computed field read the record as it is stored, with every field. `verify` warns of a computed
+field that reads a restricted one and does not say who may read it (`PERMISSION_FIELD_DERIVED`), and of a field that
+restricts `read` and not who may set it (`PERMISSION_FIELD_SET_UNREAD`).
+
+## 6. Conditions
 
 A condition reads the fields of the record and the actor. The record is:
 
@@ -74,13 +110,13 @@ in the language of a list (`expressions.md`, section 4), and that section also d
 list and for one record. Otherwise the conditions hold for one record, a role that has one cannot list, and `verify`
 warns (`PERMISSION_READ_NOT_LISTED`).
 
-## 6. Read filter
+## 7. Read filter
 
 `readFilter` says which records an actor may read. A store applies it to lists, queries and streams, and a server to a
 single record, which it refuses outside of it. It adds to `permissions.read` and never opens it. It holds for every role,
 and may ask for one: `contains(actor.roles, 'admin') || ownerId == actor.id`.
 
-## 7. Closed models
+## 8. Closed models
 
 With `"access": "closed"`:
 
@@ -89,10 +125,12 @@ With `"access": "closed"`:
 - An action called `create`, `update` or `delete` answers for `permissions`, and the other way round. If the permission
   has a condition, the action has to name its roles.
 - An embedded entity has no operations, and nothing changes for it.
+- A field without permissions is still up to its entity.
 
-## 8. In the compiled model
+## 9. In the compiled model
 
-The compiler writes all of this out. An engine reads `permissions`, `roles` and `readFilter`, and nothing else:
+The compiler writes all of this out, for an entity and for a field. An engine reads `permissions`, `roles` and
+`readFilter`, and nothing else:
 
 | Written | Compiled |
 |---|---|
@@ -100,20 +138,21 @@ The compiler writes all of this out. An engine reads `permissions`, `roles` and 
 | Several conditions for one role | One condition, `(a) \|\| (b)` |
 | `false` for a role that includes others | `false`. It wins over what is included |
 | Conditions for `read` that a list can evaluate | A part of `readFilter`. The roles have `true`, and `readConditions` keeps the conditions |
-| `"everyone"` in `permissions` | The operation is left out, and listed in `everyone` of the entity |
+| `actor.x` compared with `==` in a condition of a field | `… && actor.x != null` is added, so that a missing attribute grants nothing |
+| `"everyone"` in `permissions` | The operation is left out, and listed in `everyone` of the entity or the field |
 | `"everyone"` as `roles` | `roles` is left out, and `everyone` is `true` |
 | `"access": "closed"` | `[]` where nothing is said, and `"access": "closed"` at the root |
 
 `roleDefinitions`, `access`, `everyone` and `readConditions` are for tools that show the model. An engine that ignores them
 decides the same.
 
-## 9. Refusals
+## 10. Refusals
 
 | Code | When |
 |---|---|
-| `PERMISSION_DENIED` | The actor may not do it, or not on this record |
+| `PERMISSION_DENIED` | The actor may not do it, or not on this record, or not to this field |
 | `PERMISSION_NEEDS_RECORD` | Only a condition could grant it, and no record was given |
 | `TENANT_REQUIRED` | The entity belongs to a tenant, and the request has none |
 
 `errors.md` lists the codes that refuse a model, and those of `kerangka verify`. The cases are in the suites `access`,
-`operations` and `workflow-transitions`.
+`field-access`, `operations` and `workflow-transitions`.

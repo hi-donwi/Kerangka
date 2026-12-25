@@ -563,9 +563,12 @@ class _Parser:
                 return None
             self.next()
             return inner
-        if tok[0] in ("STRING", "NUMBER", "BOOL", "NULL"):
+        if tok[0] in ("STRING", "NUMBER", "BOOL"):
             self.next()
             return tok[1]
+        if tok[0] == "NULL":
+            self.next()
+            return ["literal", None]  # A bare None says that nothing could be read.
         if tok[0] == "IDENT":
             self.next()
             ident = tok[2]

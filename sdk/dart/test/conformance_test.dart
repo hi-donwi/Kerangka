@@ -52,4 +52,34 @@ void main() {
       });
     }
   });
+
+  group('field-access', () {
+    final models = read('compiled/models.json')['models']['field-access'];
+    for (final test_ in read('cases/field-access.json')['cases'] as List) {
+      final id = test_['id'] as String;
+      test(id, () {
+        final input = test_['input'] as Map<String, dynamic>;
+        final expected = {...(test_['expect']['fields'] as List).cast<String>()};
+        final model = models[id] as Map<String, dynamic>;
+        final engine = ReferenceEngine(model);
+        final entity = input['entity'] as String;
+        final operation = input['operation'] as String;
+        final actor = input['actor'] as Map<String, dynamic>?;
+        final record = input['record'] as Map<String, dynamic>?;
+        final fields = model['entities'][entity]['fields'] as Map<String, dynamic>;
+        final allowed = {
+          for (final field in fields.keys)
+            if (engine
+                .canUseField(entity, field, operation, actor: actor, record: record)
+                .allowed)
+              field
+        };
+        expect(allowed, expected);
+        if (operation == 'read' && record != null) {
+          final shown = {...record}..removeWhere((name, _) => !expected.contains(name));
+          expect(engine.visibleRecord(entity, record, actor), shown);
+        }
+      });
+    }
+  });
 }

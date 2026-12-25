@@ -132,6 +132,8 @@ describe.each(["node", "hono"])("the %s host", (host) => {
     expect(await call(lead, "get_tip", { id })).toContain("By the pier");
     expect(await call(bob, "update_tip", { id, patch: { text: "By the dam" } })).not.toContain("By the dam");
     expect(await call(ann, "update_tip", { id, patch: { text: "By the lock" } })).toContain("By the lock");
-    expect(await call(bob, "note_tip", { id, text: "Seen" })).not.toContain("250");
+    const noted = await call(bob, "action_tip_note", { id, text: "Seen" });
+    expect(noted).toContain("executed successfully");
+    expect(noted).not.toContain("250");
   });
 });

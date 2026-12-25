@@ -711,10 +711,13 @@ class _ConditionParser {
     }
     if (tok.type == _TokenType.str ||
         tok.type == _TokenType.number ||
-        tok.type == _TokenType.boolean ||
-        tok.type == _TokenType.nullVal) {
+        tok.type == _TokenType.boolean) {
       next();
       return tok.val;
+    }
+    if (tok.type == _TokenType.nullVal) {
+      next();
+      return const ['literal', null]; // A bare null says that nothing could be read.
     }
     if (tok.type == _TokenType.ident) {
       next();

@@ -9,7 +9,8 @@
  * tests: their text would tell an anonymous reader how to pass them.
  */
 
-import type { KIREntityDefinition } from "../types.js";
+import { FIELD_PERMISSION_OPERATIONS, type FieldOperation } from "../access.js";
+import type { FieldDefinition, KIREntityDefinition } from "../types.js";
 
 /** What one declaration asks of a caller: any of the roles. No requirement means it asks nothing. */
 export interface RoleRequirement {
@@ -29,7 +30,10 @@ export interface AccessDescription {
 }
 
 /** What `permissions` asks for an operation. An operation left out asks nothing. */
-export function permissionRequirement(entity: KIREntityDefinition, operation: string): RoleRequirement | undefined {
+export function permissionRequirement(
+  entity: Pick<KIREntityDefinition, "permissions" | "readConditions">,
+  operation: string
+): RoleRequirement | undefined {
   const permissions = entity.permissions;
   if (!permissions || !Object.hasOwn(permissions, operation)) return undefined;
   const declared = permissions[operation];
@@ -114,4 +118,32 @@ export function accessSentences(access: AccessDescription): string {
   }
   if (access.guard) sentences.push("A guard of the model must also hold.");
   return sentences.join(" ");
+}
+
+/** How a sentence about a field starts, what it says where nobody may, and what the others meet. */
+const FIELD_SENTENCES: [operation: FieldOperation, start: string, nobody: string, others: string][] = [
+  ["read", "Read by", "No caller reads it: every answer leaves it out.", "Other callers get the record without it."],
+  ["create", "Set in a create by", "No caller sets it in a create.", ""],
+  ["update", "Changed by", "No caller changes it.", ""],
+];
+
+/** Who may use a field, for its schema: nothing where its entity decides (ADR-0076). */
+export function fieldAccessSchema(
+  field: FieldDefinition,
+  operations: readonly FieldOperation[] = FIELD_PERMISSION_OPERATIONS
+): { description: string; access: Partial<Record<FieldOperation, AccessDescription>> } | undefined {
+  const access: Partial<Record<FieldOperation, AccessDescription>> = {};
+  const sentences: string[] = [];
+  for (const [operation, start, nobody, others] of FIELD_SENTENCES) {
+    const requirement = operations.includes(operation) ? permissionRequirement(field, operation) : undefined;
+    if (!requirement) continue;
+    access[operation] = describeAccess([requirement]);
+    const { roles, conditionalRoles } = requirement;
+    const who = [
+      ...(roles.length > 0 ? [`the roles ${names(roles)}`] : []),
+      ...(conditionalRoles.length > 0 ? [`the roles ${names(conditionalRoles)} where a condition on the record allows it`] : []),
+    ];
+    sentences.push(...(who.length > 0 ? [`${start} ${who.join(", and by ")}.`, others] : [nobody]));
+  }
+  return sentences.length > 0 ? { description: sentences.filter(Boolean).join(" "), access } : undefined;
 }

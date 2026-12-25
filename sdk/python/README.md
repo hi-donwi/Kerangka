@@ -133,6 +133,7 @@ rather than skip it (ADR-0008). Run a model that needs the rest through the side
 |---|---|
 | A guard, a permission, a rule or an invariant made of comparisons, `&&`, `\|\|`, `!`, field and actor paths, and `abs`, `round`, `ceil`, `floor`, `min`, `max`, `lower`, `upper`, `trim`, `len`, `contains`, `startsWith`, `concat`, `coalesce`, `in`, `isSet` | Evaluated |
 | One outside that subset, or that reads a computed field this engine leaves empty | `GUARD_UNSUPPORTED`, `RULE_UNSUPPORTED` or `INVARIANT_UNSUPPORTED`; a permission grants nothing. The same for a rule with `versions` |
+| `permissions` of a field | `can_use_field` and `hidden_fields` decide them, and `visible_record` leaves out what the actor may not read |
 | `set` and `emit` in the `then` of a transition, and its `emit` list | Run. A cell can be a text, a field, `now()` or `today()` |
 | A cell with another expression, or any other statement in `then` | `STATEMENT_UNSUPPORTED`, or `STATEMENT_UNKNOWN` when it is not of the vocabulary. Put a text with operators or parentheses in quotes |
 | A default that is an expression | `now()` and `today()` are evaluated. Any other is `DEFAULT_UNSUPPORTED` when the field has no value |

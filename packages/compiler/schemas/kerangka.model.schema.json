@@ -297,6 +297,82 @@
                 },
                 "enum": {
                   "type": "array"
+                },
+                "permissions": {
+                  "type": "object",
+                  "description": "Who may read the field and set it, of those who may do so with the record. What is not here is up to the entity.",
+                  "properties": {
+                    "create": {
+                      "description": "The role names, a map from a role to true, false or a condition on the record, or everyone.",
+                      "oneOf": [
+                        {
+                          "const": "everyone"
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": [
+                              "boolean",
+                              "string"
+                            ]
+                          }
+                        }
+                      ]
+                    },
+                    "read": {
+                      "description": "The role names, a map from a role to true, false or a condition on the record, or everyone.",
+                      "oneOf": [
+                        {
+                          "const": "everyone"
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": [
+                              "boolean",
+                              "string"
+                            ]
+                          }
+                        }
+                      ]
+                    },
+                    "update": {
+                      "description": "The role names, a map from a role to true, false or a condition on the record, or everyone.",
+                      "oneOf": [
+                        {
+                          "const": "everyone"
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": [
+                              "boolean",
+                              "string"
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
                 }
               },
               "additionalProperties": true

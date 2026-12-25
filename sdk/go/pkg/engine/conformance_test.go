@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -112,6 +113,52 @@ func TestAccessConformance(t *testing.T) {
 			}
 			if !reflect.DeepEqual(list, tc.Expect.List) {
 				t.Errorf("expected the list %v, got %v", tc.Expect.List, list)
+			}
+		})
+	}
+}
+
+func TestFieldAccessConformance(t *testing.T) {
+	var cases []struct {
+		ID    string `json:"id"`
+		Input struct {
+			Entity    string         `json:"entity"`
+			Operation string         `json:"operation"`
+			Actor     map[string]any `json:"actor"`
+			Record    map[string]any `json:"record"`
+		} `json:"input"`
+		Expect struct {
+			Fields []string `json:"fields"`
+		} `json:"expect"`
+	}
+	readSuite(t, "field-access", &cases)
+	if len(cases) == 0 {
+		t.Fatal("the suite holds no case")
+	}
+	compiled := compiledModels(t, "field-access")
+	for _, tc := range cases {
+		t.Run(tc.ID, func(t *testing.T) {
+			doc, in, actor := compiled[tc.ID], tc.Input, actorOf(tc.Input.Actor)
+			engine := New(&doc)
+			var open []string
+			for field := range doc.Entities[in.Entity].Fields {
+				if engine.CanUseField(in.Entity, field, in.Operation, actor, in.Record).Allowed {
+					open = append(open, field)
+				}
+			}
+			slices.Sort(open)
+			slices.Sort(tc.Expect.Fields)
+			if !slices.Equal(open, tc.Expect.Fields) {
+				t.Errorf("expected the fields %v, got %v", tc.Expect.Fields, open)
+			}
+			if in.Operation != "read" || in.Record == nil {
+				return
+			}
+			visible := engine.VisibleRecord(in.Entity, in.Record, actor)
+			for name := range in.Record {
+				if _, shown := visible[name]; shown != slices.Contains(tc.Expect.Fields, name) {
+					t.Errorf("the visible record is %v", visible)
+				}
 			}
 		})
 	}

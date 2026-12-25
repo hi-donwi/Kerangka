@@ -30,7 +30,7 @@ export class TypeScriptCodegen {
       // What a caller sends to create one: a computed field is not the caller's to set.
       const sent = fields.filter(({ name: field, computed }) => !computed && (field !== key || kir.entities[name]?.fields[key]));
       lines.push(`export interface Create${name}Payload {`);
-      lines.push(...sent.map((field) => this.field(field, field.required && !field.hasDefault && field.name !== key)));
+      lines.push(...sent.map((field) => this.field(field, field.requiredToCreate && !field.hasDefault && field.name !== key)));
       lines.push("}\n");
     }
 

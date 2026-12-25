@@ -959,6 +959,40 @@
       "expect": {"records": ["n-1", "n-4"]}
     },
     {
+      "id": "a-condition-with-null",
+      "description": "A condition may ask whether the record has a value",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "access-test",
+          "roles": ["admin", "clerk", "member", "guest"],
+          "entities": {
+            "Note": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "status": "enum(draft, final) = draft",
+                "team": "string",
+                "total": "decimal(12,2)",
+                "locked": "bool"
+              },
+              "permissions": {"update": {"admin": true, "member": "ownerId == null || ownerId == actor.id"}}
+            }
+          }
+        },
+        "entity": "Note",
+        "operation": "update",
+        "actor": {"id": "ann", "roles": ["member"]},
+        "records": [
+          {"id": "n-1", "ownerId": "ann", "status": "draft", "team": "red", "total": "9.50", "locked": false},
+          {"id": "n-2", "ownerId": "bea", "status": "final", "team": "red", "total": "120.00", "locked": true},
+          {"id": "n-3", "ownerId": "ann", "status": "final", "total": "1000.00"},
+          {"id": "n-4", "status": "draft"}
+        ]
+      },
+      "expect": {"records": ["n-1", "n-3", "n-4"]}
+    },
+    {
       "id": "a-declared-update",
       "description": "The roles of an action called `update` count for the operation too",
       "input": {

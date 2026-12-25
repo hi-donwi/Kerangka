@@ -34,6 +34,11 @@ export interface QueryOptions {
   tenantId?: string;
   /** Free-text search across searchable string fields declared by the entity. */
   search?: string;
+  /**
+   * Fields that `search` does not look in, because the caller may not read them (ADR-0076). A store
+   * that ignores this tells a caller who guesses what a field holds.
+   */
+  unsearched?: readonly string[];
   limit?: number;
   offset?: number;
   sort?: Record<string, "asc" | "desc">;

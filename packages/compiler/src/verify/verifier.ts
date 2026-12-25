@@ -10,6 +10,7 @@
 import { pointer, SourceLocator, suggestion } from "../diagnostics.js";
 import { AccessRules, conditionsOf, listProblem, PERMISSION_OPERATIONS, roleNames, writtenFilter } from "../access.js";
 import { CompilerDiagnostic, KIRDocument } from "../types.js";
+import { fieldsRead } from "../computed.js";
 import { roleGranted, screenRequirement } from "../navigation.js";
 
 export interface VerificationResult {
@@ -526,6 +527,56 @@ function verifyListedReads(entities: Record<string, unknown>, locator?: SourceLo
 }
 
 /**
+ * What `permissions` of a field leave open (ADR-0076): a field that is hidden, and that a caller who
+ * cannot see it may still set, and a computed field that shows what it is computed from.
+ */
+function verifyFieldPermissions(
+  entityName: string,
+  entity: Record<string, unknown>,
+  example: string,
+  locator?: SourceLocator
+): CompilerDiagnostic[] {
+  const fields = Object.entries(isRecord(entity.fields) ? entity.fields : {}).filter((entry): entry is [string, Record<string, unknown>] => isRecord(entry[1]));
+  const answers = (field: Record<string, unknown>, operation: string) =>
+    (isRecord(field.permissions) && Object.hasOwn(field.permissions, operation)) || (Array.isArray(field.everyone) && field.everyone.includes(operation));
+  const hidden = new Set(fields.filter(([, field]) => isRecord(field.permissions) && Object.hasOwn(field.permissions, "read")).map(([name]) => name));
+  const state = isRecord(entity.workflow) ? (entity.workflow.field ?? "status") : undefined;
+  const warn = (code: string, field: string, message: string, hint: string): CompilerDiagnostic => {
+    const path = pointer("entities", entityName, "fields", field);
+    const position = locator?.locate(path);
+    return { severity: "warning", code, message, path, line: position?.line, column: position?.column, hint };
+  };
+
+  return fields.flatMap(([name, field]) => {
+    if (field.compute !== undefined) {
+      const shown = [...fieldsRead(field.compute)].filter((read) => hidden.has(read));
+      if (shown.length === 0 || answers(field, "read")) return [];
+      return warn(
+        "PERMISSION_FIELD_DERIVED",
+        name,
+        `'${entityName}.${name}' is computed from ${shown.map((read) => `'${read}'`).join(" and ")}, which not every reader of the record may read, and says nothing about who may read it.`,
+        `Name the roles there as well, such as "permissions": { "read": [${example}] }, or write "read": "everyone" if the result may be seen.`
+      );
+    }
+    if (!hidden.has(name) || name === state || field.system === true) return [];
+    const open = ["create", "update"].filter((operation) => !answers(field, operation) && !closedTo(entity, operation));
+    if (open.length === 0) return [];
+    return warn(
+      "PERMISSION_FIELD_SET_UNREAD",
+      name,
+      `A caller who may not read '${entityName}.${name}' may still set it when they ${open.join(" or ")} the record, because nothing says who may.`,
+      `Name the roles there as well, such as "${open[0]}": [${example}], or write "${open[0]}": "everyone" if that is meant.`
+    );
+  });
+}
+
+/** Whether nobody may do the operation, so that it is no way to set a field. */
+function closedTo(entity: Record<string, unknown>, operation: string): boolean {
+  const grant = isRecord(entity.permissions) ? entity.permissions[operation] : undefined;
+  return Array.isArray(grant) && grant.length === 0;
+}
+
+/**
  * Conditions that ask `actor.roles` for a role that another role includes. Whoever has only the
  * other role does not have this one, because including a role gives its grants and not its name.
  */
@@ -653,6 +704,16 @@ export function verifyPermissions(
         hint: `Name the roles, such as "roles": [${example}], or write "roles": "everyone" if that is meant.`,
       });
     }
+
+    for (const [fieldName, field] of Object.entries(isRecord(entity.fields) ? entity.fields : {})) {
+      const granted = isRecord(field) && isRecord(field.permissions) ? Object.entries(field.permissions) : [];
+      for (const [operation, grant] of granted) {
+        const roles = Array.isArray(grant) ? grant : isRecord(grant) ? Object.keys(grant) : [];
+        const path = pointer("entities", entityName, "fields", fieldName, "permissions", operation);
+        known(roles, path, `The permission to ${operation} '${entityName}.${fieldName}'`);
+      }
+    }
+    findings.push(...verifyFieldPermissions(entityName, entity, example, locator));
 
     const actions = entity.actions || {};
     for (const [actionName, actionDef] of Object.entries(actions)) {

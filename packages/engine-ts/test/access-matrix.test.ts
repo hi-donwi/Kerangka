@@ -68,6 +68,14 @@ function edgeModel(access?: "closed") {
         permissions: { delete: [] },
         actions: { delete: { roles: ["clerk"], do: [{ set: { status: "'done'" } }] } },
       },
+      Fielded: {
+        fields: {
+          ...fields,
+          pay: { type: "int", permissions: { read: ["manager"], create: "everyone", update: [] } },
+          grade: { type: "int", permissions: { read: { member: "owner == actor.id", auditor: true }, update: { clerk: "status == 'draft'" } } },
+        },
+        permissions: { read: ["member"], create: ["clerk"], update: { member: "owner == actor.id", manager: true } },
+      },
       Line: { embedded: true, fields: { sku: "string" } },
     },
   } as never);
@@ -105,6 +113,15 @@ function decided(kir: KIRDocument, entity: string, kind: string, name: string, r
     };
     return where(engine) === where(unconditioned) ? "allowed" : "conditional";
   };
+
+  // A field is asked about for a record that the actor may have.
+  if (kind === "field") {
+    const [field, op] = name.split(".") as [string, "create" | "read" | "update"];
+    const answers = [operation(op)];
+    const { allowed, code } = engine.canUseField(entity, field, op, actor);
+    answers.push(allowed ? "allowed" : code === "PERMISSION_NEEDS_RECORD" ? "conditional" : "denied");
+    return answers.includes("denied") ? "denied" : answers.includes("conditional") ? "conditional" : "allowed";
+  }
 
   // An action with the name of an operation is that operation, and `can` asks the same of it.
   const isOperation = kind === "action" && ["create", "update", "delete"].includes(name) && !kir.entities[entity]!.workflow?.transitions?.[name];
@@ -149,6 +166,28 @@ describe("the access matrix", () => {
       auditor: "denied",
       outsider: "denied",
     });
+  });
+
+  it("has a row for each operation that a field restricts, narrowed by that of the entity", () => {
+    const kir = edgeModel();
+    const rows = accessMatrix(kir).entities.find((one) => one.name === "Fielded")!.rows.map((row) => `${row.kind} ${row.name}`);
+    expect(rows).toEqual([
+      ...["create", "read", "update", "delete"].map((name) => `operation ${name}`),
+      ...["pay.read", "pay.update", "grade.read", "grade.update"].map((name) => `field ${name}`),
+    ]);
+    const answers = (name: string) =>
+      Object.fromEntries(rowOf(kir, "Fielded", name, "field").cells.map((cell) => [String(cell.role), cell.condition ?? cell.answer]));
+    const own = "owner == actor.id && actor.id != null";
+    const denied = { null: "denied", auditor: "denied", outsider: "denied" };
+    expect(answers("pay.read")).toEqual({ ...denied, member: "denied", clerk: "denied", manager: "allowed" });
+    expect(answers("grade.read")).toEqual({ ...denied, member: own, clerk: own, manager: own });
+    expect(answers("grade.update")).toEqual({
+      ...denied,
+      member: "denied",
+      clerk: "(owner == actor.id) && (status == 'draft')",
+      manager: "status == 'draft'",
+    });
+    expect(rowOf(kir, "Fielded", "pay.update", "field").source).toBe("nobody");
   });
 
   it("says where an answer comes from, and what narrows it", () => {

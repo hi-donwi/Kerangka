@@ -293,8 +293,9 @@ export class MemoryStore implements StorePort {
 
     const search = options?.search?.trim().toLowerCase();
     if (search) {
-      items = items.filter((item) => Object.values(item).some((value) =>
-        value !== null && value !== undefined && String(value).toLowerCase().includes(search),
+      const { unsearched = [] } = options ?? {};
+      items = items.filter((item) => Object.entries(item).some(([field, value]) =>
+        value !== null && value !== undefined && !unsearched.includes(field) && String(value).toLowerCase().includes(search),
       ));
     }
 

@@ -9,7 +9,7 @@ import type { ActorContext, Engine } from "@kerangka/engine-ts";
 import type { StorePort } from "@kerangka/ports";
 import { buildNextCursor, parseSortParam } from "./cursor.js";
 import { applySelect, listMatching, QueryEvaluationError } from "./query-eval.js";
-import { assertQueryFields, pageCursor, pageNumber } from "./query-params.js";
+import { assertReadableFields, assertSort, pageCursor, pageNumber } from "./query-params.js";
 
 /**
  * The compiler writes the conditions of `read` into the read filter, which a list applies (ADR-0072).
@@ -80,8 +80,10 @@ export async function answerNamedQuery(request: NamedQueryRequest): Promise<Name
     const asked = cursor?.sort ?? parseSortParam(params.sort);
     const sort = asked ?? (plan.orderBy?.length ? Object.fromEntries(plan.orderBy.map((o) => [o.field, o.direction])) : undefined);
 
-    // The order of the query's definition goes before the one a caller asks for.
-    assertQueryFields(engine, entityName, undefined, sort);
+    // The order of the query's definition goes before the one a caller asks for, and may use a field
+    // that the caller may not read: the model's author decided what it tells.
+    assertSort(engine, entityName, sort);
+    if (!plan.orderBy?.length) assertReadableFields(engine, entityName, Object.keys(sort ?? {}), actor);
     const page = await listMatching(store, kir, entityName, {
       where: plan.where,
       actor,
@@ -91,7 +93,8 @@ export async function answerNamedQuery(request: NamedQueryRequest): Promise<Name
       limit,
       offset,
     });
-    const records = applySelect(page.items, plan.select);
+    const visible = page.items.map((record) => engine.visibleRecord(entityName, record, actor));
+    const records = applySelect(visible, plan.select);
     const links = buildNextCursor({ items: records, limit, total: page.total, offset, sort, makeUrl: (value) => value });
 
     return {

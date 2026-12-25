@@ -14,7 +14,9 @@
  * validator can act on them.
  */
 
+import type { FieldOperation } from "../access.js";
 import { FieldDefinition, KIRDocument } from "../types.js";
+import { fieldAccessSchema } from "./openapi-access.js";
 
 export interface JsonSchemaFieldOptions {
   /** Where a `$ref` points, e.g. `#/components/schemas` or `#/$defs`. */
@@ -24,6 +26,8 @@ export interface JsonSchemaFieldOptions {
    * document, so it resolves through `$ref`; a reference to anything else is a key, so it is a string.
    */
   embeddedTargets?: ReadonlySet<string>;
+  /** What the schema is for, where it is not for all of them: who may do it is a part of the schema. */
+  operations?: readonly FieldOperation[];
 }
 
 /** The names of the model's embedded entities and object types, from the compiled IR. */
@@ -66,6 +70,14 @@ export function toJsonSchemaField(
   field: FieldDefinition,
   options: JsonSchemaFieldOptions
 ): Record<string, unknown> {
+  const schema = typeSchema(field, options);
+  const restricted = field?.permissions && fieldAccessSchema(field, options.operations);
+  if (!restricted) return schema;
+  const description = [schema.description, restricted.description].filter(Boolean).join(" ");
+  return { ...schema, description, "x-kerangka-access": restricted.access };
+}
+
+function typeSchema(field: FieldDefinition, options: JsonSchemaFieldOptions): Record<string, unknown> {
   const schema: Record<string, unknown> = {};
   if (field?.type !== undefined && options.embeddedTargets?.has(field.type)) {
     return { $ref: `${options.refBase}/${field.type}`, ...(field.description ? { description: field.description } : {}) };

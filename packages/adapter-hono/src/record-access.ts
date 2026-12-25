@@ -1,5 +1,6 @@
 /**
- * What a caller may see of a record, shared by the Hono adapter and the Node server (ADR-0073).
+ * What a caller may see of a record, shared by the Hono adapter and the Node server (ADR-0073,
+ * ADR-0076).
  * License: Apache-2.0
  */
 
@@ -28,24 +29,63 @@ export class RecordAccess {
     return { allowed: false, code: "PERMISSION_DENIED", reason: `Access to '${entityName}' is denied by its read filter.` };
   }
 
+  /** A record that the actor may read, as an answer holds it: the fields it may read, in wire form. */
+  shown(entityName: string, actor: ActorContext | undefined, record: RecordData): RecordData {
+    return this.engine.encodeRecord(entityName, this.engine.visibleRecord(entityName, record, actor));
+  }
+
+  /**
+   * What a list screen leaves out, because the actor may read it of no record, and what it is not
+   * sorted by, because the actor may not read it of every record.
+   */
+  listFields(entityName: string, actor: ActorContext | undefined): { hidden: string[]; unsorted: string[] } {
+    const unsorted = this.engine.hiddenFields(entityName, actor);
+    const conditional = (name: string) =>
+      this.engine.canUseField(entityName, name, "read", actor).code === "PERMISSION_NEEDS_RECORD";
+    return { hidden: unsorted.filter((name) => !conditional(name)), unsorted };
+  }
+
+  /**
+   * What a form leaves out and what it shows and does not let change. The form of a new record has
+   * the fields that the actor may set in one. A condition on it is decided when the form is sent.
+   */
+  formFields(
+    entityName: string,
+    actor: ActorContext | undefined,
+    record?: RecordData
+  ): { hidden: string[]; locked: string[] } {
+    const closed = Object.keys(this.kir.entities[entityName]!.fields).filter((name) => {
+      const decision = this.engine.canUseField(entityName, name, record ? "update" : "create", actor, record);
+      return !decision.allowed && (record !== undefined || decision.code !== "PERMISSION_NEEDS_RECORD");
+    });
+    return record
+      ? { hidden: this.engine.hiddenFields(entityName, actor, record), locked: closed }
+      : { hidden: closed, locked: [] };
+  }
+
   /**
    * The record as an answer to a change holds it. A caller may change what it may not read, and then
    * learns the key of the record and nothing else.
    */
   changed(entityName: string, actor: ActorContext | undefined, record: RecordData): RecordData {
-    if (this.mayRead(entityName, actor, record).allowed) return this.engine.encodeRecord(entityName, record);
+    if (this.mayRead(entityName, actor, record).allowed) return this.shown(entityName, actor, record);
     const { key = "id" } = this.kir.entities[entityName]!;
     return { [key]: record[key] ?? record.id };
   }
 
-  /** What a change emitted, as its answer holds it. What an event carries is made of the record. */
+  /**
+   * What a change emitted, as its answer holds it. What an event carries is made of the record, so
+   * only a caller who may read all of it is shown that.
+   */
   emitted(
     entityName: string,
     actor: ActorContext | undefined,
     record: RecordData,
     events: readonly CloudEvent[] | undefined
   ): Partial<CloudEvent>[] | undefined {
-    if (!events || this.mayRead(entityName, actor, record).allowed) return events as CloudEvent[] | undefined;
+    const whole = () =>
+      this.mayRead(entityName, actor, record).allowed && this.engine.hiddenFields(entityName, actor, record).length === 0;
+    if (!events || whole()) return events as CloudEvent[] | undefined;
     return events.map(({ data: _data, ...event }) => event);
   }
 }

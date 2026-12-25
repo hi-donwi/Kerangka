@@ -264,6 +264,8 @@ export interface ListQuery {
   /** The order of a named query, which the engine decides. It goes before `sort`. */
   orderBy?: QueryPlan["orderBy"];
   search?: string;
+  /** The fields that `search` leaves out: those the caller may not read of every record. */
+  unsearched?: readonly string[];
   tenantId?: string;
   limit: number;
   offset: number;
@@ -302,13 +304,13 @@ export async function listMatching(
   entityName: string,
   query: ListQuery
 ): Promise<{ items: Record<string, unknown>[]; total: number }> {
-  const { where, actor, orderBy, search, tenantId, limit, offset } = query;
+  const { where, actor, orderBy, search, unsearched, tenantId, limit, offset } = query;
   const filter = query.filter && Object.keys(query.filter).length > 0 ? query.filter : undefined;
   const ordered = orderBy !== undefined && orderBy.length > 0;
   const sort = ordered ? storeSort(kir, entityName, orderBy) : query.sort;
 
   if (isAbsent(where) && (!ordered || sort)) {
-    const page = await store.find<Record<string, unknown>>(entityName, filter, { limit, offset, sort, tenantId, search });
+    const page = await store.find<Record<string, unknown>>(entityName, filter, { limit, offset, sort, tenantId, search, unsearched });
     return { items: page.items, total: page.total };
   }
 
@@ -317,6 +319,7 @@ export async function listMatching(
     sort,
     tenantId,
     search,
+    unsearched,
     ...(isAbsent(where) ? {} : { where: resolveActorReferences(where, actor) }),
   };
   if (!ordered || sort) {

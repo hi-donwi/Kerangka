@@ -5,7 +5,8 @@
  * License: Apache-2.0
  */
 
-import { ACCESS_OPERATIONS, accessMatrix, conditionMeaning, operationAccess, type AccessCell } from "../access-matrix.js";
+import { FIELD_PERMISSION_OPERATIONS } from "../access.js";
+import { ACCESS_OPERATIONS, accessMatrix, conditionMeaning, fieldAccess, operationAccess, type AccessCell } from "../access-matrix.js";
 import { normalizeField } from "../shorthand.js";
 import { KIRDocument, ActionDefinition, EntityDefinition, FieldDefinition } from "../types.js";
 
@@ -434,9 +435,10 @@ export class ModelDiffer {
   }
 
   /**
-   * Who may create, read, update and delete, compared by what each caller is answered and not by the
-   * text of `permissions`: included roles, a closed model and `everyone` change it too. A caller who
-   * gets less breaks; one who gets more is named, since a reviewer has to see it.
+   * Who may create, read, update and delete, and who may do so to a field, compared by what each
+   * caller is answered and not by the text of `permissions`: included roles, a closed model and
+   * `everyone` change it too. A caller who gets less breaks; one who gets more is named, since a
+   * reviewer has to see it.
    */
   private static diffPermissions(oldKir: KIRDocument, newKir: KIRDocument, changes: ModelChange[]): void {
     const callers = [null, ...new Set([...(oldKir.roles ?? []), ...(newKir.roles ?? []), ...namedRoles(oldKir), ...namedRoles(newKir)])];
@@ -444,12 +446,30 @@ export class ModelDiffer {
       const newEntity = newKir.entities?.[entityName];
       if (!newEntity || oldEntity.embedded || newEntity.embedded) continue;
 
-      for (const operation of ACCESS_OPERATIONS) {
-        const what = `'${operation}' on '${entityName}'`;
+      const compared = [
+        ...ACCESS_OPERATIONS.map((operation) => ({
+          what: `'${operation}' on '${entityName}'`,
+          path: `entities.${entityName}.permissions.${operation}`,
+          answer: (entity: Entity, role: string | null) => operationAccess(entity, operation, role),
+          said: (entity: Entity) => entity.permissions?.[operation]
+        })),
+        ...Object.keys(oldEntity.fields ?? {})
+          .filter((field) => newEntity.fields?.[field])
+          .flatMap((field) =>
+            FIELD_PERMISSION_OPERATIONS.map((operation) => ({
+              what: `'${operation}' of '${entityName}.${field}'`,
+              path: `entities.${entityName}.fields.${field}.permissions.${operation}`,
+              answer: (entity: Entity, role: string | null) => fieldAccess(entity, field, operation, role),
+              said: (entity: Entity) => entity.fields[field]?.permissions?.[operation]
+            }))
+          )
+      ];
+
+      for (const { what, path, answer, said } of compared) {
         /** The callers of each message, so that one change is said once. */
         const found = new Map<string, { classification: ChangeClassification; callers: (string | null)[] }>();
         for (const role of callers) {
-          const change = accessChange(operationAccess(oldEntity, operation, role), operationAccess(newEntity, operation, role), what);
+          const change = accessChange(answer(oldEntity, role), answer(newEntity, role), what);
           if (!change) continue;
           const entry = found.get(change.message) ?? { classification: change.classification, callers: [] };
           entry.callers.push(role);
@@ -458,11 +478,11 @@ export class ModelDiffer {
         for (const [message, { classification, callers: who }] of found) {
           changes.push({
             classification,
-            path: `entities.${entityName}.permissions.${operation}`,
+            path,
             message: `${callerList(who)} ${message}`,
             ...(classification === "breaking" ? { hint: "Widen the access first, move the callers, then narrow." } : {}),
-            before: oldEntity.permissions?.[operation],
-            after: newEntity.permissions?.[operation]
+            before: said(oldEntity),
+            after: said(newEntity)
           });
         }
       }
@@ -622,6 +642,7 @@ export class ModelDiffer {
   }
 }
 
+type Entity = KIRDocument["entities"][string];
 type Answer = Omit<AccessCell, "role">;
 
 /** What changed for one caller, or nothing where the two answers mean the same. */

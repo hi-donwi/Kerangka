@@ -100,7 +100,7 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for i, item := range result.Items {
-		result.Items[i] = s.engine.EncodeRecord(entity, item)
+		result.Items[i] = s.shown(entity, item, actor)
 	}
 	writeJSON(w, http.StatusOK, result)
 }
@@ -164,20 +164,26 @@ func (s *Server) mayRead(entity string, record map[string]any, actor *engine.Act
 		s.readable(entity, record, actor)
 }
 
+// shown is a record that the caller may read as an answer holds it: without the fields that the
+// caller may not read (ADR-0076).
+func (s *Server) shown(entity string, record map[string]any, actor *engine.ActorContext) map[string]any {
+	return s.engine.EncodeRecord(entity, s.engine.VisibleRecord(entity, record, actor))
+}
+
 // changed is the record as the answer to a change holds it. A caller may change what it may not
 // read, and then learns the key of the record and nothing else (ADR-0073).
 func (s *Server) changed(entity string, record map[string]any, actor *engine.ActorContext) map[string]any {
 	if s.mayRead(entity, record, actor) {
-		return s.engine.EncodeRecord(entity, record)
+		return s.shown(entity, record, actor)
 	}
 	key := cmp.Or(s.doc.Entities[entity].Key, "id")
 	return map[string]any{key: record[key]}
 }
 
 // emitted is what a change emitted, as its answer holds it. What an event carries is made of the
-// record.
+// record, so a caller who may not read all of the record learns only that it happened.
 func (s *Server) emitted(entity string, record map[string]any, actor *engine.ActorContext, events []map[string]any) []map[string]any {
-	if s.mayRead(entity, record, actor) {
+	if s.mayRead(entity, record, actor) && len(s.engine.HiddenFields(entity, actor, record)) == 0 {
 		return events
 	}
 	bare := make([]map[string]any, len(events))
@@ -202,7 +208,7 @@ func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
 			fmt.Sprintf("Access to '%s' is denied by its read filter.", entity))
 		return
 	}
-	writeJSON(w, http.StatusOK, s.engine.EncodeRecord(entity, record))
+	writeJSON(w, http.StatusOK, s.shown(entity, record, actor))
 }
 
 func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
@@ -215,7 +221,7 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	accepted := s.engine.AcceptWrite(entity, body, engine.WriteContext{TenantID: actor.TenantID})
+	accepted := s.engine.AcceptWrite(entity, body, engine.WriteContext{TenantID: actor.TenantID, Actor: actor})
 	if !accepted.OK {
 		writeRefusal(w, accepted)
 		return
@@ -265,7 +271,7 @@ func (s *Server) update(w http.ResponseWriter, r *http.Request, write func(exist
 		return
 	}
 
-	accepted := s.engine.AcceptWrite(entity, write(existing, body), engine.WriteContext{Existing: existing, TenantID: actor.TenantID})
+	accepted := s.engine.AcceptWrite(entity, write(existing, body), engine.WriteContext{Existing: existing, TenantID: actor.TenantID, Actor: actor})
 	if !accepted.OK {
 		writeRefusal(w, accepted)
 		return
@@ -537,7 +543,7 @@ func (s *Server) authorizeRead(w http.ResponseWriter, entity string, actor *engi
 // writeRefusal answers a write that sets what its caller cannot set (ADR-0056).
 func writeRefusal(w http.ResponseWriter, refusal engine.WriteDecision) {
 	if refusal.Code == "PERMISSION_DENIED" {
-		writeProblem(w, http.StatusForbidden, refusal.Code, "Permission Denied", refusal.Reason)
+		writeProblem(w, http.StatusForbidden, refusal.Code, "Permission Denied", refusal.Reason, refusal.Errors...)
 		return
 	}
 	writeProblem(w, http.StatusUnprocessableEntity, refusal.Code, "Validation Failed", refusal.Reason, refusal.Errors...)

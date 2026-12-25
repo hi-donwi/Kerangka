@@ -532,14 +532,6 @@ func (e *ReferenceEngine) CanOperate(
 	if actor != nil {
 		roles = actor.Roles
 	}
-	has := func(role string) bool {
-		for _, r := range roles {
-			if r == role {
-				return true
-			}
-		}
-		return false
-	}
 
 	if required := builtInAction(entity, operation)["roles"]; !holdsRole(required, roles) {
 		return Decision{Code: "PERMISSION_DENIED", Reason: fmt.Sprintf("the action '%s' of '%s' requires one of %v", operation, entityName, required)}
@@ -549,23 +541,77 @@ func (e *ReferenceEngine) CanOperate(
 	if !mentioned {
 		return Decision{Allowed: true}
 	}
+	return e.decideGrant(entityName, declared, fmt.Sprintf("'%s' on '%s'", operation, entityName), actor, record)
+}
 
+// CanUseField decides whether an actor may "read" a field, or set it in a "create" or an "update"
+// (ADR-0076). It narrows what CanOperate answers for the record, so ask that first. A field that
+// says nothing is up to the entity. A condition is about the record, as it is for the entity, and
+// without a record the answer is PERMISSION_NEEDS_RECORD.
+func (e *ReferenceEngine) CanUseField(
+	entityName, field, operation string,
+	actor *ActorContext,
+	record map[string]any,
+) Decision {
+	definition, _ := e.doc.Entities[entityName].Fields[field].(map[string]any)
+	permissions, _ := definition["permissions"].(map[string]any)
+	declared, mentioned := permissions[operation]
+	if !mentioned {
+		return Decision{Allowed: true}
+	}
+	return e.decideGrant(entityName, declared, fmt.Sprintf("'%s' of '%s.%s'", operation, entityName, field), actor, record)
+}
+
+// HiddenFields are the fields that the actor may not read of a record, of those it may read. With a
+// nil record they are the ones that it may not read of every record.
+func (e *ReferenceEngine) HiddenFields(entityName string, actor *ActorContext, record map[string]any) []string {
+	var hidden []string
+	for field := range e.doc.Entities[entityName].Fields {
+		if !e.CanUseField(entityName, field, "read", actor, record).Allowed {
+			hidden = append(hidden, field)
+		}
+	}
+	slices.Sort(hidden)
+	return hidden
+}
+
+// VisibleRecord is the record as the actor may read it: without the fields that HiddenFields names.
+func (e *ReferenceEngine) VisibleRecord(entityName string, record map[string]any, actor *ActorContext) map[string]any {
+	hidden := e.HiddenFields(entityName, actor, record)
+	if len(hidden) == 0 {
+		return record
+	}
+	visible := make(map[string]any, len(record))
+	for name, value := range record {
+		if !slices.Contains(hidden, name) {
+			visible[name] = value
+		}
+	}
+	return visible
+}
+
+// decideGrant is what a grant of permissions answers the actor. The text what names what is asked for.
+func (e *ReferenceEngine) decideGrant(entityName string, declared any, what string, actor *ActorContext, record map[string]any) Decision {
+	var roles []string
+	if actor != nil {
+		roles = actor.Roles
+	}
 	switch grant := declared.(type) {
 	case []any:
 		for _, r := range grant {
-			if role, ok := r.(string); ok && has(role) {
+			if role, ok := r.(string); ok && slices.Contains(roles, role) {
 				return Decision{Allowed: true}
 			}
 		}
 		if len(grant) == 0 {
-			return Decision{Code: "PERMISSION_DENIED", Reason: fmt.Sprintf("'%s' on '%s' is granted to no role", operation, entityName)}
+			return Decision{Code: "PERMISSION_DENIED", Reason: fmt.Sprintf("%s is granted to no role", what)}
 		}
-		return Decision{Code: "PERMISSION_DENIED", Reason: fmt.Sprintf("'%s' on '%s' requires one of %v", operation, entityName, grant)}
+		return Decision{Code: "PERMISSION_DENIED", Reason: fmt.Sprintf("%s requires one of %v", what, grant)}
 
 	case map[string]any:
 		var conditions []any
 		for role, value := range grant {
-			if !has(role) {
+			if !slices.Contains(roles, role) {
 				continue
 			}
 			if value == true {
@@ -581,9 +627,10 @@ func (e *ReferenceEngine) CanOperate(
 			if record == nil {
 				return Decision{
 					Code:   "PERMISSION_NEEDS_RECORD",
-					Reason: fmt.Sprintf("'%s' on '%s' is granted to this actor only under a condition on the record", operation, entityName),
+					Reason: fmt.Sprintf("%s is granted to this actor only under a condition on the record", what),
 				}
 			}
+			record = e.DecodeRecord(entityName, record)
 			for _, cond := range conditions {
 				node, err := conditionNode(cond)
 				if err != nil {
@@ -596,14 +643,14 @@ func (e *ReferenceEngine) CanOperate(
 			}
 			return Decision{
 				Code:   "PERMISSION_DENIED",
-				Reason: fmt.Sprintf("'%s' on '%s' condition evaluated to false or unsupported", operation, entityName),
+				Reason: fmt.Sprintf("%s condition evaluated to false or unsupported", what),
 			}
 		}
 
-		return Decision{Code: "PERMISSION_DENIED", Reason: fmt.Sprintf("'%s' on '%s' is not granted to this actor", operation, entityName)}
+		return Decision{Code: "PERMISSION_DENIED", Reason: fmt.Sprintf("%s is not granted to this actor", what)}
 
 	default:
-		return Decision{Code: "PERMISSION_DENIED", Reason: fmt.Sprintf("'%s' on '%s' has a permission this engine cannot read", operation, entityName)}
+		return Decision{Code: "PERMISSION_DENIED", Reason: fmt.Sprintf("%s has a permission this engine cannot read", what)}
 	}
 }
 

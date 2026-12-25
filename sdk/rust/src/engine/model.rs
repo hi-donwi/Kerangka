@@ -106,6 +106,8 @@ pub(crate) struct Field {
     pub(crate) default: Option<Default>,
     pub(crate) compute: Option<Expr>,
     pub(crate) element: Option<Box<Field>>,
+    /// Who may read it, and set it in a create or an update.
+    pub(crate) permissions: IndexMap<String, Permission>,
     /// A field that is still its shorthand, so nothing but its type and scale is known.
     pub(crate) uncompiled: bool,
 }
@@ -527,6 +529,7 @@ impl Field {
                 .map(Field::read)
                 .transpose()?
                 .map(Box::new),
+            permissions: part.each("permissions", Permission::read)?,
             ..Field::of(
                 Kind::named(&name, part.value.get("target").as_str()),
                 scale
@@ -548,6 +551,7 @@ impl Field {
             default: None,
             compute: None,
             element: None,
+            permissions: IndexMap::new(),
             uncompiled: false,
         }
     }

@@ -1,0 +1,679 @@
+{
+  "suite": "field-access",
+  "description": "Which fields an actor may read and set, of those of a record that it may read, create or update",
+  "cases": [
+    {
+      "id": "a-field-that-says-nothing",
+      "description": "A field without permissions follows its entity",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "field-access-test",
+          "roles": {"hr": {"includes": ["clerk"]}, "clerk": {}, "auditor": {}},
+          "entities": {
+            "Person": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "team": "string",
+                "status": "enum(draft, final) = draft",
+                "salary": {"type": "decimal(12,2)"}
+              },
+              "permissions": {"create": "everyone", "read": "everyone", "update": "everyone", "delete": "everyone"}
+            }
+          }
+        },
+        "entity": "Person",
+        "operation": "read",
+        "actor": null,
+        "record": {"id": "p-1", "ownerId": "ann", "team": "red", "status": "draft", "salary": "4000.00"}
+      },
+      "expect": {"fields": ["id", "ownerId", "team", "status", "salary"]}
+    },
+    {
+      "id": "nothing-said-in-a-closed-model",
+      "description": "It does so in a closed model too",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "field-access-test",
+          "roles": {"hr": {"includes": ["clerk"]}, "clerk": {}, "auditor": {}},
+          "access": "closed",
+          "entities": {
+            "Person": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "team": "string",
+                "status": "enum(draft, final) = draft",
+                "salary": {"type": "decimal(12,2)"}
+              },
+              "permissions": {"create": "everyone", "read": "everyone", "update": "everyone", "delete": "everyone"}
+            }
+          }
+        },
+        "entity": "Person",
+        "operation": "read",
+        "actor": {"id": "ann", "roles": ["clerk"]},
+        "record": {"id": "p-1", "ownerId": "ann", "team": "red", "status": "draft", "salary": "4000.00"}
+      },
+      "expect": {"fields": ["id", "ownerId", "team", "status", "salary"]}
+    },
+    {
+      "id": "another-operation",
+      "description": "A field that restricts reading says nothing about setting it",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "field-access-test",
+          "roles": {"hr": {"includes": ["clerk"]}, "clerk": {}, "auditor": {}},
+          "entities": {
+            "Person": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "team": "string",
+                "status": "enum(draft, final) = draft",
+                "salary": {"type": "decimal(12,2)", "permissions": {"read": ["hr"]}}
+              },
+              "permissions": {"create": "everyone", "read": "everyone", "update": "everyone", "delete": "everyone"}
+            }
+          }
+        },
+        "entity": "Person",
+        "operation": "update",
+        "actor": {"id": "ann", "roles": ["clerk"]},
+        "record": {"id": "p-1", "ownerId": "ann", "team": "red", "status": "draft", "salary": "4000.00"}
+      },
+      "expect": {"fields": ["id", "ownerId", "team", "status", "salary"]}
+    },
+    {
+      "id": "a-role-of-the-list",
+      "description": "A list of roles lets each of them read the field",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "field-access-test",
+          "roles": {"hr": {"includes": ["clerk"]}, "clerk": {}, "auditor": {}},
+          "entities": {
+            "Person": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "team": "string",
+                "status": "enum(draft, final) = draft",
+                "salary": {"type": "decimal(12,2)", "permissions": {"read": ["clerk", "auditor"]}}
+              },
+              "permissions": {"create": "everyone", "read": "everyone", "update": "everyone", "delete": "everyone"}
+            }
+          }
+        },
+        "entity": "Person",
+        "operation": "read",
+        "actor": {"id": "ann", "roles": ["auditor"]},
+        "record": {"id": "p-1", "ownerId": "ann", "team": "red", "status": "draft", "salary": "4000.00"}
+      },
+      "expect": {"fields": ["id", "ownerId", "team", "status", "salary"]}
+    },
+    {
+      "id": "a-role-outside-the-list",
+      "description": "A role that the list does not name reads the record without the field",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "field-access-test",
+          "roles": {"hr": {"includes": ["clerk"]}, "clerk": {}, "auditor": {}},
+          "entities": {
+            "Person": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "team": "string",
+                "status": "enum(draft, final) = draft",
+                "salary": {"type": "decimal(12,2)", "permissions": {"read": ["clerk"]}}
+              },
+              "permissions": {"create": "everyone", "read": "everyone", "update": "everyone", "delete": "everyone"}
+            }
+          }
+        },
+        "entity": "Person",
+        "operation": "read",
+        "actor": {"id": "ann", "roles": ["auditor"]},
+        "record": {"id": "p-1", "ownerId": "ann", "team": "red", "status": "draft", "salary": "4000.00"}
+      },
+      "expect": {"fields": ["id", "ownerId", "team", "status"]}
+    },
+    {
+      "id": "a-role-that-includes-one",
+      "description": "A role may do what the roles that it includes may do",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "field-access-test",
+          "roles": {"hr": {"includes": ["clerk"]}, "clerk": {}, "auditor": {}},
+          "entities": {
+            "Person": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "team": "string",
+                "status": "enum(draft, final) = draft",
+                "salary": {"type": "decimal(12,2)", "permissions": {"read": ["clerk"]}}
+              },
+              "permissions": {"create": "everyone", "read": "everyone", "update": "everyone", "delete": "everyone"}
+            }
+          }
+        },
+        "entity": "Person",
+        "operation": "read",
+        "actor": {"id": "ann", "roles": ["hr"]},
+        "record": {"id": "p-1", "ownerId": "ann", "team": "red", "status": "draft", "salary": "4000.00"}
+      },
+      "expect": {"fields": ["id", "ownerId", "team", "status", "salary"]}
+    },
+    {
+      "id": "a-role-that-is-included",
+      "description": "An included role does not get what the other may do",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "field-access-test",
+          "roles": {"hr": {"includes": ["clerk"]}, "clerk": {}, "auditor": {}},
+          "entities": {
+            "Person": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "team": "string",
+                "status": "enum(draft, final) = draft",
+                "salary": {"type": "decimal(12,2)", "permissions": {"read": ["hr"]}}
+              },
+              "permissions": {"create": "everyone", "read": "everyone", "update": "everyone", "delete": "everyone"}
+            }
+          }
+        },
+        "entity": "Person",
+        "operation": "read",
+        "actor": {"id": "ann", "roles": ["clerk"]},
+        "record": {"id": "p-1", "ownerId": "ann", "team": "red", "status": "draft", "salary": "4000.00"}
+      },
+      "expect": {"fields": ["id", "ownerId", "team", "status"]}
+    },
+    {
+      "id": "an-empty-list",
+      "description": "An empty list lets nobody do it",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "field-access-test",
+          "roles": {"hr": {"includes": ["clerk"]}, "clerk": {}, "auditor": {}},
+          "entities": {
+            "Person": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "team": "string",
+                "status": "enum(draft, final) = draft",
+                "salary": {"type": "decimal(12,2)", "permissions": {"update": []}}
+              },
+              "permissions": {"create": "everyone", "read": "everyone", "update": "everyone", "delete": "everyone"}
+            }
+          }
+        },
+        "entity": "Person",
+        "operation": "update",
+        "actor": {"id": "ann", "roles": ["hr"]},
+        "record": {"id": "p-1", "ownerId": "ann", "team": "red", "status": "draft", "salary": "4000.00"}
+      },
+      "expect": {"fields": ["id", "ownerId", "team", "status"]}
+    },
+    {
+      "id": "everyone",
+      "description": "`everyone` leaves it to the entity",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "field-access-test",
+          "roles": {"hr": {"includes": ["clerk"]}, "clerk": {}, "auditor": {}},
+          "entities": {
+            "Person": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "team": "string",
+                "status": "enum(draft, final) = draft",
+                "salary": {"type": "decimal(12,2)", "permissions": {"read": ["hr"], "update": "everyone"}}
+              },
+              "permissions": {"create": "everyone", "read": "everyone", "update": "everyone", "delete": "everyone"}
+            }
+          }
+        },
+        "entity": "Person",
+        "operation": "update",
+        "actor": null,
+        "record": {"id": "p-1", "ownerId": "ann", "team": "red", "status": "draft", "salary": "4000.00"}
+      },
+      "expect": {"fields": ["id", "ownerId", "team", "status", "salary"]}
+    },
+    {
+      "id": "nobody-asks",
+      "description": "Without an actor there is no role",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "field-access-test",
+          "roles": {"hr": {"includes": ["clerk"]}, "clerk": {}, "auditor": {}},
+          "entities": {
+            "Person": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "team": "string",
+                "status": "enum(draft, final) = draft",
+                "salary": {"type": "decimal(12,2)", "permissions": {"read": ["clerk"]}}
+              },
+              "permissions": {"create": "everyone", "read": "everyone", "update": "everyone", "delete": "everyone"}
+            }
+          }
+        },
+        "entity": "Person",
+        "operation": "read",
+        "actor": null,
+        "record": {"id": "p-1", "ownerId": "ann", "team": "red", "status": "draft", "salary": "4000.00"}
+      },
+      "expect": {"fields": ["id", "ownerId", "team", "status"]}
+    },
+    {
+      "id": "an-actor-without-roles",
+      "description": "An actor without roles has none",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "field-access-test",
+          "roles": {"hr": {"includes": ["clerk"]}, "clerk": {}, "auditor": {}},
+          "entities": {
+            "Person": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "team": "string",
+                "status": "enum(draft, final) = draft",
+                "salary": {"type": "decimal(12,2)", "permissions": {"read": ["clerk"]}}
+              },
+              "permissions": {"create": "everyone", "read": "everyone", "update": "everyone", "delete": "everyone"}
+            }
+          }
+        },
+        "entity": "Person",
+        "operation": "read",
+        "actor": {"id": "ann"},
+        "record": {"id": "p-1", "ownerId": "ann", "team": "red", "status": "draft", "salary": "4000.00"}
+      },
+      "expect": {"fields": ["id", "ownerId", "team", "status"]}
+    },
+    {
+      "id": "a-condition-that-holds",
+      "description": "A condition is about the record",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "field-access-test",
+          "roles": {"hr": {"includes": ["clerk"]}, "clerk": {}, "auditor": {}},
+          "entities": {
+            "Person": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "team": "string",
+                "status": "enum(draft, final) = draft",
+                "salary": {"type": "decimal(12,2)", "permissions": {"read": {"hr": true, "clerk": "ownerId == actor.id"}}}
+              },
+              "permissions": {"create": "everyone", "read": "everyone", "update": "everyone", "delete": "everyone"}
+            }
+          }
+        },
+        "entity": "Person",
+        "operation": "read",
+        "actor": {"id": "ann", "roles": ["clerk"]},
+        "record": {"id": "p-1", "ownerId": "ann", "team": "red", "status": "draft", "salary": "4000.00"}
+      },
+      "expect": {"fields": ["id", "ownerId", "team", "status", "salary"]}
+    },
+    {
+      "id": "a-condition-that-does-not-hold",
+      "description": "Another record has no such field for the actor",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "field-access-test",
+          "roles": {"hr": {"includes": ["clerk"]}, "clerk": {}, "auditor": {}},
+          "entities": {
+            "Person": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "team": "string",
+                "status": "enum(draft, final) = draft",
+                "salary": {"type": "decimal(12,2)", "permissions": {"read": {"hr": true, "clerk": "ownerId == actor.id"}}}
+              },
+              "permissions": {"create": "everyone", "read": "everyone", "update": "everyone", "delete": "everyone"}
+            }
+          }
+        },
+        "entity": "Person",
+        "operation": "read",
+        "actor": {"id": "bob", "roles": ["clerk"]},
+        "record": {"id": "p-1", "ownerId": "ann", "team": "red", "status": "draft", "salary": "4000.00"}
+      },
+      "expect": {"fields": ["id", "ownerId", "team", "status"]}
+    },
+    {
+      "id": "a-condition-beside-an-open-grant",
+      "description": "One role without a condition is enough",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "field-access-test",
+          "roles": {"hr": {"includes": ["clerk"]}, "clerk": {}, "auditor": {}},
+          "entities": {
+            "Person": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "team": "string",
+                "status": "enum(draft, final) = draft",
+                "salary": {"type": "decimal(12,2)", "permissions": {"read": {"hr": true, "clerk": "ownerId == actor.id"}}}
+              },
+              "permissions": {"create": "everyone", "read": "everyone", "update": "everyone", "delete": "everyone"}
+            }
+          }
+        },
+        "entity": "Person",
+        "operation": "read",
+        "actor": {"id": "bob", "roles": ["hr"]},
+        "record": {"id": "p-1", "ownerId": "ann", "team": "red", "status": "draft", "salary": "4000.00"}
+      },
+      "expect": {"fields": ["id", "ownerId", "team", "status", "salary"]}
+    },
+    {
+      "id": "a-condition-without-a-record",
+      "description": "Without a record a condition grants nothing, so no list is sorted by the field",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "field-access-test",
+          "roles": {"hr": {"includes": ["clerk"]}, "clerk": {}, "auditor": {}},
+          "entities": {
+            "Person": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "team": "string",
+                "status": "enum(draft, final) = draft",
+                "salary": {"type": "decimal(12,2)", "permissions": {"read": {"hr": true, "clerk": "ownerId == actor.id"}}}
+              },
+              "permissions": {"create": "everyone", "read": "everyone", "update": "everyone", "delete": "everyone"}
+            }
+          }
+        },
+        "entity": "Person",
+        "operation": "read",
+        "actor": {"id": "ann", "roles": ["clerk"]}
+      },
+      "expect": {"fields": ["id", "ownerId", "team", "status"]}
+    },
+    {
+      "id": "an-open-grant-without-a-record",
+      "description": "A grant without a condition needs no record",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "field-access-test",
+          "roles": {"hr": {"includes": ["clerk"]}, "clerk": {}, "auditor": {}},
+          "entities": {
+            "Person": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "team": "string",
+                "status": "enum(draft, final) = draft",
+                "salary": {"type": "decimal(12,2)", "permissions": {"read": {"hr": true, "clerk": "ownerId == actor.id"}}}
+              },
+              "permissions": {"create": "everyone", "read": "everyone", "update": "everyone", "delete": "everyone"}
+            }
+          }
+        },
+        "entity": "Person",
+        "operation": "read",
+        "actor": {"id": "ann", "roles": ["hr"]}
+      },
+      "expect": {"fields": ["id", "ownerId", "team", "status", "salary"]}
+    },
+    {
+      "id": "a-grant-of-false",
+      "description": "A role that the map gives `false` may not",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "field-access-test",
+          "roles": {"hr": {"includes": ["clerk"]}, "clerk": {}, "auditor": {}},
+          "entities": {
+            "Person": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "team": "string",
+                "status": "enum(draft, final) = draft",
+                "salary": {"type": "decimal(12,2)", "permissions": {"read": {"clerk": true, "auditor": false}}}
+              },
+              "permissions": {"create": "everyone", "read": "everyone", "update": "everyone", "delete": "everyone"}
+            }
+          }
+        },
+        "entity": "Person",
+        "operation": "read",
+        "actor": {"id": "ann", "roles": ["auditor"]},
+        "record": {"id": "p-1", "ownerId": "ann", "team": "red", "status": "draft", "salary": "4000.00"}
+      },
+      "expect": {"fields": ["id", "ownerId", "team", "status"]}
+    },
+    {
+      "id": "a-missing-attribute",
+      "description": "An attribute that the actor does not have equals nothing, not even a missing value",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "field-access-test",
+          "roles": {"hr": {"includes": ["clerk"]}, "clerk": {}, "auditor": {}},
+          "entities": {
+            "Person": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "team": "string",
+                "status": "enum(draft, final) = draft",
+                "salary": {"type": "decimal(12,2)", "permissions": {"read": {"clerk": "team == actor.team"}}}
+              },
+              "permissions": {"create": "everyone", "read": "everyone", "update": "everyone", "delete": "everyone"}
+            }
+          }
+        },
+        "entity": "Person",
+        "operation": "read",
+        "actor": {"id": "ann", "roles": ["clerk"]},
+        "record": {"id": "p-2", "salary": "10.00"}
+      },
+      "expect": {"fields": ["id", "ownerId", "team", "status"]}
+    },
+    {
+      "id": "an-attribute-of-the-actor",
+      "description": "An attribute of the actor is compared with the field",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "field-access-test",
+          "roles": {"hr": {"includes": ["clerk"]}, "clerk": {}, "auditor": {}},
+          "entities": {
+            "Person": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "team": "string",
+                "status": "enum(draft, final) = draft",
+                "salary": {"type": "decimal(12,2)", "permissions": {"read": {"clerk": "team == actor.team"}}}
+              },
+              "permissions": {"create": "everyone", "read": "everyone", "update": "everyone", "delete": "everyone"}
+            }
+          }
+        },
+        "entity": "Person",
+        "operation": "read",
+        "actor": {"id": "ann", "roles": ["clerk"], "team": "red"},
+        "record": {"id": "p-1", "ownerId": "ann", "team": "red", "status": "draft", "salary": "4000.00"}
+      },
+      "expect": {"fields": ["id", "ownerId", "team", "status", "salary"]}
+    },
+    {
+      "id": "a-condition-on-the-field-itself",
+      "description": "A condition may read the field that it is about",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "field-access-test",
+          "roles": {"hr": {"includes": ["clerk"]}, "clerk": {}, "auditor": {}},
+          "entities": {
+            "Person": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "team": "string",
+                "status": "enum(draft, final) = draft",
+                "salary": {"type": "decimal(12,2)", "permissions": {"read": {"clerk": "salary < 5000"}}}
+              },
+              "permissions": {"create": "everyone", "read": "everyone", "update": "everyone", "delete": "everyone"}
+            }
+          }
+        },
+        "entity": "Person",
+        "operation": "read",
+        "actor": {"id": "bob", "roles": ["clerk"]},
+        "record": {"id": "p-1", "ownerId": "ann", "team": "red", "status": "draft", "salary": "4000.00"}
+      },
+      "expect": {"fields": ["id", "ownerId", "team", "status", "salary"]}
+    },
+    {
+      "id": "a-condition-to-update",
+      "description": "A condition to update is asked of the stored record",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "field-access-test",
+          "roles": {"hr": {"includes": ["clerk"]}, "clerk": {}, "auditor": {}},
+          "entities": {
+            "Person": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "team": "string",
+                "status": "enum(draft, final) = draft",
+                "salary": {"type": "decimal(12,2)", "permissions": {"update": {"clerk": "status == 'draft'"}}}
+              },
+              "permissions": {"create": "everyone", "read": "everyone", "update": "everyone", "delete": "everyone"}
+            }
+          }
+        },
+        "entity": "Person",
+        "operation": "update",
+        "actor": {"id": "bob", "roles": ["clerk"]},
+        "record": {"id": "p-1", "ownerId": "ann", "team": "red", "status": "draft", "salary": "4000.00"}
+      },
+      "expect": {"fields": ["id", "ownerId", "team", "status", "salary"]}
+    },
+    {
+      "id": "a-condition-to-update-that-does-not-hold",
+      "description": "A record in another state keeps the field as it is",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "field-access-test",
+          "roles": {"hr": {"includes": ["clerk"]}, "clerk": {}, "auditor": {}},
+          "entities": {
+            "Person": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "team": "string",
+                "status": "enum(draft, final) = draft",
+                "salary": {"type": "decimal(12,2)", "permissions": {"update": {"clerk": "status == 'draft'"}}}
+              },
+              "permissions": {"create": "everyone", "read": "everyone", "update": "everyone", "delete": "everyone"}
+            }
+          }
+        },
+        "entity": "Person",
+        "operation": "update",
+        "actor": {"id": "bob", "roles": ["clerk"]},
+        "record": {"id": "p-1", "ownerId": "ann", "team": "red", "status": "final", "salary": "4000.00"}
+      },
+      "expect": {"fields": ["id", "ownerId", "team", "status"]}
+    },
+    {
+      "id": "a-condition-to-create",
+      "description": "A condition to create is asked of the record to be stored",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "field-access-test",
+          "roles": {"hr": {"includes": ["clerk"]}, "clerk": {}, "auditor": {}},
+          "entities": {
+            "Person": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "team": "string",
+                "status": "enum(draft, final) = draft",
+                "salary": {"type": "decimal(12,2)", "permissions": {"create": {"clerk": "salary < 5000"}}}
+              },
+              "permissions": {"create": "everyone", "read": "everyone", "update": "everyone", "delete": "everyone"}
+            }
+          }
+        },
+        "entity": "Person",
+        "operation": "create",
+        "actor": {"id": "bob", "roles": ["clerk"]},
+        "record": {"id": "p-1", "ownerId": "ann", "team": "red", "status": "draft", "salary": "9000.00"}
+      },
+      "expect": {"fields": ["id", "ownerId", "team", "status"]}
+    },
+    {
+      "id": "a-field-of-a-trait",
+      "description": "A field of a trait has the permissions that the trait gives it",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "field-access-test",
+          "roles": {"hr": {"includes": ["clerk"]}, "clerk": {}, "auditor": {}},
+          "traits": {"graded": {"fields": {"grade": {"type": "string", "permissions": {"read": ["hr"]}}}}},
+          "entities": {
+            "Person": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "team": "string",
+                "status": "enum(draft, final) = draft",
+                "salary": {"type": "decimal(12,2)"}
+              },
+              "permissions": {"create": "everyone", "read": "everyone", "update": "everyone", "delete": "everyone"},
+              "traits": ["graded"]
+            }
+          }
+        },
+        "entity": "Person",
+        "operation": "read",
+        "actor": {"id": "ann", "roles": ["clerk"]},
+        "record": {"id": "p-1", "ownerId": "ann", "team": "red", "status": "draft", "salary": "4000.00"}
+      },
+      "expect": {"fields": ["id", "ownerId", "team", "status", "salary"]}
+    }
+  ]
+}

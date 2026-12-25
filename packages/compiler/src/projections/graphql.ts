@@ -5,6 +5,7 @@
  * License: Apache-2.0
  */
 
+import { isAlwaysAnswered } from "../access.js";
 import { FieldDefinition, KIRDocument } from "../types.js";
 import { createInputs } from "./create-inputs.js";
 
@@ -42,7 +43,7 @@ export class GraphQLGenerator {
           enumDefinitions.push(`enum ${enumName} {\n${enumValues}\n}`);
         }
 
-        const nullability = field.required ? "!" : "";
+        const nullability = isAlwaysAnswered(field) ? "!" : "";
         typeFields.push(`  ${fieldName}: ${fieldGqlType}${nullability}`);
 
         // Exclude compute fields from create and update inputs

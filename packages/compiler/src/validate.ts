@@ -186,6 +186,7 @@ export class ModelValidator {
       const fieldPath = origins.fields[fieldName] ?? at("fields", fieldName);
       this.checkFieldType(field, fieldPath);
       this.checkExpression(field.compute, scope, `${fieldPath}/compute`);
+      this.checkFieldPermissions(name, entity, fieldName, `${fieldPath}/permissions`);
     }
 
     (entity.rules ?? []).forEach((rule, i) => {
@@ -468,6 +469,39 @@ export class ModelValidator {
           path: at(taskName, "onOverdue"),
           hint: suggestion(String(task.onOverdue), operations, "transitions"),
         });
+      }
+    }
+  }
+
+  /**
+   * What `permissions` of a field say, which has to be something that a caller could do with the
+   * field: a grant that decides nothing would read as a protection (ADR-0076).
+   */
+  private checkFieldPermissions(entityName: string, entity: CompiledEntity, fieldName: string, path: string): void {
+    const field = entity.fields[fieldName]!;
+    if (field.permissions === undefined) return;
+    const refuse = (message: string, at: string, hint: string) =>
+      this.report({ code: "PERMISSION_FIELD_INVALID", message: `'${entityName}.${fieldName}' ${message}`, path: at, hint });
+
+    if (entity.embedded) {
+      return refuse(
+        "is a field of an embedded entity, which nobody reads or changes by itself.",
+        path,
+        "Give the permissions to the field that holds the record."
+      );
+    }
+    if ([entity.key, "id", "version", this.model.tenantField].includes(fieldName)) {
+      return refuse("identifies the record, so whoever may read the record reads it.", path, "Leave the permissions of this field out.");
+    }
+    const state = entity.workflow && (entity.workflow.field ?? "status");
+    const setBy =
+      fieldName === state ? "a transition" : field.compute !== undefined ? "its expression" : field.system ? "the server" : undefined;
+    for (const [operation, grant] of Object.entries(field.permissions)) {
+      if (setBy && operation !== "read") {
+        const hint = fieldName === state ? "Name the roles of each transition." : "Only `read` is a question for this field.";
+        refuse(`is set by ${setBy}, so there is nothing to grant for '${operation}'.`, `${path}/${operation}`, hint);
+      } else if (isObject(grant)) {
+        this.checkGrants(grant, entityName, entity, `${path}/${operation}`);
       }
     }
   }
