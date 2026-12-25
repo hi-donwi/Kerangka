@@ -132,8 +132,8 @@ impl Engine {
         let action = matches!(operation, "create" | "update" | "delete")
             .then(|| entity.actions.get(operation))
             .flatten();
-        if let Some(required) = action.map(|action| &action.gate.roles) {
-            if !required.is_empty() && !roles.iter().any(|role| required.contains(role)) {
+        if let Some(required) = action.and_then(|action| action.gate.roles.as_ref()) {
+            if !roles.iter().any(|role| required.contains(role)) {
                 return denied(format!("requires one of [{}]", required.join(", ")));
             }
         }

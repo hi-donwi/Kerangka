@@ -156,6 +156,7 @@ export class ModelDiffer {
       }
 
       // 4. Workflow comparison
+      const declaredRoles = new Set(newKir.roles ?? []);
       if (oldEntity.workflow?.transitions && newEntity.workflow?.transitions) {
         const oldTransitions = oldEntity.workflow.transitions;
         const newTransitions = newEntity.workflow.transitions;
@@ -180,6 +181,14 @@ export class ModelDiffer {
                 after: newTr.to
               });
             }
+            ModelDiffer.diffRoles(
+              `entities.${entityName}.workflow.transitions.${trName}`,
+              `transition '${entityName}.${trName}'`,
+              oldTr.roles,
+              newTr.roles,
+              declaredRoles,
+              changes
+            );
           }
         }
 
@@ -422,6 +431,69 @@ export class ModelDiffer {
   }
 
   /**
+   * Who may run an action or a transition. Narrowing that is the change that breaks a client
+   * silently: the call still compiles and returns a denial. Without `roles` everyone may run it,
+   * and with an empty list nobody.
+   */
+  private static diffRoles(
+    path: string,
+    label: string,
+    before: string[] | undefined,
+    after: string[] | undefined,
+    declaredRoles: ReadonlySet<string>,
+    changes: ModelChange[]
+  ): void {
+    const narrowed = (message: string): void => {
+      changes.push({
+        classification: "breaking",
+        path: `${path}.roles`,
+        message,
+        hint: "Widen the roles first, move the callers off the role, then narrow.",
+        before,
+        after
+      });
+    };
+    if (before && !after) {
+      changes.push({
+        classification: "compatible",
+        path: `${path}.roles`,
+        message: `Everyone may now run ${label}, with or without a role.`,
+        before,
+        after
+      });
+      return;
+    }
+    if (!before && after) {
+      const who = after.length > 0 ? `only ${after.map((role) => `'${role}'`).join(", ")} may` : "nobody may";
+      narrowed(`Everyone could run ${label}, and now ${who}.`);
+    }
+    for (const role of before ?? []) {
+      if (!after?.includes(role)) narrowed(`Role '${role}' lost access to ${label}.`);
+    }
+    for (const role of after ?? []) {
+      if (before?.includes(role)) continue;
+      if (before) {
+        changes.push({
+          classification: "compatible",
+          path: `${path}.roles`,
+          message: `Role '${role}' gained access to ${label}.`,
+          before,
+          after
+        });
+      }
+      if (declaredRoles.size > 0 && !declaredRoles.has(role)) {
+        changes.push({
+          classification: "breaking",
+          path: `${path}.roles.${role}`,
+          message: `${label} names role '${role}', which the document does not declare.`,
+          hint: "Declare the role or drop it; an undeclared role denies everyone.",
+          after: role
+        });
+      }
+    }
+  }
+
+  /**
    * An action is what a caller may do. Removing it, taking a role away from it, or
    * changing what it does all change what a client can rely on.
    */
@@ -474,40 +546,7 @@ export class ModelDiffer {
           changes
         );
 
-        // Narrowing who may call it is the change that breaks a client silently:
-        // the call still compiles and returns a denial.
-        const oldRoles = oldAction.roles ?? [];
-        const newRoles = newAction.roles ?? [];
-        for (const role of oldRoles) {
-          if (newRoles.includes(role)) continue;
-          changes.push({
-            classification: "breaking",
-            path: `${path}.roles`,
-            message: `Role '${role}' lost access to ${label}.`,
-            hint: "Widen the roles first, move the callers off the role, then narrow.",
-            before: oldRoles,
-            after: newRoles
-          });
-        }
-        for (const role of newRoles) {
-          if (oldRoles.includes(role)) continue;
-          changes.push({
-            classification: "compatible",
-            path: `${path}.roles`,
-            message: `Role '${role}' gained access to ${label}.`,
-            before: oldRoles,
-            after: newRoles
-          });
-          if (declaredRoles.size > 0 && !declaredRoles.has(role)) {
-            changes.push({
-              classification: "breaking",
-              path: `${path}.roles.${role}`,
-              message: `${label} names role '${role}', which the document does not declare.`,
-              hint: "Declare the role or drop it from the action; an undeclared role denies everyone.",
-              after: role
-            });
-          }
-        }
+        ModelDiffer.diffRoles(path, label, oldAction.roles, newAction.roles, declaredRoles, changes);
 
         ModelDiffer.diffBehaviour(path, label, oldAction, newAction, changes);
       }

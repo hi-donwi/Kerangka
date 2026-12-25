@@ -44,6 +44,32 @@ describe("canOperate", () => {
   });
 });
 
+describe("an empty list of roles", () => {
+  const closed = loadEngine(
+    compile({
+      kerangka: "0.1",
+      app: "closed",
+      entities: {
+        Task: {
+          fields: { id: "string!", status: "string! = 'open'" },
+          workflow: { field: "status", transitions: { finish: { from: "open", to: "done", roles: [] } } },
+          actions: { create: { roles: [] }, bump: { roles: [], do: [{ set: { status: "'new'" } }] } },
+        },
+      },
+    } as never),
+  );
+  const task = { id: "t-1", status: "open" };
+
+  it("lets nobody run the action or the transition, nor create a record", () => {
+    for (const actor of [undefined, { id: "a", roles: ["admin"] }]) {
+      expect(closed.canOperate("Task", "create", actor)).toMatchObject({ allowed: false, code: "PERMISSION_DENIED" });
+      for (const operation of ["finish", "bump"]) {
+        expect(closed.can("Task", task, operation, actor)).toMatchObject({ allowed: false, code: "PERMISSION_DENIED" });
+      }
+    }
+  });
+});
+
 describe("canChange", () => {
   it("holds the guard of a declared action, and allows what the model says nothing about", () => {
     expect(engine.canChange("Invoice", "update", { id: "i", total: 1 }, {}, clerk).allowed).toBe(true);

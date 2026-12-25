@@ -42,7 +42,8 @@ export interface ModelTransition {
   name: string;
   from: string[];
   to: string;
-  roles: string[];
+  /** Absent where everyone may run it. An empty list means nobody may. */
+  roles?: string[];
   when?: string;
 }
 
@@ -62,7 +63,7 @@ export interface ModelEntity {
   permissions: Partial<Record<PermissionOperation, PermissionGrant>>;
   workflow?: ModelWorkflow;
   actions: string[];
-  /** The roles of an action declared as `create`, which every create asks for (ADR-0064). Absent where there are none. */
+  /** The roles of an action declared as `create`, which every create asks for (ADR-0064). Absent where it names none. */
   createRoles?: string[];
 }
 
@@ -137,7 +138,7 @@ function readWorkflow(value: unknown): ModelWorkflow | undefined {
         name,
         from: strings(transition.from),
         to: typeof transition.to === "string" ? transition.to : "",
-        roles: strings(transition.roles),
+        roles: stringList(transition.roles),
         when: text(transition.when),
       };
     }),
@@ -178,7 +179,7 @@ const stringList = (value: unknown): string[] | undefined => (Array.isArray(valu
 
 const createRoles = (value: unknown): Pick<ModelEntity, "createRoles"> => {
   const roles = stringList(value);
-  return roles?.length ? { createRoles: roles } : {};
+  return roles ? { createRoles: roles } : {};
 };
 
 function readViews(value: unknown): ModelView[] {

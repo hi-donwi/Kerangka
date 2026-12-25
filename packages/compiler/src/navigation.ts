@@ -106,7 +106,7 @@ export function roleGranted(
 ): boolean {
   const action = ["create", "update", "delete"].includes(operation) && isRecord(actions) ? actions[operation] : undefined;
   const required = isRecord(action) ? action.roles : undefined;
-  if (Array.isArray(required) && required.length > 0 && !required.includes(role)) return false;
+  if (Array.isArray(required) && !required.includes(role)) return false;
   if (!isRecord(permissions) || !Object.prototype.hasOwnProperty.call(permissions, operation)) return true;
   const declared = permissions[operation];
   if (Array.isArray(declared)) return declared.includes(role);

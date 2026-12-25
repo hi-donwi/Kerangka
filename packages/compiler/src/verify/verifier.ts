@@ -476,7 +476,7 @@ function openOperations(entity: Record<string, unknown>): string[] {
     if (Object.hasOwn(permissions, operation)) return false;
     if (operation === "read") return !readsActor(entity.readFilter);
     const action = actions[operation];
-    return !(isRecord(action) && Array.isArray(action.roles) && action.roles.length > 0);
+    return !(isRecord(action) && Array.isArray(action.roles));
   });
 }
 

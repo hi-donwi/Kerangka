@@ -129,6 +129,13 @@ String _fieldTypeName(dynamic defVal) {
 /// The operations every entity has. An action of the same name is that operation, as the model wants it.
 const _builtInWrites = {'create', 'update', 'delete'};
 
+/// Whether an actor with the [held] roles may run what names the [required] ones. Where the model
+/// names none everyone may. An empty list lets nobody, as it does in `permissions` (ADR-0044).
+bool _holdsRole(Object? required, List<String> held) {
+  if (required == null) return true;
+  return required is List && required.any(held.contains);
+}
+
 /// Pure in-memory reference execution engine for Kerangka models in Dart.
 class ReferenceEngine {
   final Map<String, dynamic> document;
@@ -161,7 +168,7 @@ class ReferenceEngine {
     final actions = entity['actions'];
     final action = _builtInWrites.contains(operation) && actions is Map ? actions[operation] : null;
     final required = action is Map ? action['roles'] : null;
-    if (required is List && required.isNotEmpty && !required.any(roles.contains)) {
+    if (!_holdsRole(required, roles)) {
       return Decision(
         allowed: false,
         code: 'PERMISSION_DENIED',
@@ -917,17 +924,12 @@ class ReferenceEngine {
     }
 
     // Role verification
-    final allowedRoles = transitionDef['roles'];
-    if (allowedRoles is List && allowedRoles.isNotEmpty) {
-      final roles = actorRoles ?? const [];
-      final hasRole = allowedRoles.any((r) => roles.contains(r));
-      if (!hasRole) {
-        return const ExecutionResult(
-          ok: false,
-          error: 'PERMISSION_DENIED',
-          message: 'Actor does not possess required role for this transition',
-        );
-      }
+    if (!_holdsRole(transitionDef['roles'], actorRoles ?? const [])) {
+      return const ExecutionResult(
+        ok: false,
+        error: 'PERMISSION_DENIED',
+        message: 'Actor does not possess required role for this transition',
+      );
     }
 
     // State verification

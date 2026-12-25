@@ -80,6 +80,14 @@ describe("describePlayground", () => {
     expect(body).not.toHaveProperty("total");
   });
 
+  it("tells an action for everyone from one for nobody", () => {
+    const actions = { open: {}, closed: { roles: [] } };
+    const kir = compile({ kerangka: "0.1", app: "shop", entities: { Order: { fields: { id: "string!" }, actions } } } as never);
+    const page = renderPlayground(describePlayground(kir, context({})));
+    expect(page).toContain("Run <b>closed</b><br>roles: nobody");
+    expect(page).toContain("Run <b>open</b></");
+  });
+
   it("describes an action with its roles, inputs and an example body", () => {
     expect(input.entities[0]?.actions).toEqual([
       {

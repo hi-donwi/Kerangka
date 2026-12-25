@@ -538,11 +538,7 @@ func (e *ReferenceEngine) CanOperate(
 		return false
 	}
 
-	required, _ := builtInAction(entity, operation)["roles"].([]any)
-	if len(required) > 0 && !slices.ContainsFunc(required, func(r any) bool {
-		role, ok := r.(string)
-		return ok && has(role)
-	}) {
+	if required := builtInAction(entity, operation)["roles"]; !holdsRole(required, roles) {
 		return Decision{Code: "PERMISSION_DENIED", Reason: fmt.Sprintf("the action '%s' of '%s' requires one of %v", operation, entityName, required)}
 	}
 
@@ -606,6 +602,19 @@ func (e *ReferenceEngine) CanOperate(
 	default:
 		return Decision{Code: "PERMISSION_DENIED", Reason: fmt.Sprintf("'%s' on '%s' has a permission this engine cannot read", operation, entityName)}
 	}
+}
+
+// holdsRole tells whether an actor with these roles may run what names the required ones. Where the
+// model names none everyone may; an empty list lets nobody, as it does in permissions (ADR-0044).
+func holdsRole(required any, held []string) bool {
+	if required == nil {
+		return true
+	}
+	names, _ := required.([]any)
+	return slices.ContainsFunc(names, func(name any) bool {
+		role, ok := name.(string)
+		return ok && slices.Contains(held, role)
+	})
 }
 
 // builtInAction is what the model declares about an operation every entity has, as an action of its name.
@@ -792,24 +801,12 @@ func (e *ReferenceEngine) TransitionAs(
 	tr, _ := rawTr.(map[string]any)
 
 	// Roles check
-	if roles, ok := tr["roles"].([]any); ok && len(roles) > 0 {
-		hasRole := false
-		for _, r := range roles {
-			rStr, _ := r.(string)
-			for _, ar := range actor.Roles {
-				if ar == rStr {
-					hasRole = true
-					break
-				}
-			}
-		}
-		if !hasRole {
-			return ExecutionResult{
-				OK:      false,
-				Error:   "PERMISSION_DENIED",
-				Message: "actor does not possess required role",
-			}, nil
-		}
+	if !holdsRole(tr["roles"], actor.Roles) {
+		return ExecutionResult{
+			OK:      false,
+			Error:   "PERMISSION_DENIED",
+			Message: "actor does not possess required role",
+		}, nil
 	}
 
 	statusField, _ := wf["field"].(string)

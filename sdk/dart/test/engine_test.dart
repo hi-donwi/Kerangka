@@ -133,6 +133,27 @@ void main() {
     });
   });
 
+  test('an empty list of roles lets nobody run a transition', () {
+    final engine = ReferenceEngine({
+      'entities': <String, dynamic>{
+        'Invoice': <String, dynamic>{
+          'workflow': <String, dynamic>{
+            'field': 'status',
+            'transitions': <String, dynamic>{
+              'open': <String, dynamic>{'from': 'draft', 'to': 'sent'},
+              'closed': <String, dynamic>{'from': 'draft', 'to': 'sent', 'roles': <String>[]},
+            },
+          },
+        },
+      },
+    });
+    ExecutionResult run(String name) =>
+        engine.transition('Invoice', {'status': 'draft'}, name, actorRoles: ['admin']);
+
+    expect(run('open').ok, isTrue);
+    expect(run('closed').error, equals('PERMISSION_DENIED'));
+  });
+
   Map<String, dynamic> guarded(Object when) => {
         'kir': '0.1',
         'app': 'guards',
@@ -322,7 +343,7 @@ void main() {
         ('create', 'system', true),
         ('update', 'clerk', false),
         ('update', 'manager', true),
-        ('delete', 'customer', true), // It names no role.
+        ('delete', 'customer', false), // An empty list lets nobody.
         ('read', 'customer', true), // An action called "read" is not the reading of records.
       ]) {
         final got = engine.canOperate('Invoice', operation, actor: {

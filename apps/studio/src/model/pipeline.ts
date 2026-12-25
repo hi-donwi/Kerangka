@@ -88,9 +88,9 @@ function actionSteps(endpoint: Endpoint, entity: ModelEntity | undefined): Pipel
       },
     ];
   }
-  // The engine checks a transition's roles only when it names some: without roles, any
-  // actor may run it, still bounded by its starting states and its guard.
-  const access = transition.roles.length ? transition.roles.join(", ") : "Any role";
+  // Without `roles` any actor may run a transition, still bounded by its starting states and
+  // its guard. An empty list lets nobody.
+  const access = transition.roles ? transition.roles.join(", ") || "Nobody" : "Any role";
   return [
     {
       kind: "access",

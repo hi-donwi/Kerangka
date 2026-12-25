@@ -14,6 +14,7 @@ const kir = compile({
         initial: "open",
         transitions: {
           finish: { from: "open", to: "done", when: "hours > 0" },
+          retired: { from: "open", to: "done", roles: [] },
           overrun: { from: "open", to: "done", then: [{ set: { hours: 11 } }] },
         },
       },
@@ -45,6 +46,7 @@ describe("KerangkaServer: a transition the engine refuses", () => {
 
   it.each([
     ["finish", 501, "GUARD_UNSUPPORTED"],
+    ["retired", 403, "PERMISSION_DENIED"],
     ["overrun", 422, "MAX_CONSTRAINT"],
     ["inflate", 422, "TYPE_MISMATCH"],
   ])("answers %s with %i %s and stores nothing", async (operation, status, code) => {

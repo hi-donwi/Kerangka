@@ -682,6 +682,25 @@ func TestDecimalsAreExact(t *testing.T) {
 	}
 }
 
+func TestTransitionWithAnEmptyListOfRolesLetsNobody(t *testing.T) {
+	transitions := map[string]any{
+		"open":   map[string]any{"from": "draft", "to": "sent"},
+		"closed": map[string]any{"from": "draft", "to": "sent", "roles": []any{}},
+	}
+	eng := New(&kir.Document{Entities: map[string]kir.Entity{
+		"Invoice": {
+			Fields:   map[string]any{"status": map[string]any{"type": "string"}},
+			Workflow: map[string]any{"field": "status", "transitions": transitions},
+		},
+	}})
+	for name, want := range map[string]string{"open": "", "closed": "PERMISSION_DENIED"} {
+		got, err := eng.Transition("Invoice", map[string]any{"status": "draft"}, name, []string{"admin"})
+		if err != nil || got.Error != want {
+			t.Errorf("%s: got %+v, %v, want error %q", name, got, err, want)
+		}
+	}
+}
+
 func TestCanOperateHoldsTheRolesOfADeclaredAction(t *testing.T) {
 	roles := func(names ...any) map[string]any { return map[string]any{"roles": names} }
 	eng := New(&kir.Document{Entities: map[string]kir.Entity{
@@ -704,8 +723,8 @@ func TestCanOperateHoldsTheRolesOfADeclaredAction(t *testing.T) {
 		{"create", "system", true},
 		{"update", "clerk", false},
 		{"update", "manager", true},
-		{"delete", "customer", true}, // It names no role.
-		{"read", "customer", true},   // An action called "read" is not the reading of records.
+		{"delete", "customer", false}, // An empty list lets nobody.
+		{"read", "customer", true},    // An action called "read" is not the reading of records.
 	} {
 		got := eng.CanOperate("Invoice", tc.operation, &ActorContext{Roles: []string{tc.role}}, nil)
 		if got.Allowed != tc.allowed || (!got.Allowed && got.Code != "PERMISSION_DENIED") {

@@ -6,6 +6,23 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- **An empty `roles` lets nobody run an action or a transition.** `kerangka verify` says that nobody can run it, and
+  every engine let everyone, with or without a role: TypeScript, Go, Rust, Python and Dart, up to 0.9.0. Look for
+  `"roles": []` in your models. Without `roles`, everyone may still run it.
+
+### Changed
+
+- `kerangka diff` reports an action that everyone could run and that now asks for a role as breaking. It said that the
+  role gained access. It reports who may run a transition as well.
+
+### Fixed
+
+- Studio tells a transition that everyone may run from one that nobody may, and its form has a box for everyone. Before,
+  the form wrote an empty list for a transition without roles.
+- The transition form of Studio keeps what it does not show, such as `do` and `emit`. It removed them.
+
 ## [0.9.0] - 2026-12-25
 
 What a model writes once now holds everywhere it is used: types, `defs`, traits, and the rules of a row. **Upgrade if a

@@ -19,7 +19,8 @@ import type { FieldDefinition, KIRDocument } from "@kerangka/compiler";
 
 export interface PlaygroundAction {
   name: string;
-  roles: string[];
+  /** Absent where everyone may run it. An empty list means nobody may. */
+  roles?: string[];
   inputs: Array<{ name: string; required: boolean }>;
   sampleBody: Record<string, unknown>;
 }
@@ -186,7 +187,7 @@ export function describePlayground(kir: KIRDocument, context: PlaygroundContext)
       sampleBody: requiredBody(entity.fields, kir.types),
       actions: Object.entries(entity.actions ?? {}).map(([actionName, action]) => ({
         name: actionName,
-        roles: action.roles ?? [],
+        roles: action.roles,
         inputs: Object.entries(action.input ?? {}).map(([inputName, input]) => ({
           name: inputName,
           required: isFieldDefinition(input) && input.required === true,
@@ -455,7 +456,8 @@ function renderEntity(entity: PlaygroundEntity): string {
     endpointRow("sse", `${base}/events`, "Live change stream", `${base}/events`),
     ...entity.actions.map((action) => {
       const inputs = action.inputs.map((input) => `<span class="tag">${esc(input.name)}${input.required ? "*" : ""}</span>`).join("");
-      const roles = action.roles.length > 0 ? `roles: ${action.roles.map((role) => `<span class="tag">${esc(role)}</span>`).join("")}` : "";
+      const named = action.roles?.map((role) => `<span class="tag">${esc(role)}</span>`).join("");
+      const roles = named === undefined ? "" : `roles: ${named || "nobody"}`;
       const detail = [inputs ? `input: ${inputs}` : "", roles].filter(Boolean).join(" ");
       return endpointRow("post", `${base}/{id}/actions/${action.name}`, `Run <b>${esc(action.name)}</b>${detail ? `<br>${detail}` : ""}`, undefined, true);
     }),

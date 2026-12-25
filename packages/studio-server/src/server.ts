@@ -515,10 +515,10 @@ function parseTransition(entry: Record<string, unknown>): DraftOperation {
   if (!Array.isArray(from) || from.length < 1 || from.length > 16 || !from.every((item) => typeof item === "string" && /^[A-Za-z_][A-Za-z0-9_]*$/.test(item)))
     throw new StudioError("STUDIO_DRAFT_REQUEST");
   if (typeof to !== "string" || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(to)) throw new StudioError("STUDIO_DRAFT_REQUEST");
-  if (!Array.isArray(roles) || !roles.every((item) => typeof item === "string" && /^[A-Za-z_][A-Za-z0-9_]*$/.test(item)))
+  if (roles !== undefined && (!Array.isArray(roles) || !roles.every((item) => typeof item === "string" && /^[A-Za-z_][A-Za-z0-9_]*$/.test(item))))
     throw new StudioError("STUDIO_DRAFT_REQUEST");
   if (when !== undefined && (typeof when !== "string" || when.length > 512)) throw new StudioError("STUDIO_DRAFT_REQUEST");
-  return { op: "setTransition", entity, transition, from, to, roles, ...(when ? { when } : {}) };
+  return { op: "setTransition", entity, transition, from, to, ...(roles ? { roles: roles as string[] } : {}), ...(when ? { when } : {}) };
 }
 
 function parseSourceMap(map: unknown, code: "STUDIO_DRAFT_REQUEST" | "STUDIO_SAVE_REQUEST"): Record<string, SourceText> {

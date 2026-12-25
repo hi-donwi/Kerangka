@@ -260,6 +260,38 @@
       }
     },
     {
+      "id": "workflow-role-empty-list",
+      "description": "A transition with an empty list of roles lets nobody run it",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "wf-test",
+          "entities": {
+            "Doc": {
+              "fields": { "status": "string!" },
+              "workflow": {
+                "field": "status",
+                "transitions": {
+                  "approve": {
+                    "from": "pending",
+                    "to": "approved",
+                    "roles": []
+                  }
+                }
+              }
+            }
+          }
+        },
+        "record": { "status": "pending" },
+        "transition": "approve",
+        "actor": { "roles": ["admin"] }
+      },
+      "expect": {
+        "ok": false,
+        "error": "PERMISSION_DENIED"
+      }
+    },
+    {
       "id": "workflow-unrestricted-no-actor",
       "description": "Transition succeeds without actor when no roles are restricted",
       "input": {
