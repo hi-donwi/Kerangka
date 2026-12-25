@@ -62,6 +62,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **A rule over a computed field is asked about the value that is stored.** `KerangkaServer` and the Hono adapter asked it
+  before they computed the field. A create was always refused, and an update was judged by the value from before the
+  change: one that broke the rule was accepted. Actions were right, and so was the Go server. Look for records that
+  break such a rule: the next write to one is refused until it holds.
 - **A scalar type works.** `"Score": "integer >= 0 <= 100"` was taken for an object, so a score of 50 was refused. A field
   of it is now a field of the base type with the bounds of the type, and may narrow them. Its column was `TEXT`. The
   stores read it as a number, and `kerangka db diff` writes the change of the column.

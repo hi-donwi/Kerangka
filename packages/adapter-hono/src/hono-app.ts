@@ -1093,12 +1093,10 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
       if (body instanceof Response) return body;
 
       const merged = { ...existing, ...body };
-      const validation = engine.validate(entityName, merged);
-      if (!validation.valid) {
-        return sendProblem(c, 422, "INPUT_INVALID", "Updated record fails validation", validation.errors);
-      }
+      const { record: changed, errors } = engine.checked(entityName, merged);
+      if (errors.length > 0) return sendProblem(c, 422, "INPUT_INVALID", "Updated record fails validation", errors);
 
-      const computed = scopeRecord(c, entityName, engine.compute(entityName, merged));
+      const computed = scopeRecord(c, entityName, changed);
       if (computed instanceof Response) return computed;
 
       try {
