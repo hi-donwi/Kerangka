@@ -188,7 +188,7 @@ fn validation_rules() {
 #[test]
 fn workflow_transitions() {
     let engine = engines("workflow-transitions");
-    each_case("workflow-transitions", 32, |case, id| {
+    each_case("workflow-transitions", 33, |case, id| {
         let engine = engine(id);
         let input = &case["input"];
         let (entity, record) = (entity(case), object(&input["record"]));
@@ -210,7 +210,7 @@ fn workflow_transitions() {
 #[test]
 fn operations() {
     let engine = engines("operations");
-    each_case("operations", 63, |case, id| {
+    each_case("operations", 64, |case, id| {
         let engine = engine(id);
         let text = |key: &str| case["input"][key].as_str().ok_or(format!("has no {key}"));
         let (record, input) = (
@@ -231,7 +231,7 @@ fn operations() {
 #[test]
 fn access() {
     let engine = engines("access");
-    each_case("access", 31, |case, id| {
+    each_case("access", 35, |case, id| {
         let (engine, input) = (engine(id), &case["input"]);
         let (entity, actor) = (entity(case), actor(&input["actor"]));
         let operation = input["operation"].as_str().expect("an operation");

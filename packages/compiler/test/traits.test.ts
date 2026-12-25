@@ -37,7 +37,10 @@ const owned = (more: Record<string, unknown> = {}) => ({ owned: { fields: { owne
 describe("the permissions of a trait", () => {
   it("are those of every entity that uses it", () => {
     const permissions = { create: ["clerk"], update: { admin: true, clerk: "ownerId == actor.id" } };
-    expect(compiled({ traits: owned({ permissions }) }).permissions).toEqual(permissions);
+    expect(compiled({ traits: owned({ permissions }) }).permissions).toEqual({
+      ...permissions,
+      update: { admin: true, clerk: "ownerId == actor.id && actor.id != null" },
+    });
   });
 
   it("stand next to those of the entity, an operation each", () => {

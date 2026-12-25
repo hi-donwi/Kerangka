@@ -6,7 +6,8 @@
 ## 1. Overview
 
 A model says who may do what. The engine decides it, and a server asks the engine before it answers. This document gathers
-what ADR-0040, ADR-0044, ADR-0056, ADR-0064, ADR-0068, ADR-0069, ADR-0072, ADR-0073 and ADR-0076 decide.
+what ADR-0040, ADR-0044, ADR-0056, ADR-0064, ADR-0068, ADR-0069, ADR-0072, ADR-0073, ADR-0076 and
+ADR-0077 decide.
 
 Every check fails closed (ADR-0008): a condition that is `false`, `null` or no truth value, or that cannot be evaluated,
 grants nothing.
@@ -83,8 +84,6 @@ to the entity, also in a closed model, and `"everyone"` says so in words. Includ
 - **Running.** What an action or a transition sets is decided by who may run it. The permissions of the fields hold for
   what its caller reads of the answer: the events come without `data` for a caller who may not read every field.
 
-A condition is about the record of section 6. An attribute that the actor lacks equals nothing in it.
-
 A field that identifies its record, which is the key, `id`, `version` and the tenant, and a field of an embedded entity
 or an object type take no permissions. What nobody sets takes none for `create` and `update`: a computed field, a
 `system` field, and the state of a workflow (`PERMISSION_FIELD_INVALID`). The permissions of a field that holds a list or
@@ -104,6 +103,10 @@ A condition reads the fields of the record and the actor. The record is:
 | `read`, `update`, `delete` | The stored one, before the change |
 
 An engine that is asked without a record answers `PERMISSION_NEEDS_RECORD`.
+
+An attribute that the actor lacks equals nothing: `team == actor.team` grants nothing to an actor without a team, also on
+a record without one. A `null` that the condition writes is compared as K1 does, and so is a comparison under a `!`,
+which refuses such an actor there. The `when` of an action or a transition follows the same rule.
 
 A list has the records that the conditions for `read` let the actor read. That holds when each condition of the entity is
 in the language of a list (`expressions.md`, section 4), and that section also decides what a missing value equals, in a
@@ -138,7 +141,7 @@ The compiler writes all of this out, for an entity and for a field. An engine re
 | Several conditions for one role | One condition, `(a) \|\| (b)` |
 | `false` for a role that includes others | `false`. It wins over what is included |
 | Conditions for `read` that a list can evaluate | A part of `readFilter`. The roles have `true`, and `readConditions` keeps the conditions |
-| `actor.x` compared with `==` in a condition of a field | `… && actor.x != null` is added, so that a missing attribute grants nothing |
+| `actor.x` compared with `==` in a condition or in `when`, not under a `!` | `… && actor.x != null` is added, so that a missing attribute grants nothing |
 | `"everyone"` in `permissions` | The operation is left out, and listed in `everyone` of the entity or the field |
 | `"everyone"` as `roles` | `roles` is left out, and `everyone` is `true` |
 | `"access": "closed"` | `[]` where nothing is said, and `"access": "closed"` at the root |

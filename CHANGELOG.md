@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Security
 
+- **An attribute that the actor lacks grants nothing, in `permissions` and in `when`.** Where `update` is granted under
+  `team == actor.team`, someone without a team could change the records without one, since a missing value equals
+  another. The same held for `create`, `delete`, a `read` that a list cannot evaluate, and the guard of an action or a
+  transition, such as `ownerId == actor.id` for a caller without an id. The compiler now adds that the actor has the
+  attribute, for all engines (ADR-0077). Compile your models again.
 - **A `system` field of a trait stays one when its type has a name.** With a type of `types`, such as
   `{ "type": "Mail!", "system": true }`, the compiler dropped `system` and `immutable`, and a caller could set the
   field. The fields of the standard traits have built-in types and were not affected.

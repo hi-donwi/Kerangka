@@ -46,8 +46,9 @@ manager there.
 | `[]` | Nobody |
 | `"everyone"` | Any caller, with or without a role |
 
-A condition reads the fields of the record and the actor. With one for `read`, a list has the records that
-the caller may read:
+A condition reads the fields of the record and the actor. An attribute that the actor does not have equals
+nothing: `team == actor.team` grants nothing to someone without a team. With a condition for `read`, a list
+has the records that the caller may read:
 
 ```json
 "permissions": { "read": { "clerk": "createdBy == actor.id", "manager": true } }
@@ -121,6 +122,8 @@ An action and a transition name their `roles`. A condition goes into `when`:
   "when": "createdBy != actor.id"
 }
 ```
+
+Here too, `ownerId == actor.id` holds for nobody without an id, also where the record has no owner.
 
 ## Close the model
 

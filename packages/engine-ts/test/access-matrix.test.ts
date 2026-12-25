@@ -184,7 +184,7 @@ describe("the access matrix", () => {
     expect(answers("grade.update")).toEqual({
       ...denied,
       member: "denied",
-      clerk: "(owner == actor.id) && (status == 'draft')",
+      clerk: `(${own}) && (status == 'draft')`,
       manager: "status == 'draft'",
     });
     expect(rowOf(kir, "Fielded", "pay.update", "field").source).toBe("nobody");

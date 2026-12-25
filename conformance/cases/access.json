@@ -993,6 +993,142 @@
       "expect": {"records": ["n-1", "n-3", "n-4"]}
     },
     {
+      "id": "an-attribute-that-the-actor-lacks-to-update",
+      "description": "The same holds in a condition for another operation",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "access-test",
+          "roles": ["admin", "clerk", "member", "guest"],
+          "entities": {
+            "Note": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "status": "enum(draft, final) = draft",
+                "team": "string",
+                "total": "decimal(12,2)",
+                "locked": "bool"
+              },
+              "permissions": {"update": {"admin": true, "member": "team == actor.team"}}
+            }
+          }
+        },
+        "entity": "Note",
+        "operation": "update",
+        "actor": {"id": "ann", "roles": ["member"]},
+        "records": [
+          {"id": "n-1", "ownerId": "ann", "status": "draft", "team": "red", "total": "9.50", "locked": false},
+          {"id": "n-2", "ownerId": "bea", "status": "final", "team": "red", "total": "120.00", "locked": true},
+          {"id": "n-3", "ownerId": "ann", "status": "final", "total": "1000.00"},
+          {"id": "n-4", "status": "draft"}
+        ]
+      },
+      "expect": {"records": []}
+    },
+    {
+      "id": "an-attribute-that-the-actor-lacks-not-to-list",
+      "description": "And in a condition that no list evaluates",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "access-test",
+          "roles": ["admin", "clerk", "member", "guest"],
+          "entities": {
+            "Note": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "status": "enum(draft, final) = draft",
+                "team": "string",
+                "total": "decimal(12,2)",
+                "locked": "bool"
+              },
+              "permissions": {"read": {"admin": true, "member": "team == actor.team && len(id) > 0"}}
+            }
+          }
+        },
+        "entity": "Note",
+        "operation": "read",
+        "actor": {"id": "ann", "roles": ["member"]},
+        "records": [
+          {"id": "n-1", "ownerId": "ann", "status": "draft", "team": "red", "total": "9.50", "locked": false},
+          {"id": "n-2", "ownerId": "bea", "status": "final", "team": "red", "total": "120.00", "locked": true},
+          {"id": "n-3", "ownerId": "ann", "status": "final", "total": "1000.00"},
+          {"id": "n-4", "status": "draft"}
+        ]
+      },
+      "expect": {"records": [], "list": "PERMISSION_NEEDS_RECORD"}
+    },
+    {
+      "id": "an-attribute-of-the-actor-to-update",
+      "description": "An attribute that the actor has is compared as ever",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "access-test",
+          "roles": ["admin", "clerk", "member", "guest"],
+          "entities": {
+            "Note": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "status": "enum(draft, final) = draft",
+                "team": "string",
+                "total": "decimal(12,2)",
+                "locked": "bool"
+              },
+              "permissions": {"update": {"admin": true, "member": "team == actor.team"}}
+            }
+          }
+        },
+        "entity": "Note",
+        "operation": "update",
+        "actor": {"id": "ann", "roles": ["member"], "team": "red"},
+        "records": [
+          {"id": "n-1", "ownerId": "ann", "status": "draft", "team": "red", "total": "9.50", "locked": false},
+          {"id": "n-2", "ownerId": "bea", "status": "final", "team": "red", "total": "120.00", "locked": true},
+          {"id": "n-3", "ownerId": "ann", "status": "final", "total": "1000.00"},
+          {"id": "n-4", "status": "draft"}
+        ]
+      },
+      "expect": {"records": ["n-1", "n-2"]}
+    },
+    {
+      "id": "a-negated-attribute-that-the-actor-lacks",
+      "description": "A comparison under a `!` does not grant more for it",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "access-test",
+          "roles": ["admin", "clerk", "member", "guest"],
+          "entities": {
+            "Note": {
+              "fields": {
+                "id": "string!",
+                "ownerId": "string",
+                "status": "enum(draft, final) = draft",
+                "team": "string",
+                "total": "decimal(12,2)",
+                "locked": "bool"
+              },
+              "permissions": {"update": {"admin": true, "member": "!(team == actor.team)"}}
+            }
+          }
+        },
+        "entity": "Note",
+        "operation": "update",
+        "actor": {"id": "ann", "roles": ["member"]},
+        "records": [
+          {"id": "n-1", "ownerId": "ann", "status": "draft", "team": "red", "total": "9.50", "locked": false},
+          {"id": "n-2", "ownerId": "bea", "status": "final", "team": "red", "total": "120.00", "locked": true},
+          {"id": "n-3", "ownerId": "ann", "status": "final", "total": "1000.00"},
+          {"id": "n-4", "status": "draft"}
+        ]
+      },
+      "expect": {"records": ["n-1", "n-2"]}
+    },
+    {
       "id": "a-declared-update",
       "description": "The roles of an action called `update` count for the operation too",
       "input": {
