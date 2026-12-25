@@ -105,6 +105,12 @@ export interface Diagnostic {
 | `EXPORT_NOT_DEFINED` | Context exports a symbol that it does not declare |
 | `CROSS_SERVICE_LOAD` | Synchronous `uses` load crosses service boundaries under `--topology` |
 | `UNUSED_EXPORT` | Context exports a symbol that is not referenced across the workspace |
+| `CONTEXT_FILE_UNKNOWN` | A `.kerangka.json` file in the folder of a context that nothing reads |
+| `DUPLICATE_DECLARATION` | Two places of a workspace declare one name in two ways |
+| `UNKNOWN_TRAIT` | An entity uses a trait that nothing declares |
+| `TRAIT_FIELD_COLLISION` | An entity and a trait of it, or two traits, declare the same field |
+| `TRAIT_PERMISSION_COLLISION` | An entity and a trait of it, or two traits, say who may do the same operation |
+| `TRAIT_EXCLUDE_UNKNOWN` | `exclude` names what no trait of the entity has |
 
 ### 3.6 Expressions
 An expression that cannot be evaluated fails with one of these codes. Whoever asked for its value

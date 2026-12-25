@@ -9,7 +9,7 @@ import * as path from "node:path";
 import { compileExpression, ExprNode } from "@kerangka/k1";
 import { parse as parseYaml } from "yaml";
 import { offsetToPosition, pointer, SourceLocator, suggestion } from "./diagnostics.js";
-import { validateModelStructure } from "./meta-schema.js";
+import { validateModelStructure, validateTraitStructure } from "./meta-schema.js";
 import { LOCKFILE_NAME, PackageResolver, readLockfile, verifyLockfile } from "./packages/index.js";
 import { normalizeField } from "./shorthand.js";
 import { expandDocumentTemplates } from "./templates.js";
@@ -114,6 +114,13 @@ export class Compiler {
       for (const diag of wsResult.diagnostics) {
         this.addError(diag.code, diag.message, diag.path, diag.hint);
       }
+      if (wsResult.malformed) {
+        this.attachPositions(text);
+        throw new CompilerError(
+          `A context is not a valid part of a Kerangka model (${this.diagnostics.length} error(s))`,
+          [...this.diagnostics]
+        );
+      }
       doc.entities = wsResult.flattenedEntities;
       doc.events = wsResult.flattenedEvents;
       doc.policies = wsResult.flattenedPolicies;
@@ -133,6 +140,20 @@ export class Compiler {
     const pkgResolution = pkgResolver.resolve();
     for (const diag of pkgResolution.diagnostics) {
       this.addError(diag.code, diag.message, diag.path, diag.hint);
+    }
+
+    // The traits of a package are held to the same layer as those of the document. The packages
+    // that ship with the compiler are checked by its tests.
+    const beforeTraits = this.diagnostics.length;
+    for (const [pkgName, pkg] of Object.entries(pkgResolution.packages)) {
+      if (pkg.source.startsWith("builtin:")) continue;
+      for (const diag of validateTraitStructure(pkg.traits)) {
+        this.addError(diag.code, `${diag.message} (in package '${pkgName}', at '${diag.path}')`, pointer("packages", pkgName), diag.hint);
+      }
+    }
+    if (this.diagnostics.length > beforeTraits) {
+      this.attachPositions(text);
+      throw new CompilerError("A package declares a malformed trait", [...this.diagnostics]);
     }
 
     // Verify kerangka.lock if present or requested
@@ -349,8 +370,11 @@ export class Compiler {
       invariants: (entity.invariants ?? []).map((_, i) => pointer("entities", entityName, "invariants", i)),
     };
 
-    const rawUses = entity.traits ?? entity.uses;
-    if (!rawUses || !Array.isArray(rawUses) || rawUses.length === 0) {
+    // `uses` is the other name of `traits`; an entity that writes both means both.
+    const rawUses = (["traits", "uses"] as const).flatMap((key) =>
+      (entity[key] ?? []).map((use, i) => ({ use, at: pointer("entities", entityName, key, i) }))
+    );
+    if (rawUses.length === 0 && !entity.exclude?.length) {
       // The entity's own readFilter is lowered here too, not only on the trait path below: an
       // entity that uses no trait used to return early with the filter still a string, and the
       // engine then dropped it. That is the common case, so it was the leaking one.
@@ -374,22 +398,17 @@ export class Compiler {
         ? this.lowerFilter(entity.readFilter, pointer("entities", entityName, "readFilter"))
         : undefined;
 
+    const mergedPermissions: Record<string, unknown> = { ...entity.permissions };
+
+    // What the entity leaves out: of every trait, and of one. An entry that names no member of a
+    // trait would leave the author thinking that something is gone which is not.
     const globalExclude = new Set(entity.exclude ?? []);
+    const offered = new Set<string>();
+    let resolved = true;
 
-    rawUses.forEach((useItem, i) => {
-      let traitName: string;
-      const itemExclude = new Set<string>();
-
-      if (typeof useItem === "string") {
-        traitName = useItem;
-      } else if (useItem && typeof useItem === "object") {
-        traitName = (useItem as any).trait ?? (useItem as any).name ?? "";
-        if (Array.isArray((useItem as any).exclude)) {
-          (useItem as any).exclude.forEach((e: string) => itemExclude.add(e));
-        }
-      } else {
-        return;
-      }
+    rawUses.forEach(({ use, at }) => {
+      const traitName = typeof use === "string" ? use : (use.trait ?? use.name ?? "");
+      const itemExclude = new Set(typeof use === "string" ? [] : (use.exclude ?? []));
 
       // Lookup trait: direct name, or with "std:" prefix, or without "std:" prefix
       let trait = traits[traitName];
@@ -401,16 +420,26 @@ export class Compiler {
       }
 
       if (!trait) {
+        resolved = false;
         this.addError(
           "UNKNOWN_TRAIT",
           `Entity '${entityName}' uses unknown trait '${traitName}'`,
-          pointer("entities", entityName, entity.traits ? "traits" : "uses", i),
+          at,
           suggestion(traitName, Object.keys(traits), "traits")
         );
         return;
       }
 
-      const isExcluded = (field: string) => globalExclude.has(field) || itemExclude.has(field);
+      const members = [
+        ...Object.keys(trait.fields ?? {}),
+        ...Object.keys(trait.permissions ?? {}).map((operation) => `permissions.${operation}`),
+      ];
+      members.forEach((member) => offered.add(member));
+      [...itemExclude].forEach((member, j) => {
+        if (!members.includes(member)) this.unknownExclusion(member, `Trait '${traitName}' has`, members, `${at}/exclude/${j}`);
+      });
+
+      const isExcluded = (member: string) => globalExclude.has(member) || itemExclude.has(member);
 
       // Trait fields
       for (const [fieldName, fieldDef] of Object.entries(trait.fields ?? {})) {
@@ -433,7 +462,7 @@ export class Compiler {
           this.addError(
             "TRAIT_FIELD_COLLISION",
             `Field '${fieldName}' on entity '${entityName}' defined by multiple traits. Exclude it explicitly.`,
-            pointer("entities", entityName, entity.traits ? "traits" : "uses", i),
+            at,
             `Add '${fieldName}' to 'exclude' in trait declaration.`
           );
           continue;
@@ -441,8 +470,8 @@ export class Compiler {
 
         origins.fields[fieldName] = pointer("traits", traitName, "fields", fieldName);
 
-        // Mix in default from trait if present
-        let fObj: any = typeof fieldDef === "object" && fieldDef !== null ? { ...fieldDef } : { type: fieldDef };
+        // A shorthand is read in full first, so that its own default comes before that of the trait.
+        const fObj = normalizeField(fieldDef as string | FieldDefinition);
         if (trait.defaults && trait.defaults[fieldName] !== undefined && fObj.default === undefined) {
           fObj.default = trait.defaults[fieldName];
         }
@@ -484,6 +513,23 @@ export class Compiler {
         origins.invariants.push(pointer("traits", traitName, "invariants", j));
       });
 
+      // Trait permissions. One operation has one owner, as one field has: who may do it would
+      // otherwise depend on the order of the traits.
+      for (const [operation, grant] of Object.entries(trait.permissions ?? {})) {
+        if (isExcluded(`permissions.${operation}`)) continue;
+        if (Object.hasOwn(mergedPermissions, operation)) {
+          const own = Object.hasOwn(entity.permissions ?? {}, operation);
+          this.addError(
+            "TRAIT_PERMISSION_COLLISION",
+            `Trait '${traitName}' says who may '${operation}' '${entityName}', and ${own ? "the entity" : "another trait"} already does.`,
+            own ? pointer("entities", entityName, "permissions", operation) : at,
+            `Add 'permissions.${operation}' to 'exclude' to leave out the one of the trait.`
+          );
+          continue;
+        }
+        mergedPermissions[operation] = grant;
+      }
+
       // Trait readFilter. Merged as predicates, not as text: the old `(${a}) && (${b})` produced a
       // longer string, which the engine then dropped whole, so combining two filters used to
       // discard both. ANDing the tuples also means a trait filter can no longer be defeated by a
@@ -494,17 +540,33 @@ export class Compiler {
       }
     });
 
+    (entity.exclude ?? []).forEach((member, i) => {
+      if (resolved && !offered.has(member)) {
+        this.unknownExclusion(member, `The traits of '${entityName}' have`, [...offered], pointer("entities", entityName, "exclude", i));
+      }
+    });
+
     return {
       entity: {
         ...entity,
         fields: mergedFields,
         rules: mergedRules,
         invariants: mergedInvariants,
+        ...(Object.keys(mergedPermissions).length > 0 ? { permissions: mergedPermissions } : {}),
         // Same single cast as the no-traits path above, and for the same reason.
         ...(mergedReadFilter === undefined ? {} : { readFilter: mergedReadFilter }),
       } as EntityDefinition,
       origins,
     };
+  }
+
+  private unknownExclusion(member: string, owner: string, members: string[], at: string): void {
+    this.addError(
+      "TRAIT_EXCLUDE_UNKNOWN",
+      `${owner} no '${member}' to exclude.`,
+      at,
+      `${suggestion(member, members, "members")} A permission is written 'permissions.<operation>'.`
+    );
   }
 
   private compileEntity(

@@ -147,5 +147,7 @@ export {
   NAVIGATION_ENTRY_KEYS,
   RULE_KEYS,
   INVARIANT_KEYS,
-  VERSION_KEYS
+  VERSION_KEYS,
+  TRAIT_KEYS,
+  CONTEXT_KEYS
 } from "./meta-schema.js";

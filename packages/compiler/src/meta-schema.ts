@@ -118,6 +118,51 @@ export const FIELD_KEYS = [
   "values"
 ] as const;
 
+/**
+ * The keys a trait may declare. A trait adds to an entity, and an entity template is what
+ * declares a whole one, so a workflow, an action or an index is no member of a trait.
+ */
+export const TRAIT_KEYS = [
+  "trait",
+  "description",
+  "fields",
+  "defaults",
+  "rules",
+  "invariants",
+  "permissions",
+  "readFilter"
+] as const;
+
+/** The keys a field of a trait may declare: `system` marks one that only the server sets (ADR-0056). */
+export const TRAIT_FIELD_KEYS = [...FIELD_KEYS, "system", "immutable"] as const;
+
+/** The keys an entry of an entity's `traits` may declare, where it is not the bare name. */
+export const TRAIT_USE_KEYS = ["trait", "name", "exclude"] as const;
+
+/** The keys a context may declare in `context.kerangka.json` (PLAN.md §7.3). */
+export const CONTEXT_KEYS = [
+  "context",
+  "$schema",
+  "description",
+  "glossary",
+  "dependsOn",
+  "exports",
+  "entities",
+  "events",
+  "policies",
+  "queries",
+  "decisions",
+  "schedules",
+  "traits",
+  "uses"
+] as const;
+
+/** What a context can export. */
+export const EXPORT_KEYS = ["entities", "events", "actions", "queries"] as const;
+
+/** The keys of a context whose value must be a map of declarations. */
+export const CONTEXT_MAP_KEYS = ["entities", "events", "policies", "queries", "decisions", "schedules", "traits"] as const;
+
 /** The keys an entity's `workflow` may declare. */
 export const WORKFLOW_KEYS = [
   "field",
@@ -359,10 +404,184 @@ class StructuralValidator {
       }
     }
 
+    this.validateTraits(doc.traits);
     this.validateEntities(doc.entities);
     this.validateViews(doc.views);
     this.validateNavigation(doc.navigation, doc.views, doc.roles);
     return this.diagnostics;
+  }
+
+  /** The same layer for the part of a model that a context holds. */
+  validateContext(context: unknown): Diagnostic[] {
+    if (!isPlainObject(context)) {
+      this.error("SCHEMA_INVALID", `A context must be an object, not ${describe(context)}.`, "", 'Write { "context": "billing", "entities": { ... } }.');
+      return this.diagnostics;
+    }
+    for (const key of Object.keys(context)) {
+      if ((CONTEXT_KEYS as readonly string[]).includes(key)) continue;
+      this.error(
+        "UNKNOWN_KEY",
+        `Unknown context key '${key}'.`,
+        pointer(key),
+        (ROOT_KEYS as readonly string[]).includes(key)
+          ? `'${key}' is declared in the root document of the workspace.`
+          : suggestion(key, CONTEXT_KEYS, "context keys")
+      );
+    }
+    this.checkString(context, "context", pointer);
+    this.checkString(context, "description", pointer);
+    for (const key of CONTEXT_MAP_KEYS) this.checkMap(context, key);
+    this.checkNames(context.dependsOn, "dependsOn", pointer("dependsOn"));
+    if (context.exports !== undefined && !isPlainObject(context.exports)) {
+      this.error("SCHEMA_INVALID", `'exports' must be an object, not ${describe(context.exports)}.`, pointer("exports"), 'Write "exports": { "events": [ "InvoicePaid" ] }.');
+    } else if (context.exports !== undefined) {
+      this.unknownKeys(context.exports, EXPORT_KEYS, (key) => pointer("exports", key), "export kind");
+      for (const [kind, names] of Object.entries(context.exports)) this.checkNames(names, kind, pointer("exports", kind));
+    }
+    this.validateTraits(context.traits);
+    this.validateEntities(context.entities);
+    return this.diagnostics;
+  }
+
+  /**
+   * Check each trait. Nothing did, so a misspelled `permisions` or a `workflow` in a trait was
+   * read by nobody, and every entity that used the trait went without it.
+   */
+  private validateTraits(traits: unknown): void {
+    if (!isPlainObject(traits)) return; // already reported by checkMap
+    for (const [name, trait] of Object.entries(traits)) this.validateTrait(name, trait, pointer("traits", name));
+  }
+
+  validateTraitMap(traits: unknown): Diagnostic[] {
+    this.checkMap({ traits }, "traits");
+    this.validateTraits(traits);
+    return this.diagnostics;
+  }
+
+  private validateTrait(name: string, trait: unknown, path: string): void {
+    if (!isPlainObject(trait)) return; // already reported by checkMap
+    const at = (key: string) => `${path}${pointer(key)}`;
+    const label = `trait '${name}'`;
+    for (const key of Object.keys(trait)) {
+      if ((TRAIT_KEYS as readonly string[]).includes(key)) continue;
+      this.error(
+        "UNKNOWN_KEY",
+        `Unknown trait key '${key}'.`,
+        at(key),
+        (ENTITY_KEYS as readonly string[]).includes(key)
+          ? `A trait adds fields, rules, defaults, permissions and a read filter. Declare '${key}' on the entity, or use an entity template.`
+          : suggestion(key, TRAIT_KEYS, "trait keys")
+      );
+    }
+    this.checkString(trait, "trait", at);
+    this.checkString(trait, "description", at);
+    this.checkReadFilter(trait.readFilter, at, label);
+
+    const fields = trait.fields;
+    if (fields !== undefined && !isPlainObject(fields)) {
+      this.error(
+        "SCHEMA_INVALID",
+        `The 'fields' of ${label} must be an object of field declarations, not ${describe(fields)}.`,
+        at("fields"),
+        `Write "fields": { "name": "string" }.`
+      );
+    } else if (fields !== undefined) {
+      this.validateFields(fields, at("fields"), name, TRAIT_FIELD_KEYS);
+      for (const [fieldName, field] of Object.entries(fields)) this.checkTraitField(name, fieldName, field, `${at("fields")}${pointer(fieldName)}`);
+    }
+
+    const defaults = trait.defaults;
+    if (defaults !== undefined && !isPlainObject(defaults)) {
+      this.error(
+        "SCHEMA_INVALID",
+        `The 'defaults' of ${label} must be an object of field values, not ${describe(defaults)}.`,
+        at("defaults"),
+        `Write "defaults": { "createdAt": "now()" }.`
+      );
+    } else if (defaults !== undefined) {
+      const declared = isPlainObject(fields) ? Object.keys(fields) : [];
+      for (const fieldName of Object.keys(defaults)) {
+        if (declared.includes(fieldName)) continue;
+        this.error(
+          "UNKNOWN_FIELD",
+          `The 'defaults' of ${label} name '${fieldName}', which is no field of the trait.`,
+          `${at("defaults")}${pointer(fieldName)}`,
+          suggestion(fieldName, declared, "fields")
+        );
+      }
+    }
+
+    this.validateRules(trait.rules, at, label, true);
+    this.validateInvariants(trait.invariants, at, label, true);
+    this.validatePermissions(trait.permissions, at);
+  }
+
+  /** `system` and `immutable` are read as `true`, so any other value would be the opposite of what it says. */
+  private checkTraitField(traitName: string, fieldName: string, field: unknown, path: string): void {
+    if (!isPlainObject(field)) return; // a shorthand, or already reported
+    for (const key of ["system", "immutable"] as const) {
+      if (field[key] === undefined || typeof field[key] === "boolean") continue;
+      this.error("SCHEMA_INVALID", `'${key}' must be true or false, not ${describe(field[key])}.`, `${path}/${key}`, `Write "${key}": true.`);
+    }
+    if (field.immutable === true && field.system !== true) {
+      this.error(
+        "SCHEMA_INVALID",
+        `Field '${traitName}.${fieldName}' is 'immutable' but not 'system', and a caller could still change it.`,
+        `${path}/immutable`,
+        `Add "system": true, so that only the server sets the field.`
+      );
+    }
+  }
+
+  /** Any other form would reach the engine as no filter it knows, which refuses every read. */
+  private checkReadFilter(readFilter: unknown, at: (key: string) => string, label: string): void {
+    if (readFilter === undefined || typeof readFilter === "string") return;
+    this.error(
+      "SCHEMA_INVALID",
+      `The 'readFilter' of ${label} must be an expression, not ${describe(readFilter)}.`,
+      at("readFilter"),
+      `Write "readFilter": "ownerId == actor.id".`
+    );
+  }
+
+  /**
+   * Check which traits an entity uses. A trait named by text instead of in a list was used by
+   * nobody: the entity had none of its fields, its read filter or its permissions.
+   */
+  private validateTraitUses(entity: Record<string, unknown>, at: (key: string) => string): void {
+    this.checkStringList(entity.exclude, "exclude", at("exclude"), "names");
+    for (const key of ["traits", "uses"] as const) {
+      const uses = entity[key];
+      if (uses === undefined) continue;
+      if (!Array.isArray(uses)) {
+        this.error(
+          "SCHEMA_INVALID",
+          `'${key}' must be an array of traits, not ${describe(uses)}.`,
+          at(key),
+          `Write "${key}": [ "std:auditable" ].`
+        );
+        continue;
+      }
+      uses.forEach((use: unknown, index) => {
+        const path = `${at(key)}/${index}`;
+        if (typeof use === "string") return;
+        if (!isPlainObject(use)) {
+          this.error(
+            "SCHEMA_INVALID",
+            `'${key}[${index}]' must be the name of a trait or an object, not ${describe(use)}.`,
+            path,
+            'Write "std:auditable", or { "trait": "std:auditable", "exclude": [ "updatedBy" ] }.'
+          );
+          return;
+        }
+        this.unknownKeys(use, TRAIT_USE_KEYS, (name) => `${path}/${name}`, "trait use key");
+        const name = use.trait ?? use.name;
+        if (typeof name !== "string" || name.length === 0) {
+          this.error("SCHEMA_INVALID", `'${key}[${index}]' must name its trait in 'trait'.`, `${path}/trait`, 'Write { "trait": "std:auditable" }.');
+        }
+        this.checkStringList(use.exclude, "exclude", `${path}/exclude`, "names");
+      });
+    }
   }
 
   /**
@@ -516,17 +735,10 @@ class StructuralValidator {
           at("fields"),
           `Write "fields": { "name": "string" }, not ${JSON.stringify(fields)?.slice(0, 40)}.`
         );
-        return;
+        continue;
       }
-      // Any other form would reach the engine as no filter it knows, which refuses every read.
-      if (entity.readFilter !== undefined && typeof entity.readFilter !== "string") {
-        this.error(
-          "SCHEMA_INVALID",
-          `The 'readFilter' of '${name}' must be an expression, not ${describe(entity.readFilter)}.`,
-          at("readFilter"),
-          `Write "readFilter": "ownerId == actor.id".`
-        );
-      }
+      this.checkReadFilter(entity.readFilter, at, `'${name}'`);
+      this.validateTraitUses(entity, at);
       this.validateFields(fields, at("fields"), name);
       this.validateIndexes(entity.indexes, at("indexes"), name);
       this.validateWorkflow(entity.workflow, at, name);
@@ -564,13 +776,14 @@ class StructuralValidator {
    * A rule written as a bare expression compiled to an empty rule. Probed rather than assumed:
    * `rules: ["amount > 0"]` compiles, and the IR comes back as `rules: [{}]` — no id, no
    * check, no message. A rule that can never fire, out of a document the compiler called
-   * valid, with no error anywhere. The string form *is* honoured on a trait, which is what
-   * makes it easy to write here by accident.
+   * valid, with no error anywhere. The string form *is* honoured on a trait (`allowExpression`),
+   * which is what makes it easy to write here by accident.
    */
   private validateRules(
     rules: unknown,
     entityAt: (key: string) => string,
-    entityName: string
+    entityName: string,
+    allowExpression = false
   ): void {
     if (rules === undefined) return;
     const listPath = entityAt("rules");
@@ -585,6 +798,7 @@ class StructuralValidator {
     }
 
     rules.forEach((rule, index) => {
+      if (allowExpression && typeof rule === "string") return;
       const at = (key: string) => `${listPath}/${index}${key ? `/${key}` : ""}`;
       if (!isPlainObject(rule)) {
         this.error(
@@ -691,7 +905,8 @@ class StructuralValidator {
   private validateInvariants(
     invariants: unknown,
     entityAt: (key: string) => string,
-    entityName: string
+    entityName: string,
+    allowExpression = false
   ): void {
     if (invariants === undefined) return;
     const listPath = entityAt("invariants");
@@ -706,6 +921,7 @@ class StructuralValidator {
     }
 
     invariants.forEach((invariant, index) => {
+      if (allowExpression && typeof invariant === "string") return;
       const at = (key: string) => `${listPath}/${index}${key ? `/${key}` : ""}`;
       if (!isPlainObject(invariant)) {
         this.error(
@@ -916,7 +1132,12 @@ class StructuralValidator {
     }
   }
 
-  private validateFields(fields: unknown, path: string, entityName: string): void {
+  private validateFields(
+    fields: unknown,
+    path: string,
+    entityName: string,
+    known: readonly string[] = FIELD_KEYS
+  ): void {
     if (fields === undefined) return;
     if (!isPlainObject(fields)) return; // already reported by checkMap
 
@@ -927,12 +1148,17 @@ class StructuralValidator {
         // layer only has to know the form is legal, not what it means.
         continue;
       }
-      this.validateDefinition(field, `${path}/${fieldName}`, `Field '${entityName}.${fieldName}'`);
+      this.validateDefinition(field, `${path}/${fieldName}`, `Field '${entityName}.${fieldName}'`, known);
     }
   }
 
   /** A field in its long form, and the element of a list, which has no short one. */
-  private validateDefinition(definition: unknown, path: string, name: string): void {
+  private validateDefinition(
+    definition: unknown,
+    path: string,
+    name: string,
+    known: readonly string[] = FIELD_KEYS
+  ): void {
     if (!isPlainObject(definition)) {
       this.error(
         "SCHEMA_INVALID",
@@ -943,7 +1169,7 @@ class StructuralValidator {
       return;
     }
     const at = (key: string) => `${path}${key ? `/${key}` : ""}`;
-    this.unknownKeys(definition, FIELD_KEYS, at, "field key");
+    this.unknownKeys(definition, known, at, "field key");
 
     // The one that used to throw. A field with no `type` reached the semantic layer as
     // `undefined` and produced `Cannot read properties of undefined (reading 'length')` —
@@ -964,6 +1190,11 @@ class StructuralValidator {
       );
     }
     if (definition.element !== undefined) this.validateDefinition(definition.element, at("element"), `The element of ${name.replace(/^F/, "f")}`);
+  }
+
+  /** Check a list of names, or a map whose keys are the names. */
+  private checkNames(value: unknown, key: string, path: string): void {
+    if (!isPlainObject(value)) this.checkStringList(value, key, path, "names");
   }
 
   /** Check a value that must be a string, such as `workflow.field`. */
@@ -1232,6 +1463,16 @@ export function validateModelStructure(doc: unknown): Diagnostic[] {
   return new StructuralValidator().validate(doc);
 }
 
+/** The same check for a context of a workspace, with pointers that start at the context. */
+export function validateContextStructure(context: unknown): Diagnostic[] {
+  return new StructuralValidator().validateContext(context);
+}
+
+/** The same check for the `traits` of a package manifest. */
+export function validateTraitStructure(traits: unknown): Diagnostic[] {
+  return new StructuralValidator().validateTraitMap(traits);
+}
+
 /**
  * The model document as a JSON Schema 2020-12 document.
  *
@@ -1281,7 +1522,23 @@ export function modelSchema(): Record<string, unknown> {
       contexts: { type: "array", items: { type: "string" } },
       types: mapOfObjects,
       packages: { type: "object", additionalProperties: { type: "string" } },
-      traits: mapOfObjects,
+      traits: {
+        type: "object",
+        additionalProperties: {
+          type: "object",
+          properties: {
+            trait: { type: "string" },
+            description: { type: "string" },
+            fields: { type: "object" },
+            defaults: { type: "object" },
+            rules: { type: "array" },
+            invariants: { type: "array" },
+            permissions: { type: "object" },
+            readFilter: { type: "string" }
+          },
+          additionalProperties: true
+        }
+      },
       entities: {
         type: "object",
         additionalProperties: {
@@ -1321,6 +1578,8 @@ export function modelSchema(): Record<string, unknown> {
             invariants: { type: "array" },
             workflow: { type: "object" },
             permissions: { type: "object" },
+            traits: { type: "array", items: { type: ["string", "object"] } },
+            exclude: { type: "array", items: { type: "string" } },
             extends: { type: "string" }
           },
           additionalProperties: true

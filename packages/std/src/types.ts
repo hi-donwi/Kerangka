@@ -18,11 +18,14 @@ export interface StdTypeDefinition {
 export interface StdTraitDefinition {
   trait: string;
   description?: string;
-  fields: Record<string, unknown>;
-  defaults?: Record<string, string>;
+  fields?: Record<string, unknown>;
+  defaults?: Record<string, unknown>;
   readFilter?: string;
-  rules?: string[];
-  invariants?: string[];
+  /** Who may do an operation: a list of roles, or a map from a role to `true` or a condition. */
+  permissions?: Record<string, string[] | Record<string, boolean | string>>;
+  /** An expression, or a whole declaration with its own `id` and `message`. */
+  rules?: (string | Record<string, unknown>)[];
+  invariants?: (string | Record<string, unknown>)[];
 }
 
 /** One transition, in the shape a model document writes it (keyed by its action name). */

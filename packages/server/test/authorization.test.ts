@@ -135,3 +135,30 @@ describe("the dev server (devActor set)", () => {
     expect((await call("DELETE", "/api/Invoice/inv-1", undefined)).status).toBe(403);
   });
 });
+
+describe("permissions that come from a trait", () => {
+  const shared = compile({
+    kerangka: "0.1",
+    app: "shared",
+    roles: ["admin", "viewer"],
+    traits: { clerical: { permissions: { create: ["admin"], update: { admin: "status == 'draft'" }, delete: [] } } },
+    entities: { Memo: { traits: ["clerical"], fields: { status: "enum(draft, final) = draft" } } },
+  } as never);
+  const server = new KerangkaServer(shared, { port: 4177, store: new MemoryStore(), quiet: true });
+  const call = (method: string, path: string, roles: string, body?: unknown) =>
+    fetch(`http://localhost:4177/api/Memo${path}`, { method, headers: headers(roles), body: body ? JSON.stringify(body) : undefined }).then((res) => res.status);
+
+  beforeAll(() => server.start());
+  afterAll(() => server.stop());
+
+  it("hold as if the entity had declared them", async () => {
+    expect(await call("POST", "", "viewer", { id: "m-1" })).toBe(403);
+    expect(await call("POST", "", "admin", { id: "m-1" })).toBe(201);
+    expect(await call("PUT", "/m-1", "viewer", { status: "final" })).toBe(403);
+    expect(await call("PUT", "/m-1", "admin", { status: "final" })).toBe(200);
+    expect(await call("PUT", "/m-1", "admin", { status: "draft" })).toBe(403);
+    expect(await call("DELETE", "/m-1", "admin")).toBe(403);
+    // Nobody said who may read, so everyone may.
+    expect(await call("GET", "/m-1", "viewer")).toBe(200);
+  });
+});
