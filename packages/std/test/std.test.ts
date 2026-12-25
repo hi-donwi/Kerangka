@@ -36,8 +36,8 @@ describe("@kerangka/std", () => {
 
   it("provides standard traits with defaults and readFilters", () => {
     expect(AuditableTrait.trait).toBe("auditable");
-    expect(AuditableTrait.fields.createdAt).toBeDefined();
-    expect(AuditableTrait.fields.createdBy).toBeDefined();
+    expect(AuditableTrait.fields!.createdAt).toBeDefined();
+    expect(AuditableTrait.fields!.createdBy).toBeDefined();
     expect(AuditableTrait.defaults?.createdAt).toBe("now()");
 
     expect(SoftDeleteTrait.trait).toBe("softDelete");

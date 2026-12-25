@@ -1066,6 +1066,17 @@ A trait:
 }
 ```
 
+A trait holds `fields`, `defaults`, `rules`, `invariants`, `permissions` and a `readFilter`, each written as on an
+aggregate; any other key is an error (ADR-0065):
+
+```json
+"clerical": {
+  "fields": { "archived": "bool! = false" },
+  "readFilter": "!archived",
+  "permissions": { "create": ["clerk"], "update": ["clerk"], "delete": ["admin"] }
+}
+```
+
 A template is used where its kind of declaration goes: at an entity's `workflow`, at an entry
 of an entity's `actions`, at an entry of `views`, or as a whole entry of `entities` (ADR-0043;
 official packs such as `@kerangka/identity` ship entity templates):
@@ -1088,8 +1099,9 @@ Limits that stop reuse from becoming a hidden programming language:
 - **Defs** may call other defs but never recursively; the compiler inlines them.
 - **Templates** substitute values only (`${param}` becomes a JSON value). They contain no
   conditionals and no loops, and they do not nest.
-- **Traits** never override silently: two definitions of the same field are a compile
-  error; an aggregate drops a trait member only with an explicit `exclude`.
+- **Traits** never override silently: two definitions of the same field, or two answers to
+  who may do the same operation, are a compile error; an aggregate drops a trait member only
+  with an explicit `exclude`, such as `["updatedBy", "permissions.delete"]`.
 - `kerangka expand` prints the fully expanded result, so nothing is magic.
 
 **Reusable code, on the host side.**

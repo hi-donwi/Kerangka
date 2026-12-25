@@ -91,7 +91,34 @@
     "traits": {
       "type": "object",
       "additionalProperties": {
-        "type": "object"
+        "type": "object",
+        "properties": {
+          "trait": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "fields": {
+            "type": "object"
+          },
+          "defaults": {
+            "type": "object"
+          },
+          "rules": {
+            "type": "array"
+          },
+          "invariants": {
+            "type": "array"
+          },
+          "permissions": {
+            "type": "object"
+          },
+          "readFilter": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true
       }
     },
     "entities": {
@@ -172,6 +199,21 @@
           },
           "permissions": {
             "type": "object"
+          },
+          "traits": {
+            "type": "array",
+            "items": {
+              "type": [
+                "string",
+                "object"
+              ]
+            }
+          },
+          "exclude": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "extends": {
             "type": "string"

@@ -6,6 +6,34 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- **The `permissions` of a trait take effect.** The compiler dropped them without a word, and an operation that nobody
+  declares is open to everyone. An entity that got its permissions from a trait alone could be read and changed by any
+  caller. This holds up to 0.8.1. Look for `permissions` under `traits` in your models, in those of your packages too.
+
+### Added
+
+- A trait may hold `permissions`, written as on an entity. Where the entity and a trait, or two traits, say who may do
+  the same operation, the model is refused. `"exclude": ["permissions.delete"]` leaves out the one of the trait.
+- A file in the `aggregates` folder of a context may declare the `events` of its aggregate.
+
+### Changed
+
+- **What nothing reads is refused in a trait and in a context as well,** as it was in the document: an unknown key, a
+  value of the wrong form, a rule without a check, a name in `defaults` or `exclude` that means nothing. `"traits":
+  "owned"` is refused too, for it used no trait; write a list. Such a model compiled before, without the part in
+  question. The report names the file and what was meant.
+- A `.kerangka.json` file directly in the folder of a context is refused unless it is `context.kerangka.json`, for
+  nothing reads it. An aggregate belongs in `aggregates`.
+- Two contexts that declare the same entity, event, decision, trait or query in different ways are refused. Before, the
+  one that was read last won.
+
+### Fixed
+
+- A trait takes the whole field shorthand: bounds, the values of an enum and a default, such as `"int! >= 0 = 5"`.
+- An entity that writes both `traits` and `uses` gets the traits of both.
+
 ## [0.8.1] - 2026-12-25
 
 In the app page a refused action looked as if it had worked; now it looks refused. New Flutter projects start on the

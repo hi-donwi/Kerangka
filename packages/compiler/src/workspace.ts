@@ -10,7 +10,9 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { parse as parseYaml } from "yaml";
+import { isDeepStrictEqual } from "node:util";
 import { pointer } from "./diagnostics.js";
+import { validateContextStructure } from "./meta-schema.js";
 import { CompilerDiagnostic, EntityDefinition, RawKerangkaDocument } from "./types.js";
 
 export interface ContextExports {
@@ -44,6 +46,8 @@ export interface LoadedContext {
 
 export interface WorkspaceLoadResult {
   contexts: Record<string, LoadedContext>;
+  /** Whether a context file does not have the shape of one; nothing past `diagnostics` is of use then. */
+  malformed: boolean;
   diagnostics: CompilerDiagnostic[];
   flattenedEntities: Record<string, EntityDefinition>;
   flattenedEvents: Record<string, unknown>;
@@ -59,8 +63,18 @@ function parseFile(filePath: string): unknown {
   return content.trim().startsWith("{") ? JSON.parse(content) : parseYaml(content);
 }
 
+/** The files of a workspace are JSON or YAML, and say so by these endings. */
+const KERANGKA_FILE = /\.kerangka\.(?:json|ya?ml)$/;
+
+/** Declarations that belong to the whole workspace, so that one name cannot have two meanings. */
+const SHARED_MAPS = ["entities", "events", "decisions", "traits", "queries"] as const;
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
 export class WorkspaceLoader {
   private readonly diagnostics: CompilerDiagnostic[] = [];
+  private malformed = false;
 
   constructor(
     private readonly rootDoc: RawKerangkaDocument,
@@ -95,6 +109,22 @@ export class WorkspaceLoader {
         };
       }
     });
+
+    if (this.malformed) {
+      return {
+        contexts: {},
+        malformed: true,
+        diagnostics: this.diagnostics,
+        flattenedEntities: {},
+        flattenedEvents: {},
+        flattenedPolicies: {},
+        flattenedDecisions: {},
+        flattenedSchedules: {},
+        flattenedTraits: {},
+        flattenedQueries: {},
+      };
+    }
+    this.validateNames(loadedContexts);
 
     // 2. Validate dependencies (DAG / cycles)
     this.validateDependencyGraph(loadedContexts);
@@ -150,6 +180,7 @@ export class WorkspaceLoader {
 
     return {
       contexts: loadedContexts,
+      malformed: false,
       diagnostics: this.diagnostics,
       flattenedEntities,
       flattenedEvents,
@@ -197,8 +228,11 @@ export class WorkspaceLoader {
       path.join(contextDir, "context.kerangka.yml"),
     ];
 
+    let manifestFile = "context.kerangka.json";
+
     for (const cand of manifestCandidates) {
       if (fs.existsSync(cand)) {
+        manifestFile = path.basename(cand);
         try {
           manifest = parseFile(cand) as ContextDefinition;
           break;
@@ -215,20 +249,31 @@ export class WorkspaceLoader {
       }
     }
 
+    // The shape of the manifest is checked before the aggregates are put into it, and the shape
+    // of each aggregate before it is. A malformed one was half-read before: a misspelled
+    // `permisions` in a context left the entity open to everyone.
+    if (!this.hasShape(manifest, contextName, manifestFile)) return undefined;
+
+    // A file that nothing reads looks like a part of the model and is none.
+    for (const file of fs.readdirSync(contextDir)) {
+      if (!KERANGKA_FILE.test(file) || manifestCandidates.includes(path.join(contextDir, file))) continue;
+      this.diagnostics.push({
+        severity: "error",
+        code: "CONTEXT_FILE_UNKNOWN",
+        message: `Nothing reads 'contexts/${contextName}/${file}'.`,
+        path: pointer("contexts", contextName),
+        hint: "Declare its content in 'context.kerangka.json', or move an aggregate to 'aggregates/'.",
+      });
+    }
+
     // Also look for individual aggregate files under aggregates/
     const aggregatesDir = path.join(contextDir, "aggregates");
     if (fs.existsSync(aggregatesDir) && fs.statSync(aggregatesDir).isDirectory()) {
-      manifest.entities = manifest.entities ?? {};
-      for (const file of fs.readdirSync(aggregatesDir)) {
-        if (file.endsWith(".kerangka.json") || file.endsWith(".kerangka.yaml") || file.endsWith(".kerangka.yml")) {
+      for (const file of fs.readdirSync(aggregatesDir).sort()) {
+        if (KERANGKA_FILE.test(file)) {
           const filePath = path.join(aggregatesDir, file);
           try {
-            const agg = parseFile(filePath) as { aggregate?: string; entities?: Record<string, EntityDefinition> } & EntityDefinition;
-            const aggName = agg.aggregate ?? path.basename(file).split(".")[0]!;
-            manifest.entities[aggName] = agg;
-            if (agg.entities) {
-              Object.assign(manifest.entities, agg.entities);
-            }
+            this.addAggregate(manifest, contextName, file, parseFile(filePath));
           } catch (err) {
             this.diagnostics.push({
               severity: "error",
@@ -243,6 +288,98 @@ export class WorkspaceLoader {
     }
 
     return manifest;
+  }
+
+  /**
+   * Puts the aggregate of one file into its context, with the entities and events that belong to
+   * it. `aggregate` names it, and is no key of an entity; a file without it is named by the file.
+   */
+  private addAggregate(manifest: ContextDefinition, contextName: string, file: string, parsed: unknown): void {
+    const where = `aggregates/${file}`;
+    if (!isObject(parsed)) {
+      this.hasShape(parsed, contextName, where);
+      return;
+    }
+    const { aggregate, entities, events, $schema: _schema, ...entity } = parsed;
+    if (aggregate !== undefined && typeof aggregate !== "string") {
+      this.malformed = true;
+      this.diagnostics.push({
+        severity: "error",
+        code: "SCHEMA_INVALID",
+        message: `'aggregate' must be a string (in 'contexts/${contextName}/${where}').`,
+        path: pointer("contexts", contextName, "aggregates", file),
+        hint: 'Write "aggregate": "Invoice".',
+      });
+      return;
+    }
+    // A file that holds nothing but entities declares those, and not an empty one of its own name.
+    const nameless = aggregate === undefined && entities !== undefined && Object.keys(entity).length === 0;
+    const own = nameless ? {} : { [aggregate ?? path.basename(file).split(".")[0]!]: entity };
+
+    const parts = [{ entities: own }, { entities: entities ?? {} }, { events: events ?? {} }];
+    if (parts.map((part) => this.hasShape(part, contextName, where)).includes(false)) return;
+    for (const part of parts) {
+      for (const [key, declared] of Object.entries(part) as ["entities" | "events", Record<string, unknown>][]) {
+        const known = (manifest[key] ??= {}) as Record<string, unknown>;
+        for (const [name, definition] of Object.entries(declared)) {
+          if (Object.hasOwn(known, name) && !isDeepStrictEqual(known[name], definition)) {
+            this.reportDuplicate(key, name, contextName, "the same context", where);
+          } else {
+            known[name] = definition;
+          }
+        }
+      }
+    }
+  }
+
+  /** Whether a part of a context has the shape of one, and a report for everything that has not. */
+  private hasShape(part: unknown, contextName: string, file: string): boolean {
+    const problems = validateContextStructure(part);
+    for (const problem of problems) {
+      this.diagnostics.push({
+        severity: "error",
+        ...problem,
+        message: `${problem.message} (in 'contexts/${contextName}/${file}')`,
+        path: `${pointer("contexts", contextName)}${problem.path ?? ""}`,
+      });
+    }
+    if (problems.length > 0) this.malformed = true;
+    return problems.length === 0;
+  }
+
+  /**
+   * Every context is flattened into one model, so a name that two of them declare differently
+   * would be that of whichever was read last. Policies and schedules are told apart by their
+   * context instead, because nothing refers to them by name.
+   */
+  private validateNames(contexts: Record<string, LoadedContext>): void {
+    for (const key of SHARED_MAPS) {
+      const owners = new Map<string, { owner: string; definition: unknown }>();
+      for (const [name, definition] of Object.entries((this.rootDoc as unknown as Record<string, object | undefined>)[key] ?? {})) {
+        owners.set(name, { owner: "the root document", definition });
+      }
+      for (const [contextName, ctx] of Object.entries(contexts)) {
+        for (const [name, definition] of Object.entries((ctx.def[key] as object | undefined) ?? {})) {
+          const first = owners.get(name);
+          if (!first) {
+            owners.set(name, { owner: `context '${contextName}'`, definition });
+          } else if (!isDeepStrictEqual(first.definition, definition)) {
+            this.reportDuplicate(key, name, contextName, first.owner);
+          }
+        }
+      }
+    }
+  }
+
+  private reportDuplicate(kind: string, name: string, contextName: string, owner: string, file?: string): void {
+    const place = file ? `'contexts/${contextName}/${file}'` : `context '${contextName}'`;
+    this.diagnostics.push({
+      severity: "error",
+      code: "DUPLICATE_DECLARATION",
+      message: `'${name}' is declared under '${kind}' twice: in ${owner} and in ${place}.`,
+      path: pointer("contexts", contextName, kind, name),
+      hint: "The names of all contexts share one model. Rename one, or keep a single declaration.",
+    });
   }
 
   private validateDependencyGraph(contexts: Record<string, LoadedContext>): void {
