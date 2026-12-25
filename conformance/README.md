@@ -50,7 +50,7 @@ compiler, of which there is one (ADR-0002).
 | `k1-expressions` | 108 | yes | yes | no | no |
 | `validation-rules` | 81 | yes | yes | no | no |
 | `workflow-transitions` | 31 | yes | yes | no | no |
-| `operations` | 50 | yes | yes | no | no |
+| `operations` | 52 | yes | yes | no | no |
 | `decision-tables` | 24 | yes | yes | yes | yes |
 | `decimal-output` | 8 | yes | yes | no | no |
 | `shorthand-expansion` | 40 | yes | compiler | compiler | compiler |
@@ -62,7 +62,8 @@ The Java and Dart SDKs run none.
 
 An engine reads compiled models (KIR). `compiled/models.json` holds the compiled model of every case
 under `models.<suite>.<case id>`, so a new engine needs no compiler to run the suites. Keep the order
-of the keys when you read it: fields, statements and rows run in the order of the document.
+of the keys when you read it: fields, statements and rows run in the order of the document. Only the
+computed fields have an order of their own, in `computeOrder`, where one reads another.
 
 After a change to a case or to the compiler, write the file again:
 

@@ -35,6 +35,8 @@ pub(crate) struct Entity {
     pub(crate) key: String,
     pub(crate) embedded: bool,
     pub(crate) fields: Fields,
+    /// The computed fields, each after those that it reads.
+    pub(crate) computed: Vec<String>,
     pub(crate) rules: Vec<Rule>,
     pub(crate) invariants: Vec<Invariant>,
     pub(crate) workflow: Option<Workflow>,
@@ -406,10 +408,24 @@ impl Model {
 impl Entity {
     fn read(part: Part<'_>) -> Read<Self> {
         part.map()?;
+        let fields = part.each("fields", Field::read)?;
+        // A model says the order where it matters. A field that it leaves out still comes after.
+        let mut computed = part.items("computeOrder", |name| name.text())?;
+        for name in fields.keys() {
+            if !computed.contains(name) {
+                computed.push(name.clone());
+            }
+        }
+        computed.retain(|name| {
+            fields
+                .get(name)
+                .is_some_and(|field| field.compute.is_some())
+        });
         Ok(Entity {
             key: part.text_of("key")?.unwrap_or_else(|| "id".into()),
             embedded: part.flag("embedded"),
-            fields: part.each("fields", Field::read)?,
+            fields,
+            computed,
             rules: part.items("rules", |rule| {
                 Ok(Rule {
                     id: rule.text_of("id")?,

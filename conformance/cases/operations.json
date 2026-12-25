@@ -3764,6 +3764,224 @@
         "ok": false,
         "error": "RULE_FAILED"
       }
+    },
+    {
+      "id": "op-computed-in-order",
+      "description": "A computed field is computed after those that it reads, wherever it is declared, in a row too",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Line": {
+              "embedded": true,
+              "fields": {
+                "qty": "int!",
+                "price": "int!",
+                "total": {
+                  "type": "int",
+                  "compute": "net + fee"
+                },
+                "fee": {
+                  "type": "int",
+                  "compute": "net * 2"
+                },
+                "net": {
+                  "type": "int",
+                  "compute": "qty * price"
+                }
+              }
+            },
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "total": {
+                  "type": "int",
+                  "compute": "net + tax"
+                },
+                "tax": {
+                  "type": "int",
+                  "compute": "record.net * rate"
+                },
+                "net": {
+                  "type": "int",
+                  "compute": "sum(lines, total * record.rate)"
+                },
+                "rate": "int!",
+                "lines": "list(Line)",
+                "note": "string"
+              },
+              "invariants": [
+                {
+                  "id": "limit",
+                  "message": "An order is for 100 or less",
+                  "assert": "total <= 100"
+                }
+              ],
+              "actions": {
+                "touch": {
+                  "do": [
+                    {
+                      "set": {
+                        "note": "'seen'"
+                      }
+                    }
+                  ]
+                },
+                "raise": {
+                  "input": {
+                    "rate": "int!"
+                  },
+                  "do": [
+                    {
+                      "set": {
+                        "rate": "input.rate"
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "touch",
+        "now": "2026-03-01T00:00:00.000Z",
+        "record": {
+          "id": "o-1",
+          "rate": 1,
+          "total": 7,
+          "tax": 7,
+          "net": 7,
+          "lines": [
+            {
+              "qty": 2,
+              "price": 3,
+              "total": 7,
+              "fee": 7,
+              "net": 7
+            }
+          ]
+        }
+      },
+      "expect": {
+        "ok": true,
+        "record": {
+          "total": 36,
+          "tax": 18,
+          "net": 18,
+          "lines": [
+            {
+              "qty": 2,
+              "price": 3,
+              "total": 18,
+              "fee": 12,
+              "net": 6
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "op-computed-in-order-refused",
+      "description": "An invariant is asked about the last of a chain of computed fields",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Line": {
+              "embedded": true,
+              "fields": {
+                "qty": "int!",
+                "price": "int!",
+                "total": {
+                  "type": "int",
+                  "compute": "net + fee"
+                },
+                "fee": {
+                  "type": "int",
+                  "compute": "net * 2"
+                },
+                "net": {
+                  "type": "int",
+                  "compute": "qty * price"
+                }
+              }
+            },
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "total": {
+                  "type": "int",
+                  "compute": "net + tax"
+                },
+                "tax": {
+                  "type": "int",
+                  "compute": "record.net * rate"
+                },
+                "net": {
+                  "type": "int",
+                  "compute": "sum(lines, total * record.rate)"
+                },
+                "rate": "int!",
+                "lines": "list(Line)",
+                "note": "string"
+              },
+              "invariants": [
+                {
+                  "id": "limit",
+                  "message": "An order is for 100 or less",
+                  "assert": "total <= 100"
+                }
+              ],
+              "actions": {
+                "touch": {
+                  "do": [
+                    {
+                      "set": {
+                        "note": "'seen'"
+                      }
+                    }
+                  ]
+                },
+                "raise": {
+                  "input": {
+                    "rate": "int!"
+                  },
+                  "do": [
+                    {
+                      "set": {
+                        "rate": "input.rate"
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "raise",
+        "now": "2026-03-01T00:00:00.000Z",
+        "record": {
+          "id": "o-1",
+          "rate": 1,
+          "lines": [
+            {
+              "qty": 2,
+              "price": 3
+            }
+          ]
+        },
+        "input": {
+          "rate": 2
+        }
+      },
+      "expect": {
+        "ok": false,
+        "error": "INVARIANT_FAILED"
+      }
     }
   ]
 }

@@ -229,26 +229,27 @@ impl Engine {
         if let Value::Map(map) = &mut record {
             self.decode(&entity.fields, map, 0);
         }
-        self.compute_fields(&entity.fields, &mut record, now, 0)?;
+        self.compute_fields(entity, &mut record, now, 0)?;
         Ok(record)
     }
 
     /// The rows a record holds are computed first, so that its own fields read what they hold now.
     fn compute_fields(
         &self,
-        fields: &Fields,
+        of: &Entity,
         record: &mut Value,
         now: Option<&str>,
         depth: usize,
     ) -> Result<(), Refusal> {
         if let (Value::Map(map), true) = (&mut *record, depth <= MAX_DEPTH) {
-            for (name, field) in fields {
+            for (name, field) in &of.fields {
                 if let Some(value) = map.get_mut(name) {
                     self.compute_rows(field, value, now, depth + 1)?;
                 }
             }
         }
-        for (name, field) in fields {
+        for name in &of.computed {
+            let field = &of.fields[name];
             if let Some(formula) = &field.compute {
                 let value = match self.value_of(formula, record, &[], now) {
                     Err(error) if error.undecided => return Err(error.into()),
@@ -278,11 +279,11 @@ impl Engine {
             }
             (Kind::Ref(target) | Kind::Named(target), _) if value.as_map().is_some() => {
                 let held = match self.model.entities.get(target) {
-                    Some(entity) => entity.embedded.then_some(&entity.fields),
-                    None => self.model.types.get(target).map(|of| &of.fields),
+                    Some(entity) => entity.embedded.then_some(entity),
+                    None => self.model.types.get(target),
                 };
-                if let Some(fields) = held {
-                    self.compute_fields(fields, value, now, depth)?;
+                if let Some(of) = held {
+                    self.compute_fields(of, value, now, depth)?;
                 }
             }
             _ => {}
