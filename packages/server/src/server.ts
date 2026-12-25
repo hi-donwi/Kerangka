@@ -1111,6 +1111,12 @@ export class KerangkaServer {
     return this.devActor;
   }
 
+  /** A record, or a list of them, as a tool result shows it: in its wire form, as REST answers it. */
+  private recordText(entityName: string, value: unknown): string {
+    const wire = (record: unknown) => this.engine.encodeRecord(entityName, record as Record<string, unknown>);
+    return JSON.stringify(Array.isArray(value) ? value.map(wire) : wire(value), null, 2);
+  }
+
   /** Throws the refusal for an MCP tool, which reports it as `isError`. */
   private mcpRequire(decision: { allowed: true } | { allowed: false; code: string; reason: string }): void {
     if (!decision.allowed) throw new RefusedError(`${decision.code}: ${decision.reason}`);
@@ -1234,7 +1240,7 @@ export class KerangkaServer {
           offset,
         });
         return {
-          content: [{ type: "text", text: JSON.stringify(items, null, 2) }],
+          content: [{ type: "text", text: this.recordText(entityName, items) }],
         };
       }
 
@@ -1243,7 +1249,7 @@ export class KerangkaServer {
         if (!item) throw new RefusedError(`${entityName} with id '${args.id}' not found.`);
         this.mcpRequire(this.canReadRecord(entityName, actor, item));
         return {
-          content: [{ type: "text", text: JSON.stringify(item, null, 2) }],
+          content: [{ type: "text", text: this.recordText(entityName, item) }],
         };
       }
 
@@ -1260,7 +1266,7 @@ export class KerangkaServer {
           content: [
             {
               type: "text",
-              text: `Created ${entityName} with ID '${id}':\n${JSON.stringify(created, null, 2)}` + notDelivered(undelivered),
+              text: `Created ${entityName} with ID '${id}':\n${this.recordText(entityName, created)}` + notDelivered(undelivered),
             },
           ],
         };
@@ -1292,7 +1298,7 @@ export class KerangkaServer {
           content: [
             {
               type: "text",
-              text: `Updated ${entityName} '${id}':\n${JSON.stringify(updated, null, 2)}`,
+              text: `Updated ${entityName} '${id}':\n${this.recordText(entityName, updated)}`,
             },
           ],
         };
@@ -1335,7 +1341,7 @@ export class KerangkaServer {
               text:
                 (this.engine.deletesRecord(entityName, actionName)
                   ? `Deleted ${entityName} '${args.id}'.`
-                  : `Action '${actionName}' executed successfully on ${entityName} ${args.id}.\nNew State:\n${JSON.stringify(record, null, 2)}`) +
+                  : `Action '${actionName}' executed successfully on ${entityName} ${args.id}.\nNew State:\n${this.recordText(entityName, record!)}`) +
                 notDelivered(undelivered),
             },
           ],
@@ -1363,11 +1369,8 @@ export class KerangkaServer {
           {
             type: "text",
             text:
-              `Transition '${actionName}' executed successfully on ${entityName} ${args.id}.\nNew State:\n${JSON.stringify(
-                record,
-                null,
-                2
-              )}` + notDelivered(undelivered),
+              `Transition '${actionName}' executed successfully on ${entityName} ${args.id}.\nNew State:\n${this.recordText(entityName, record!)}` +
+              notDelivered(undelivered),
           },
         ],
       };

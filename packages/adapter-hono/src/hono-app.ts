@@ -528,7 +528,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     if (result.record) {
       const scoped = scopeRecord(c, entityName, result.record);
       if (scoped instanceof Response) return scoped;
-      result.record = scoped;
+      result.record = engine.encodeRecord(entityName, scoped);
     }
     return c.json(result);
   }
@@ -568,7 +568,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
         limit: pageNumber(args.limit, "limit", 50),
         offset: pageNumber(args.offset, "offset", 0),
       });
-      return text(items);
+      return text(items.map((item) => engine.encodeRecord(entityName, item)));
     }
 
     if (target.operation === "create") {
@@ -718,7 +718,8 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
         return sendProblem(c, 403, readCheck.code ?? "PERMISSION_DENIED", readCheck.reason);
       }
       const version = typeof record.version === "number" ? record.version : 1;
-      return c.json(screens.form(viewId, { id, data: record, version }, viewerOf(actor)));
+      const data = engine.encodeRecord(view.entity!, record);
+      return c.json(screens.form(viewId, { id, data, version }, viewerOf(actor)));
     });
   }
 
@@ -818,7 +819,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     });
 
     return c.json({
-      items: records,
+      items: records.map((record) => engine.encodeRecord(entityName, record)),
       total,
       limit,
       offset,
@@ -868,7 +869,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     if (created instanceof Response) return created;
     await dispatchEvents(made.events as EngineEvent[], tenantId);
     await dispatchEffects(made.effects as EngineEffect[], String(created.id), tenantId);
-    return created;
+    return engine.encodeRecord(entityName, created);
   }
 
   // ---------------------------------------------------------------------------
@@ -957,7 +958,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
       }
     }
 
-    return item;
+    return engine.encodeRecord(entityName, item);
   }
 
   app.on(["PUT", "PATCH"], "/api/:entity/:id", async (c) => {
@@ -1019,10 +1020,11 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
       if (computed instanceof Response) return computed;
 
       try {
-        return await store.update<Record<string, unknown>>(entityName, id, computed, {
+        const updated = await store.update<Record<string, unknown>>(entityName, id, computed, {
           ...writtenBy(c),
           expectedVersion: expectedVersion ?? versionRead(existing),
         });
+        return engine.encodeRecord(entityName, updated);
       } catch (err: unknown) {
         // The version the caller named is not the record's, and reading it again changes nothing.
         if (err instanceof VersionConflictError && expectedVersion !== undefined) {
@@ -1247,7 +1249,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
 
     await dispatchEvents(change.result.events as EngineEvent[] | undefined, tenantId);
     await dispatchEffects(change.result.effects as EngineEffect[] | undefined, id, tenantId);
-    return change;
+    return { result: change.result, record: engine.encodeRecord(entityName, change.record) };
   }
 
   /** Answers a request for an action or a transition, once for each `Idempotency-Key`. */
