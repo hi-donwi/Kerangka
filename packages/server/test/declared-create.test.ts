@@ -254,7 +254,7 @@ describe("the MCP tools", () => {
     const store = stores.memory!();
     const server = await serve(store);
     const call = async (name: string, args: Body) => {
-      const { headers } = requestOf({});
+      const { headers } = requestOf({ role: (args.roles as string[] | undefined)?.join(",") ?? "" });
       const body = JSON.stringify({ name, arguments: args });
       const { body: answer } = await answerOf(await fetch(`http://localhost:${server.port}/api/mcp/call`, { method: "POST", headers, body }));
       return answer as { isError?: boolean; content: { text: string }[] };

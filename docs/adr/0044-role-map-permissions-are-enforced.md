@@ -88,6 +88,14 @@ as `{ roles: body.roles || ["admin", "billing"] }` and an MCP transition as `adm
   model declares, so its playground still drives guarded actions; `kerangka serve` never does,
   and a deployed host sets `X-Actor-Id`/`X-Actor-Roles` from its own authentication.
 
+## Amendment (2026-12-25): a tool call over HTTP takes its caller from the request
+
+The amendment above let the MCP tools of `KerangkaServer` take their actor from `actorId`, `roles` and `tenantId` in
+their arguments. Over HTTP that let whoever could send a call name any role and any tenant, past whatever the host had
+established for the request. `POST /api/mcp/call` now takes the actor from the request, by the function the REST routes
+use, the `devActor` included, as the Hono adapter does (ADR-0047). The three arguments have no effect; `actorId` and
+`roles` still reach a field of the entity or an input of the action that has the name.
+
 ## Alternatives Considered
 
 | Option | Why rejected |

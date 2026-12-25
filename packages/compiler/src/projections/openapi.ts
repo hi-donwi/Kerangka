@@ -366,8 +366,8 @@ export class OpenAPIGenerator {
       };
 
       // Paging shared by the list and the named queries.
-      const page = (limit: number): Parameter[] => [
-        { name: "limit", in: "query", schema: { type: "integer", default: limit, minimum: 0 }, description: "Max records to return" },
+      const page = (limit: number, limitSays = "Max records to return"): Parameter[] => [
+        { name: "limit", in: "query", schema: { type: "integer", default: limit, minimum: 0 }, description: limitSays },
         { name: "offset", in: "query", schema: { type: "integer", default: 0, minimum: 0 }, description: "Number of records to skip" },
         { name: "sort", in: "query", schema: { type: "string" }, description: "Comma-separated sort keys (e.g. createdAt:desc,status:asc)" }
       ];
@@ -419,7 +419,7 @@ export class OpenAPIGenerator {
           parameters: [
             ...page(50),
             ...(hono ? [cursor] : []),
-            { name: "where", in: "query", schema: { type: "string" }, description: "URL-encoded JSON predicate AST, e.g. [\"==\",[\"get\",\"status\"],\"sent\"]" },
+            { name: "where", in: "query", schema: { type: "string" }, description: "URL-encoded JSON predicate AST, e.g. [\"==\",[\"get\",\"status\"],\"sent\"]. It names fields of the record, and a value compared with one is read as its type." },
             { name: "search", in: "query", schema: { type: "string" }, description: "Free-text search; applied by the bridge when the store cannot push it down" },
             ...filters,
             ...tenantHeader
@@ -435,7 +435,7 @@ export class OpenAPIGenerator {
               }
             }
           },
-          problems: { "400": ["UNKNOWN_FIELD", "INPUT_INVALID"], "403": forbidden(...(hono ? unscoped : [])) }
+          problems: { "400": ["UNKNOWN_FIELD", "INPUT_INVALID", "QUERY_INVALID"], "403": forbidden(...(hono ? unscoped : [])) }
         }),
         post: operation({
           operationId: `create${entityName}`,
@@ -675,7 +675,8 @@ export class OpenAPIGenerator {
       // Named queries of this entity (PLAN.md §8.4).
       for (const [name, query] of Object.entries(kir.queries ?? {})) {
         if (query.from !== entityName) continue;
-        const limit = Math.min(query.pageSize ?? 20, query.maxLimit ?? 100);
+        const maxLimit = query.maxLimit ?? Math.max(100, query.pageSize ?? 0);
+        const limit = Math.min(query.pageSize ?? 20, maxLimit);
         const select = query.select && query.select.length > 0 ? query.select : undefined;
         const item: Schema = select
           ? { type: "object", properties: Object.fromEntries(select.map((field) => [field, entityProperties[field] ?? {}])) }
@@ -690,7 +691,7 @@ export class OpenAPIGenerator {
             description: "A named query of the model: it fixes which records it returns and in what order.",
             tag: entityName,
             access: reads(true),
-            parameters: [...page(limit), cursor, ...tenantHeader],
+            parameters: [...page(limit, `Max records to return. A larger number than ${maxLimit} is answered with ${maxLimit}.`), cursor, ...tenantHeader],
             success: {
               "200": {
                 description: `A page of the ${name} query`,

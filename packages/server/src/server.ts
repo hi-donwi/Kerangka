@@ -41,6 +41,10 @@ import { CloudEvent, DecisionError, Effect, Engine, type ActorContext, type Exec
 import {
   answerNamedQuery,
   assertQueryFields,
+  parseWhere,
+  typedFilter,
+  typedWhere,
+  parseSortParam,
   BadRequestError,
   beginIdempotent,
   bothOf,
@@ -247,24 +251,14 @@ function wantsEventStream(req: http.IncomingMessage): boolean {
   return typeof accept === "string" && accept.includes("text/event-stream");
 }
 
-function parseSortParam(value: string | null): Record<string, "asc" | "desc"> | undefined {
-  if (!value) return undefined;
-  const sort: Record<string, "asc" | "desc"> = {};
-  for (const clause of value.split(",")) {
-    const [field, direction = "asc"] = clause.split(":", 2);
-    if (!field || (direction !== "asc" && direction !== "desc")) return undefined;
-    sort[field] = direction;
-  }
-  return Object.keys(sort).length > 0 ? sort : undefined;
-}
-
-function parseWhereParam(value: string | null): unknown {
-  if (!value) return undefined;
-  try {
-    return JSON.parse(value);
-  } catch {
-    return undefined;
-  }
+/**
+ * The arguments of a tool call without those that once said who is calling. The request says that.
+ * `actorId` and `roles` stay where the model itself has a field or an input of the name.
+ */
+function withoutIdentity(args: Record<string, unknown>, own: object): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(args).filter(([name]) => name !== "tenantId" && ((name !== "actorId" && name !== "roles") || Object.hasOwn(own, name)))
+  );
 }
 
 /** Why a request was not carried out, in words its caller may read. */
@@ -696,8 +690,8 @@ export class KerangkaServer {
 
         const limit = pageNumber(url.searchParams.get("limit"), "limit", 50);
         const offset = pageNumber(url.searchParams.get("offset"), "offset", 0);
-        const sort = parseSortParam(url.searchParams.get("sort"));
-        const where = parseWhereParam(url.searchParams.get("where"));
+        const sort = parseSortParam(url.searchParams.get("sort") ?? undefined);
+        const where = typedWhere(this.kir, this.engine, entityName, parseWhere(url.searchParams.get("where")));
         const search = url.searchParams.get("search") || undefined;
         const filter: Record<string, unknown> = {};
         for (const [key, value] of url.searchParams.entries()) {
@@ -708,7 +702,7 @@ export class KerangkaServer {
         const queryResult = await listMatching(this.store, this.kir, entityName, {
           where: bothOf(readScope.where, where),
           actor,
-          filter,
+          filter: typedFilter(this.kir, entityName, filter),
           sort,
           search,
           tenantId,
@@ -1098,19 +1092,6 @@ export class KerangkaServer {
     return false;
   }
 
-  /**
-   * The actor an MCP call names in its arguments (`actorId`, `roles`, `tenantId`), or the dev
-   * actor, or none. Never a default role: a tool call with no actor holds no role.
-   */
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  private mcpActor(args: any): ActorContext | undefined {
-    const roles = Array.isArray(args.roles) ? args.roles.filter((r: unknown): r is string => typeof r === "string") : undefined;
-    const id = typeof args.actorId === "string" ? args.actorId : undefined;
-    const tenantId = typeof args.tenantId === "string" ? args.tenantId : undefined;
-    if (roles || id || tenantId) return { id, roles: roles ?? [], tenantId };
-    return this.devActor;
-  }
-
   /** A record, or a list of them, as a tool result shows it: in its wire form, as REST answers it. */
   private recordText(entityName: string, value: unknown): string {
     const wire = (record: unknown) => this.engine.encodeRecord(entityName, record as Record<string, unknown>);
@@ -1213,9 +1194,11 @@ export class KerangkaServer {
   }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  private async handleMcpCall(body: any): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
+  private async handleMcpCall(
+    body: any,
+    actor: ActorContext | undefined
+  ): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
     const { name, arguments: args = {} } = body;
-    const actor = this.mcpActor(args);
     try {
       const target = this.toolTargets.get(name);
       if (!target) throw new RefusedError(`Tool '${name}' is not recognized.`);
@@ -1228,12 +1211,12 @@ export class KerangkaServer {
 
         const limit = pageNumber(args.limit, "limit", 50);
         const offset = pageNumber(args.offset, "offset", 0);
-        const sort = parseSortParam(args.sort);
+        const sort = parseSortParam(String(args.sort ?? ""));
         assertQueryFields(this.engine, entityName, args.filter, sort);
         const { items } = await listMatching(this.store, this.kir, entityName, {
           where: scope.where,
           actor,
-          filter: args.filter,
+          filter: typedFilter(this.kir, entityName, args.filter),
           sort,
           tenantId: actor?.tenantId,
           limit,
@@ -1255,7 +1238,7 @@ export class KerangkaServer {
 
       if (target.operation === "create") {
         const keyField = this.kir.entities[entityName]?.key || "id";
-        const { roles: _roles, actorId: _actorId, tenantId: _tenantId, ...data } = args;
+        const data = withoutIdentity(args, this.kir.entities[entityName]!.fields);
         this.mcpRequireTenant(entityName, actor);
         const newKey = this.madeKey(entityName);
         const input = { ...data, [keyField]: data[keyField] || this.madeKey(entityName) };
@@ -1323,7 +1306,8 @@ export class KerangkaServer {
       const { actionName } = target;
       if (target.operation === "action") {
         this.mcpRequireTenant(entityName, actor);
-        const { id: _id, roles: _roles, actorId: _actorId, tenantId: _tenantId, ...beside } = args;
+        const { id: _id, ...given } = args;
+        const beside = withoutIdentity(given, this.kir.entities[entityName]?.actions?.[actionName]?.input ?? {});
         const input = mcpActionInput(this.kir, target, beside);
         const { result, record, undelivered } = await this.changeByTool(entityName, String(args.id), actionName, actor, (item) =>
           this.engine.run(entityName, actionName, item, input, actor)
@@ -1574,9 +1558,9 @@ export class KerangkaServer {
     this.sendJson(res, 200, { tools: (server as KerangkaServer).mcpTools });
   }
 
-  private async handleMcpCallRoute({ req, res }: OperationalContext): Promise<void> {
+  private async handleMcpCallRoute({ req, res, url }: OperationalContext): Promise<void> {
     const body = await this.readJsonObject(req);
-    this.sendJson(res, 200, await this.handleMcpCall(body));
+    this.sendJson(res, 200, await this.handleMcpCall(body, this.actorOf(req, url)));
   }
 
   private async handleListEvents({ res, session }: OperationalContext): Promise<void> {

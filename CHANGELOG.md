@@ -11,6 +11,12 @@ All notable changes to this project are documented here. The format follows
 - **An empty `roles` lets nobody run an action or a transition.** `kerangka verify` says that nobody can run it, and
   every engine let everyone, with or without a role: TypeScript, Go, Rust, Python and Dart, up to 0.9.0. Look for
   `"roles": []` in your models. Without `roles`, everyone may still run it.
+- **A tool call to `KerangkaServer` no longer says who is calling.** `POST /api/mcp/call`, which `kerangka serve` and
+  `kerangka dev` serve, took `actorId`, `roles` and `tenantId` from the arguments of the call, so whoever could send a
+  call could claim any role and any tenant. It now takes the caller from the request, as the REST routes do, and those
+  arguments have no effect. In a deployment, check that your proxy or host sets `X-Actor-Id`, `X-Actor-Roles` and
+  `X-Tenant-Id` for this path as for the others, and removes what a client sent. A client that named itself in the
+  arguments is now refused. In logs, look for calls whose arguments claim roles they should not have.
 
 ### Added
 
@@ -63,6 +69,19 @@ All notable changes to this project are documented here. The format follows
 - The transition form of Studio keeps what it does not show, such as `do` and `emit`. It removed them.
 - The permission form of Studio writes "always" as `true`. It wrote the condition `"true"`, which a list cannot apply, so
   that role could not list the records.
+- A list filter on a number or a boolean, such as `?qty=3` or `?urgent=true`, found nothing with the default store: the
+  text of the query string was compared with a number. It is read as the type of the field. A text that is no value of
+  the type is 400 `INPUT_INVALID`.
+- A `where` that is not JSON was ignored and the whole list answered, and one with an unknown operator was a 500. Both
+  are 400 `QUERY_INVALID`.
+- A named query answered more records than its `maxLimit` when a caller asked for them. Without a `maxLimit` a caller
+  may ask for 100, or for `pageSize` where that is larger, and a `pageSize` above 100 is no longer cut to 100.
+- A `cursor` that cannot be read was ignored. It is 400 `INPUT_INVALID`.
+- A `where` that named a field the entity does not have found nothing, or everything with `!=`. It is 400
+  `UNKNOWN_FIELD`. A value compared with a field is read as its type, as a filter is: `"3"` for a number is 3, and a
+  text that is no number is 400 `INPUT_INVALID`.
+- `kerangka serve` and `kerangka dev` ignored a `sort` with a direction that is none. It is 400, as with the Hono
+  adapter, and they accept `-name` for descending as it does.
 
 ## [0.9.0] - 2026-12-25
 

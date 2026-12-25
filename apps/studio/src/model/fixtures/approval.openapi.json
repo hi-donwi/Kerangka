@@ -68,7 +68,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "URL-encoded JSON predicate AST, e.g. [\"==\",[\"get\",\"status\"],\"sent\"]"
+            "description": "URL-encoded JSON predicate AST, e.g. [\"==\",[\"get\",\"status\"],\"sent\"]. It names fields of the record, and a value compared with one is read as its type."
           },
           {
             "name": "search",
@@ -151,7 +151,7 @@
           },
           "400": {
             "$ref": "#/components/responses/ProblemResponse",
-            "description": "UNKNOWN_FIELD, INPUT_INVALID"
+            "description": "UNKNOWN_FIELD, INPUT_INVALID, QUERY_INVALID"
           },
           "403": {
             "$ref": "#/components/responses/ProblemResponse",

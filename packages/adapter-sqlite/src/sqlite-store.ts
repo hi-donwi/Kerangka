@@ -39,6 +39,9 @@ import {
   type WorkFailure,
 } from "@kerangka/ports";
 
+/** The field types whose values are numbers to SQLite. A table made before may hold them as text. */
+const NUMBER_TYPES = new Set(["int", "integer", "float", "number", "double", "decimal", "bool", "boolean"]);
+
 /** SQLITE_CONSTRAINT_FOREIGNKEY, the extended result code `node:sqlite` reports as `errcode`. */
 const SQLITE_CONSTRAINT_FOREIGNKEY = 787;
 /** SQLITE_CONSTRAINT_PRIMARYKEY: a second record with the same key. */
@@ -1002,9 +1005,9 @@ export class SqliteStore implements StorePort {
   private readColumn(entityName: string, property: string, columns: ReadonlySet<string>): string | undefined {
     const column = columnOf(this.kir, entityName, property);
     if (column !== undefined && columns.has(column)) {
-      // As text `10` is less than `9`.
-      const numberInText = this.readings(entityName).get(column)?.as === "float"
-        && this.tableColumns(toSnakeCase(entityName))?.get(column)?.numeric === false;
+      // As text `10` is less than `9`, and `'7'` is not `7`.
+      const type = this.kir?.entities[entityName]?.fields[property]?.type ?? "";
+      const numberInText = NUMBER_TYPES.has(type) && this.tableColumns(toSnakeCase(entityName))?.get(column)?.numeric === false;
       return numberInText ? `CAST(NULLIF(${quoteIdentifier(column)}, '') AS REAL)` : quoteIdentifier(column);
     }
     if (column !== undefined && isDeclaredProperty(this.kir, entityName, property)) return undefined;

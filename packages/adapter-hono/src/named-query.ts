@@ -7,9 +7,9 @@
 import type { KIRDocument } from "@kerangka/compiler";
 import type { ActorContext, Engine } from "@kerangka/engine-ts";
 import type { StorePort } from "@kerangka/ports";
-import { buildNextCursor, decodeCursor, parseSortParam } from "./cursor.js";
+import { buildNextCursor, parseSortParam } from "./cursor.js";
 import { applySelect, listMatching, QueryEvaluationError } from "./query-eval.js";
-import { assertQueryFields, pageNumber } from "./query-params.js";
+import { assertQueryFields, pageCursor, pageNumber } from "./query-params.js";
 
 /**
  * A list cannot decide a per-record read grant without reading rows the actor may not see, and
@@ -73,8 +73,9 @@ export async function answerNamedQuery(request: NamedQueryRequest): Promise<Name
     const plan = engine.queryPlan(queryName, given, actor);
 
     // The caller's limit, offset and cursor go before the defaults of the plan.
-    const limit = pageNumber(params.limit, "limit", plan.limit ?? 20);
-    const cursor = decodeCursor(params.cursor);
+    const { maxLimit = Math.max(100, plan.limit ?? 0) } = kir.queries[queryName] as { maxLimit?: number };
+    const limit = Math.min(pageNumber(params.limit, "limit", plan.limit ?? 20), maxLimit);
+    const cursor = pageCursor(params.cursor);
     const offset = pageNumber(cursor ? cursor.offset : params.offset, "offset", plan.offset ?? 0);
     const asked = cursor?.sort ?? parseSortParam(params.sort);
     const sort = asked ?? (plan.orderBy?.length ? Object.fromEntries(plan.orderBy.map((o) => [o.field, o.direction])) : undefined);
