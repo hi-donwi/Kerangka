@@ -15,6 +15,7 @@ import { computeOrder } from "./computed.js";
 import { validateModelStructure, validateTraitStructure } from "./meta-schema.js";
 import { KerangkaLockfile, LOCKFILE_NAME, PackageResolver, readLockfile, verifyLockfile } from "./packages/index.js";
 import { normalizeField } from "./shorthand.js";
+import { mergeDecisions, nameTableOwners } from "./packages/tables.js";
 import { expandDocumentTemplates } from "./templates.js";
 import { ValueTypes } from "./value-types.js";
 import { conditionProblem, lowerReadFilter } from "./read-filter.js";
@@ -191,10 +192,17 @@ export class Compiler {
       );
     }
 
+    // The tables of packages stand beside those of the model, before anything reads them.
+    const tables = mergeDecisions(doc.decisions, pkgResolution.packages);
+    for (const diag of tables.diagnostics) {
+      this.addError(diag.code, diag.message, diag.path, diag.hint);
+    }
+    if (tables.decisions) doc = { ...doc, decisions: tables.decisions };
+
     // 0c. Replace every template instance with its expansion (PLAN.md §7.5, ADR-0043), before
     // anything reads the entities or views, so every later stage sees an ordinary model and the
     // IR never holds a template (ADR-0011).
-    const expansion = expandDocumentTemplates(doc, pkgResolution.templates);
+    const expansion = expandDocumentTemplates(doc, pkgResolution.templates, pkgResolution.ambiguousTemplates);
     if (expansion.instances.length > 0 || expansion.diagnostics.length > 0) {
       const before = this.diagnostics.length;
       doc = expansion.document;
@@ -238,6 +246,7 @@ export class Compiler {
       for (const diag of resolution.diagnostics) {
         this.addError(diag.code, diag.message, diag.path, diag.hint);
       }
+      nameTableOwners(this.diagnostics, tables.owners);
       this.attachPositions(text);
       throw new CompilerError(`Resolving defs failed with ${resolution.diagnostics.length} error(s)`, [...this.diagnostics]);
     }
@@ -299,6 +308,7 @@ export class Compiler {
 
     if (this.hasErrors()) {
       nameDefs(this.diagnostics, resolution.uses);
+      nameTableOwners(this.diagnostics, tables.owners);
       this.attachPositions(text);
       throw new CompilerError(
         `Compilation failed with ${this.diagnostics.length} diagnostic error(s)`,

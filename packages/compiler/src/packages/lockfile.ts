@@ -18,6 +18,7 @@ export interface LockedPackage {
   templates?: string[];
   /** Absent for a package that offers none. */
   defs?: string[];
+  decisions?: string[];
 }
 
 /** Version 1 held a hash that did not cover the types, traits and templates of a package. */
@@ -42,6 +43,7 @@ export function generateLockfile(resolution: PackageResolutionResult): KerangkaL
       traits: Object.keys(pkg.traits).sort(),
       templates: Object.keys(pkg.templates).sort(),
       ...(pkg.manifest.defs ? { defs: Object.keys(pkg.manifest.defs).sort() } : {}),
+      ...(pkg.manifest.decisions ? { decisions: Object.keys(pkg.manifest.decisions).sort() } : {}),
     };
   }
 

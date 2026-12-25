@@ -29,7 +29,7 @@ All high-level abstraction constructs are flattened during compilation into the 
 
 - **Traits:** Reusable bundles of fields, rules, defaults, and permissions (`std:auditable`, `std:tenantScoped`) are injected into target entities.
 - **Defs:** Named pure expressions are inlined at their call sites.
-- **Templates:** Parameterised workflow, action, and view templates are expanded where an instance names them (`{ "use": "std:approval", "with": { ... } }`), with their parameter values substituted. See §4.
+- **Templates:** Parameterised workflow, action, view, entity, and policy templates are expanded where an instance names them (`{ "use": "std:approval", "with": { ... } }`), with their parameter values substituted. See §4.
 - **Packages:** Reusable packages installed from npm or Git repositories are resolved, validated, and flattened into the consuming workspace IR.
 
 ## 4. Template Instances
@@ -42,6 +42,7 @@ A template instance stands where a declaration of the template's `type` goes:
 | `action` | `entities.<Entity>.actions.<name>` |
 | `view` | `views.<name>` |
 | `entity` | `entities.<Entity>` (the document chooses the name) |
+| `policy` | `policies.<name>`, of the document or of a context (the model chooses the name) |
 
 1. **Resolution.** `use` names a template exported by a package the document uses
    (`std:approval`, `@kerangka/std:approval`). An unknown name is `TEMPLATE_UNKNOWN`; a template
@@ -66,3 +67,27 @@ A template instance stands where a declaration of the template's `type` goes:
    merged; an entry or key present in both is `TEMPLATE_KEY_CONFLICT`.
 7. **Checking.** The expansion is validated by the structural layer exactly as hand-written input
    is, and its diagnostics carry the pointer of the position inside the instance.
+
+## 5. Packages
+
+A model names its packages in `packages`, each with a version range, a tag, a git URL or a `file:` path. The
+manifest of a package is its `kerangka.json` (a `file:` package may also write YAML). It holds `package`,
+`version`, `description`, `types`, `traits`, `templates`, `defs`, `decisions`, `presets` and `$schema`. Any other
+key is `UNKNOWN_KEY`, and a part that is not written as declarations is `SCHEMA_INVALID`.
+
+1. **Names.** A type, trait or template of a package is named `<prefix>:<name>`, where the prefix is the package
+   name without its scope, or `<full package name>:<name>`, or bare. Two packages that declare one prefixed name
+   differently are `PACKAGE_NAME_CONFLICT`.
+2. **Defs and decision tables** are used by their bare names, which the model, its contexts and its packages
+   share. A def declared twice is `DEF_DUPLICATE`, a decision table declared twice `DUPLICATE_DECLARATION`. The
+   name of a table of a package must be one that an expression can call (`DECISION_INVALID`). Every table of a
+   package stands in the compiled model.
+3. **Policies** are templates of type `policy`. A package's policy has no effect in a model that does not take it
+   with `use`. A bare name that two packages offer is `TEMPLATE_AMBIGUOUS`. A policy that a context takes is held
+   to the rules for the events of other contexts.
+4. **Permission sets** are shared as traits that hold `permissions`.
+5. **Versions.** A package is found in `node_modules` of the model's folder or of a folder above it. A version that
+   the range does not accept is `PACKAGE_VERSION_MISMATCH`. Ranges are those of npm. A tag or a git URL is not
+   compared.
+6. **Lockfile.** `kerangka.lock` records each package's version, origin, contents, and a hash of its whole
+   manifest.

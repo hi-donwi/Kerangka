@@ -14,7 +14,7 @@
  */
 
 /** The positions a template may stand in. */
-export const TEMPLATE_KINDS = ["workflow", "action", "view", "entity"] as const;
+export const TEMPLATE_KINDS = ["workflow", "action", "view", "entity", "policy"] as const;
 export type TemplateKind = (typeof TEMPLATE_KINDS)[number];
 
 /** Keys that describe a template and are never part of what it expands to. */

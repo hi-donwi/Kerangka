@@ -13,6 +13,8 @@ import { parse as parseYaml } from "yaml";
 import { isDeepStrictEqual } from "node:util";
 import { pointer } from "./diagnostics.js";
 import { validateContextStructure } from "./meta-schema.js";
+import { PackageResolver } from "./packages/resolver.js";
+import { expandPolicies, isTemplateInstance } from "./templates.js";
 import { CompilerDiagnostic, EntityDefinition, RawKerangkaDocument } from "./types.js";
 
 export interface ContextExports {
@@ -125,6 +127,7 @@ export class WorkspaceLoader {
       };
     }
     this.validateNames(loadedContexts);
+    this.expandContextPolicies(loadedContexts, baseDir);
 
     // 2. Validate dependencies (DAG / cycles)
     this.validateDependencyGraph(loadedContexts);
@@ -190,6 +193,23 @@ export class WorkspaceLoader {
       flattenedTraits,
       flattenedQueries,
     };
+  }
+
+  /**
+   * A context may take a policy of a package. It is written out here, so that the boundary checks
+   * below, and whoever else loads a workspace, see the event it reacts to.
+   */
+  private expandContextPolicies(contexts: Record<string, LoadedContext>, baseDir: string): void {
+    const taking = Object.values(contexts).filter((ctx) => Object.values(ctx.def.policies ?? {}).some(isTemplateInstance));
+    if (taking.length === 0) return;
+    // What is wrong with a package itself is reported by the compiler.
+    const { templates, ambiguousTemplates } = new PackageResolver(this.rootDoc, baseDir).resolve();
+    for (const ctx of taking) {
+      const at = pointer("contexts", ctx.name, "policies");
+      const expanded = expandPolicies(ctx.def.policies!, at, templates, ambiguousTemplates);
+      ctx.def.policies = expanded.policies;
+      this.diagnostics.push(...expanded.diagnostics.map((found) => ({ severity: "error" as const, ...found })));
+    }
   }
 
   /**

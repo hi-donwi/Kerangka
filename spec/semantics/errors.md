@@ -126,7 +126,7 @@ The use of `defs` (see `expressions.md`, section 5) is refused with one of these
 | `CROSS_SERVICE_LOAD` | Synchronous `uses` load crosses service boundaries under `--topology` |
 | `UNUSED_EXPORT` | Context exports a symbol that is not referenced across the workspace |
 | `CONTEXT_FILE_UNKNOWN` | A `.kerangka.json` file in the folder of a context that nothing reads |
-| `DUPLICATE_DECLARATION` | Two places of a workspace declare one name in two ways |
+| `DUPLICATE_DECLARATION` | Two places of a workspace declare one name in two ways, or a decision table of a package has a name already declared |
 | `UNKNOWN_TRAIT` | An entity uses a trait that nothing declares |
 | `TRAIT_FIELD_COLLISION` | An entity and a trait of it, or two traits, declare the same field |
 | `TRAIT_PERMISSION_COLLISION` | An entity and a trait of it, or two traits, say who may do the same operation |
