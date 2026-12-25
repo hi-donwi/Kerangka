@@ -337,7 +337,10 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     if (made.records.length === 0) return write(store);
     return store.transaction(async (tx) => {
       const written = await write(tx);
-      for (const { entity, record } of made.records) await tx.create(entity, record, writtenBy(c));
+      for (const { entity, record } of made.records) {
+        const { key = "id" } = kir.entities[entity]!;
+        await tx.create(entity, { ...record, [key]: record[key] || uuidKey(entity) }, writtenBy(c));
+      }
       return written;
     });
   }
@@ -582,7 +585,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     if (target.operation === "create") {
       // The tool asks for no key, also where the model requires one.
       const { key = "id" } = kir.entities[entityName]!;
-      const named = { ...args, [key]: args[key] || generatedKey(entityName) };
+      const named = { ...args, [key]: args[key] || madeKey(entityName) };
       const created = refuseWrite(c, entityName, "create") ?? (await createRecord(c, entityName, named));
       if (created instanceof Response) return created;
       return `Created ${entityName} with ID '${created[key] ?? created.id}':\n${text(created)}`;
@@ -849,8 +852,14 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     });
   });
 
-  function generatedKey(entityName: string): string {
-    return `${entityName.toLowerCase()}_${crypto.randomUUID()}`;
+  function madeKey(entityName: string): string | undefined {
+    return engine.madeKey(entityName, crypto.randomUUID());
+  }
+
+  /** The store makes a key of a kind of its own, which is no value of a key that must be a UUID. */
+  function uuidKey(entityName: string): string | undefined {
+    const { key = "id", fields } = kir.entities[entityName]!;
+    return fields[key]?.type === "uuid" ? madeKey(entityName) : undefined;
   }
 
   /** Stores a new record, with what its `create` action makes, and sends what that promised. */
@@ -861,7 +870,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
   ): Promise<Record<string, unknown> | Response> {
     const tenantId = getTenantId(c);
     // Statements of a `create` action may read the key; otherwise the store makes it.
-    const newKey = kir.entities[entityName]?.actions?.create ? generatedKey(entityName) : undefined;
+    const newKey = kir.entities[entityName]?.actions?.create ? madeKey(entityName) : uuidKey(entityName);
     const made = engine.newRecord(entityName, body, { actor: getActorContext(c), tenantId, newKey });
     if (!made.ok) return sendRefusal(c, made);
     const created = await storeRun(c, made.effects, (tx) =>

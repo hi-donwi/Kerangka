@@ -265,14 +265,6 @@ function parseWhereParam(value: string | null): unknown {
   }
 }
 
-/**
- * The key of a record that came without one. It must not repeat: a clock does, when two creates
- * land in the same millisecond, and a repeated key would overwrite a record or be refused.
- */
-function generatedId(entityName: string): string {
-  return `${entityName.toLowerCase()}_${randomUUID()}`;
-}
-
 /** Why a request was not carried out, in words its caller may read. */
 class RefusedError extends Error {}
 
@@ -719,7 +711,7 @@ export class KerangkaServer {
 
       if (method === "POST") {
         const body = await this.readJsonObject(req);
-        const made = this.engine.newRecord(entityName, body, { actor, tenantId, newKey: generatedId(entityName) });
+        const made = this.engine.newRecord(entityName, body, { actor, tenantId, newKey: this.madeKey(entityName) });
         if (!made.ok) {
           this.sendWriteRefusal(res, made);
           return;
@@ -1152,6 +1144,14 @@ export class KerangkaServer {
     return { id, created, undelivered };
   }
 
+  /**
+   * The key of a record that came without one. It must not repeat: a clock does, when two creates
+   * land in the same millisecond, and a repeated key would overwrite a record or be refused.
+   */
+  private madeKey(entityName: string): string | undefined {
+    return this.engine.madeKey(entityName, randomUUID());
+  }
+
   private broadcastCreated(entityName: string, record: Record<string, unknown>, tenantId: string | undefined): void {
     const { key = "id" } = this.kir.entities[entityName]!;
     const id = String(record[key] ?? record.id);
@@ -1208,7 +1208,8 @@ export class KerangkaServer {
         const keyField = this.kir.entities[entityName]?.key || "id";
         const { roles: _roles, actorId: _actorId, tenantId: _tenantId, ...data } = args;
         this.mcpRequireTenant(entityName, actor);
-        const input = { ...data, [keyField]: String(data[keyField] || generatedId(entityName)) };
+        const newKey = this.madeKey(entityName);
+        const input = { ...data, [keyField]: data[keyField] || this.madeKey(entityName) };
         const made = this.engine.newRecord(entityName, input, { actor, tenantId: actor?.tenantId });
         if (!made.ok) throw new RefusedError(`${made.code}: ${detailOf(made)}`);
         const { id, created, undelivered } = await this.storeNew(entityName, made, actor);
@@ -2092,7 +2093,7 @@ export class KerangkaServer {
       const created: { entity: string; record: Record<string, unknown> }[] = [];
       for (const { entity, record } of made.records) {
         const { key = "id" } = this.kir.entities[entity]!;
-        const named = { ...record, [key]: record[key] || generatedId(entity) };
+        const named = { ...record, [key]: record[key] || this.madeKey(entity) };
         created.push({ entity, record: await this.store.create<Record<string, unknown>>(entity, named, this.writtenBy(actor)) });
       }
       for (const reaction of reactions) await this.policies.plan(reaction);

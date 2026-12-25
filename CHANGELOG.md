@@ -54,6 +54,10 @@ All notable changes to this project are documented here. The format follows
 
 - A trait takes the whole field shorthand: bounds, the values of an enum and a default, such as `"int! >= 0 = 5"`.
 - An entity that writes both `traits` and `uses` gets the traits of both.
+- **A key that the server makes is a value of the type of the key.** A record that came without a key got one such as
+  `order_123e4567-…`, also where the key is a `uuid` or a number, so the first update of the record was refused. In the
+  Hono adapter it was a UUID key that had this. A policy or a schedule that creates a record with a `uuid` key made
+  nothing. Where the key is a number, a policy or a schedule has to give it, and says so if it does not.
 
 ## [0.8.1] - 2026-12-25
 
