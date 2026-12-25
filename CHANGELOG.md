@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-25
+
+What a model writes once now holds everywhere it is used: types, `defs`, traits, and the rules of a row. **Upgrade if a
+trait in your model, or in a package you use, has `permissions`**, or if you rely on `kerangka.lock`: up to 0.8.1 the
+former had no effect, and the latter missed a change inside a package.
+
+This version refuses models and records that 0.8.1 accepted. To upgrade:
+
+1. Raise the version. A project on `^0.8.0` does not take this one by itself.
+2. If the project has a `kerangka.lock`, look at the packages you use, and run `kerangka pkg lock`.
+3. Run `kerangka verify` on the model. It names each mistake that went unread before, with its place, and warns of what
+   a model with roles leaves open to every caller.
+4. Compile the model again if you deploy a compiled one.
+5. Look for stored records that break a rule of a type, of a row or over a computed field. They can still be read, and
+   the next change to one is refused until it holds.
+
 ### Security
 
 - **The `permissions` of a trait take effect.** The compiler dropped them without a word, and an operation that nobody
