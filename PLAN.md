@@ -1077,6 +1077,19 @@ aggregate; any other key is an error (ADR-0065):
 }
 ```
 
+A def is an expression used by its name, or a function with parameters:
+
+```json
+"defs": {
+  "isOverdue": "status == 'sent' && dueDate < today()",
+  "withTax": { "params": ["amount", "rate"], "expr": "round(amount * (1 + rate), 2)" }
+}
+```
+
+`isOverdue` and `withTax(total, 0.11)` may stand wherever an expression stands. The document,
+a context file and a package manifest may declare defs; a name declared twice is an error.
+The rules of names and substitution are in `spec/semantics/expressions.md`, section 5.
+
 A template is used where its kind of declaration goes: at an entity's `workflow`, at an entry
 of an entity's `actions`, at an entry of `views`, or as a whole entry of `entities` (ADR-0043;
 official packs such as `@kerangka/identity` ship entity templates):
@@ -1096,7 +1109,8 @@ deep, never overrides: a key or entry the template already defines is an error.
 
 Limits that stop reuse from becoming a hidden programming language:
 
-- **Defs** may call other defs but never recursively; the compiler inlines them.
+- **Defs** may call other defs but never recursively; the compiler inlines them
+  (ADR-0067).
 - **Templates** substitute values only (`${param}` becomes a JSON value). They contain no
   conditionals and no loops, and they do not nest.
 - **Traits** never override silently: two definitions of the same field, or two answers to

@@ -5,6 +5,9 @@
     "title": "Invoicing",
     "timezone": "Asia/Jakarta"
   },
+  "defs": {
+    "isSent": "status == 'sent'"
+  },
   "roles": [
     "admin",
     "billing",
@@ -175,12 +178,12 @@
         {
           "kpi": "Outstanding",
           "sum": "Invoice.total",
-          "where": "status == 'sent'"
+          "where": "isSent"
         },
         {
           "kpi": "Overdue",
           "count": "Invoice",
-          "where": "status == 'sent' && dueDate < today()"
+          "where": "isSent && dueDate < today()"
         }
       ]
     },

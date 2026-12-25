@@ -1,7 +1,7 @@
 /**
  * Kerangka CLI - Expand Command
- * Prints the model as the compiler sees it: shorthands expanded, traits inlined, and template
- * instances replaced by their expansion (PLAN.md §7.5: "nothing is magic").
+ * Prints the model as the compiler sees it: shorthands expanded, traits inlined, defs written out
+ * and template instances replaced by their expansion (PLAN.md §7.5: "nothing is magic").
  */
 
 import { readFileSync } from "node:fs";
@@ -14,7 +14,17 @@ export function expandCommand(filePath: string): boolean {
 
     // Entities, and views when the model declares any: a view template expands into `views`,
     // so printing the entities alone would hide exactly what a template did.
-    const expanded = { entities: kir.entities, ...(kir.views ? { views: kir.views } : {}) };
+    // Types, queries, policies, schedules and decisions take expressions too, where a def shows as what
+    // it stands for.
+    const expanded = {
+      entities: kir.entities,
+      ...(kir.types ? { types: kir.types } : {}),
+      ...(kir.views ? { views: kir.views } : {}),
+      ...(kir.queries ? { queries: kir.queries } : {}),
+      ...(kir.policies ? { policies: kir.policies } : {}),
+      ...(kir.schedules ? { schedules: kir.schedules } : {}),
+      ...(kir.decisions ? { decisions: kir.decisions } : {}),
+    };
     process.stdout.write(JSON.stringify(expanded, null, 2) + "\n");
     return true;
   } catch (err) {

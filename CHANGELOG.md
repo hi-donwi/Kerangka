@@ -24,6 +24,11 @@ All notable changes to this project are documented here. The format follows
   mention, and an action or a transition without `roles` (`PERMISSION_OPERATION_OPEN`). A read filter or a guard that
   looks at the actor counts as an answer. A model without roles is not asked.
 - The JSON Schema of a model describes `permissions`, so an editor completes the operations.
+- **`defs` work.** Name an expression once, `"isOverdue": "status == 'sent' && dueDate < today()"`, or a function,
+  `"withTax": { "params": ["amount", "rate"], "expr": "round(amount * (1 + rate), 2)" }`, and use it by that name
+  wherever an expression stands: in a rule, a guard, a statement, a query, a policy, a type, a trait. The document, a
+  context and a package may declare defs. The compiler writes each use out, so no engine changes.
+- `kerangka expand` prints types, queries, policies, schedules and decisions as well.
 - OpenAPI, JSON Schema, AsyncAPI, GraphQL, the MCP tools, client code and generated forms describe a named type field by
   field. They called a value of one a string, or anything.
 
@@ -37,6 +42,10 @@ All notable changes to this project are documented here. The format follows
   engine. A wrong one is refused with the code that a field would give.
 - A mistake in `types` is refused when the model is compiled: an unknown key or field type, a rule on a field that is
   not there, a cycle, a name that an entity or a built-in type has.
+- A mistake in `defs` is refused when the model is compiled: a syntax error, a def that uses itself, a name that a field,
+  a function or a decision table has. Nothing read `defs` before.
+- The linter counts a def as used where an expression uses it, not where its name appears in some text, and measures an
+  expression as you wrote it.
 - `types` in the compiled model has another form, and holds only the types that are in use. Compile your models again.
 - On PostgreSQL a new table has a `JSONB` column for a value of an object type. A database that you have keeps its
   `TEXT` column, and works as before.

@@ -48,6 +48,25 @@ export interface Diagnostic {
 | `TIMEZONE_INVALID` | `meta.timezone` is no IANA time zone |
 | `UNKNOWN_TRANSITION` | The `onOverdue` of a task names no transition of its entity |
 
+The use of `defs` (see `expressions.md`, section 5) is refused with one of these codes:
+
+| Error Code | Meaning |
+|---|---|
+| `DEF_SYNTAX` | The expression of a def cannot be read |
+| `DEF_NAME` | A def has a name that K1 or a decision table has |
+| `DEF_DUPLICATE` | Two places declare a def of one name |
+| `DEF_PARAMETER` | A parameter has a reserved name, stands twice, or is never used |
+| `DEF_RECURSIVE` | A def uses itself, directly or through another |
+| `DEF_TOO_COMPLEX` | Defs use defs too deep, or the expression written out exceeds the limits |
+| `DEF_NOT_CALLED` | A function stands without its arguments |
+| `DEF_NOT_A_FUNCTION` | A def without parameters is called |
+| `DEF_ARGUMENTS` | A function is called with another number of arguments than it has parameters |
+| `DEF_NAME_CONFLICT` | A name is a def and a field where it is used |
+| `DEF_AMBIGUOUS` | A bare word is a def and a value of the field it fills |
+| `DEF_CAPTURE` | An argument names a field of a row, and the def uses it inside another row |
+| `DEF_NOT_A_PATH` | The member of something that is no path is read |
+| `DEF_UNSUPPORTED` | A def stands where its result would be read as text |
+
 ### 3.2 Field and Record Validation
 | Error Code | Meaning |
 |---|---|
