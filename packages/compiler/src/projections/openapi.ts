@@ -5,7 +5,7 @@
  * License: Apache-2.0
  */
 
-import { embeddedTargetsOf, toJsonSchemaField } from "./json-schema-field.js";
+import { embeddedTargetsOf, toJsonSchemaField, valueTypeSchemas } from "./json-schema-field.js";
 import { actionResultSchema } from "./action-result.js";
 import { createInputs } from "./create-inputs.js";
 import { withOperationalRoutes } from "./operational-openapi.js";
@@ -25,13 +25,12 @@ export class OpenAPIGenerator {
 
     // One mapping, shared with every JSON-shaped projection: the only thing this
     // document supplies is where its `$ref` pointers point.
-    const embeddedTargets = embeddedTargetsOf(
-      (kir.entities ?? {}) as Record<string, { embedded?: boolean }>
-    );
+    const embeddedTargets = embeddedTargetsOf(kir);
     const fieldSchema = (field: FieldDefinition): Record<string, unknown> =>
       toJsonSchemaField(field, { refBase: "#/components/schemas", embeddedTargets });
 
     const schemas: Record<string, unknown> = {
+      ...valueTypeSchemas(kir, { refBase: "#/components/schemas", embeddedTargets }),
       ProblemDetails: {
         type: "object",
         description: "RFC 9457 Problem Details for HTTP APIs",

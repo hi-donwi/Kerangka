@@ -33,7 +33,8 @@ export class GraphQLGenerator {
 
       for (const [fieldName, field] of Object.entries(entity.fields)) {
         // Enums
-        let fieldGqlType = this.mapFieldToGqlType(field);
+        let fieldGqlType = this.mapFieldToGqlType(field, kir);
+        const inputGqlType = field.type === "enum" ? undefined : this.mapFieldToGqlType(field, kir, "Input");
         if (field.type === "enum" && field.values && field.values.length > 0) {
           const enumName = `${entityName}${this.capitalize(fieldName)}Enum`;
           fieldGqlType = enumName;
@@ -47,11 +48,12 @@ export class GraphQLGenerator {
         // Exclude compute fields from create and update inputs
         if (!field.compute) {
           const createNullability = (field.required && field.default === undefined && fieldName !== entity.key) ? "!" : "";
-          createInputFields.push(`  ${fieldName}: ${fieldGqlType}${createNullability}`);
-          updateInputFields.push(`  ${fieldName}: ${fieldGqlType}`);
+          createInputFields.push(`  ${fieldName}: ${inputGqlType ?? fieldGqlType}${createNullability}`);
+          updateInputFields.push(`  ${fieldName}: ${inputGqlType ?? fieldGqlType}`);
         }
 
-        filterInputFields.push(`  ${fieldName}: ${fieldGqlType}`);
+        // A value of an object type is not something a list is filtered by.
+        if (!this.holdsValue(field, kir)) filterInputFields.push(`  ${fieldName}: ${fieldGqlType}`);
       }
 
       // Output main type
@@ -63,7 +65,7 @@ export class GraphQLGenerator {
         // Inputs
         lines.push(`input Create${entityName}Input {`);
         lines.push(...createInputFields);
-        for (const [name, field] of createInputs(entity)) lines.push(`  ${name}: ${this.mapFieldToGqlType(field)}`);
+        for (const [name, field] of createInputs(entity)) lines.push(`  ${name}: ${this.mapFieldToGqlType(field, kir, "Input")}`);
         lines.push("}\n");
 
         lines.push(`input Update${entityName}Input {`);
@@ -99,7 +101,7 @@ export class GraphQLGenerator {
             if (action.input && Object.keys(action.input).length > 0) {
               const actionInputName = `${entityName}${this.capitalize(actionName)}Input`;
               const actionFields = Object.entries(action.input).map(([k, v]) => {
-                const gqlType = this.mapFieldToGqlType(v);
+                const gqlType = this.mapFieldToGqlType(v, kir, "Input");
                 return `  ${k}: ${gqlType}${v.required ? "!" : ""}`;
               });
               lines.push(`input ${actionInputName} {`);
@@ -112,6 +114,17 @@ export class GraphQLGenerator {
             );
           }
         }
+      }
+    }
+
+    for (const [typeName, type] of Object.entries(kir.types ?? {})) {
+      for (const [keyword, suffix] of [["type", ""], ["input", "Input"]] as const) {
+        lines.push(`${keyword} ${typeName}${suffix} {`);
+        for (const [fieldName, field] of Object.entries(type.fields)) {
+          const required = field.required && (suffix === "" || field.default === undefined);
+          lines.push(`  ${fieldName}: ${this.mapFieldToGqlType(field, kir, suffix)}${required ? "!" : ""}`);
+        }
+        lines.push("}\n");
       }
     }
 
@@ -134,7 +147,13 @@ export class GraphQLGenerator {
     return lines.join("\n");
   }
 
-  private static mapFieldToGqlType(field: FieldDefinition): string {
+  private static holdsValue(field: FieldDefinition, kir: KIRDocument): boolean {
+    const held = field.type === "list" ? field.element : field;
+    return held !== undefined && !kir.entities[held.type] && kir.types?.[held.type] !== undefined;
+  }
+
+  private static mapFieldToGqlType(field: FieldDefinition, kir: KIRDocument, suffix: "" | "Input" = ""): string {
+    if (field.type !== "list" && this.holdsValue(field, kir)) return `${field.type}${suffix}`;
     switch (field.type) {
       case "string":
       case "email":
@@ -157,7 +176,7 @@ export class GraphQLGenerator {
         return field.target || "ID";
       case "list":
         if (field.element) {
-          const inner = this.mapFieldToGqlType(field.element);
+          const inner = this.mapFieldToGqlType(field.element, kir, suffix);
           return `[${inner}!]`;
         }
         return "[JSON!]";

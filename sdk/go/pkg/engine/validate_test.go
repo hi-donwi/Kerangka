@@ -14,7 +14,7 @@ import (
 // packages/engine-ts/test/field-validation.test.ts, which holds the reference to the same.
 
 const typedModel = `{
-  "types": {"Money": {"fields": {"amount": "decimal(12,2)!"}}},
+  "types": {"Money": {"fields": {"amount": {"type": "decimal", "precision": 12, "scale": 2, "required": true}}}},
   "entities": {
     "Thing": {
       "key": "id",

@@ -11,7 +11,6 @@ All notable changes to this project are documented here. The format follows
 - **The `permissions` of a trait take effect.** The compiler dropped them without a word, and an operation that nobody
   declares is open to everyone. An entity that got its permissions from a trait alone could be read and changed by any
   caller. This holds up to 0.8.1. Look for `permissions` under `traits` in your models, in those of your packages too.
-
 - **The hash in `kerangka.lock` covers the contents of a package.** It covered the name and the version, and not what is
   in a type, a trait or a template, so a package that had changed under the same version passed as the locked one. This
   holds up to 0.8.1. Run `kerangka pkg lock` once, after a look at the packages you use.
@@ -21,14 +20,26 @@ All notable changes to this project are documented here. The format follows
 - A trait may hold `permissions`, written as on an entity. Where the entity and a trait, or two traits, say who may do
   the same operation, the model is refused. `"exclude": ["permissions.delete"]` leaves out the one of the trait.
 - A file in the `aggregates` folder of a context may declare the `events` of its aggregate.
-
 - `verify` warns of what a model with roles leaves open to every caller: an operation that `permissions` does not
   mention, and an action or a transition without `roles` (`PERMISSION_OPERATION_OPEN`). A read filter or a guard that
   looks at the actor counts as an answer. A model without roles is not asked.
 - The JSON Schema of a model describes `permissions`, so an editor completes the operations.
+- OpenAPI, JSON Schema, AsyncAPI, GraphQL, the MCP tools, client code and generated forms describe a named type field by
+  field. They called a value of one a string, or anything.
 
 ### Changed
 
+- **A value is held to its named type.** A value of an object type, such as `Money`, takes no key besides its fields.
+  Each field is checked, in a list, in a row and in another type as well, and the rules of the type run. All of it was
+  accepted before. The defaults of a type are filled in. A record that already holds a value that its type does not
+  allow cannot be updated until you correct the value. This holds in the TypeScript, Go, Rust, Python and Dart engines.
+- **The input of an action is checked against its declared types when it is sent,** by the TypeScript and the Rust
+  engine. A wrong one is refused with the code that a field would give.
+- A mistake in `types` is refused when the model is compiled: an unknown key or field type, a rule on a field that is
+  not there, a cycle, a name that an entity or a built-in type has.
+- `types` in the compiled model has another form, and holds only the types that are in use. Compile your models again.
+- On PostgreSQL a new table has a `JSONB` column for a value of an object type. A database that you have keeps its
+  `TEXT` column, and works as before.
 - **`permissions` takes `create`, `read`, `update` and `delete`, and nothing else.** A misspelled operation, or the name
   of an action or a transition, was accepted and had no effect: the operation it was meant to close stayed open. An
   action and a transition name their `roles` themselves.
@@ -46,12 +57,15 @@ All notable changes to this project are documented here. The format follows
   nothing reads it. An aggregate belongs in `aggregates`.
 - Two contexts that declare the same entity, event, decision, trait or query in different ways are refused. Before, the
   one that was read last won.
-
 - `kerangka.lock` has version 2. A project that has the file is refused until `kerangka pkg lock` writes it again. A
   lockfile that is no valid JSON, or that has no hash for a package, is refused too. Before, it was passed over.
 
 ### Fixed
 
+- **A scalar type works.** `"Score": "integer >= 0 <= 100"` was taken for an object, so a score of 50 was refused. A field
+  of it is now a field of the base type with the bounds of the type, and may narrow them. Its column was `TEXT`. The
+  stores read it as a number, and `kerangka db diff` writes the change of the column.
+- The rule of `Money` in `@kerangka/std` called a function that does not exist. It never ran, so nobody saw it.
 - A trait takes the whole field shorthand: bounds, the values of an enum and a default, such as `"int! >= 0 = 5"`.
 - An entity that writes both `traits` and `uses` gets the traits of both.
 

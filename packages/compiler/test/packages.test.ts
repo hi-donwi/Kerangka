@@ -281,7 +281,7 @@ describe("Trait Expansion in Compiler", () => {
     });
 
     const account = kir.entities.Account!;
-    expect(account.fields.balance?.type).toBe("std:Money");
+    expect(account.fields.balance?.type).toBe("Money");
     expect(account.fields.billingAddress?.type).toBe("Address");
     expect(account.fields.activePeriod?.type).toBe("Period");
   });

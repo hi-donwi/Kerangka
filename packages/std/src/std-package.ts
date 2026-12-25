@@ -24,7 +24,7 @@ export const MoneyType: StdTypeDefinition = {
     currency: "string! = 'USD'",
   },
   rules: [
-    "length(currency) == 3",
+    "len(currency) == 3",
   ],
 };
 

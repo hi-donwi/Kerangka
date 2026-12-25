@@ -412,7 +412,8 @@ export class RecipeProjector {
     const out: FieldMeta[] = [];
     for (const key of order) {
       const field = entity.fields[key];
-      if (!field || key === "id") continue;
+      // A value of an object type has no single widget, so a form of this server does not edit it.
+      if (!field || key === "id" || this.holdsValue(field)) continue;
       const target = field.type === "ref" && field.target ? this.kir.entities[field.target] : undefined;
       const meta = fieldMeta(key, field, target && labelFieldOf(target.fields));
       if (!meta) continue;
@@ -473,6 +474,10 @@ export class RecipeProjector {
     return { columns, extraFields, references };
   }
 
+  private holdsValue(field: FieldDefinition): boolean {
+    return !this.kir.entities[field.type] && this.kir.types?.[field.type] !== undefined;
+  }
+
   /**
    * The lists of embedded rows (invoice lines) a form edits: a stored list of an embedded entity
    * that the model does not compute or leave to the server, and that a declared `sections` names.
@@ -484,11 +489,12 @@ export class RecipeProjector {
       if (sections && !sections.flat().includes(key)) continue;
       const element = field.element;
       const targetName = element?.type === "ref" ? element.target : element?.type;
-      const target = targetName ? this.kir.entities[targetName] : undefined;
-      if (!target?.embedded) continue;
+      const entity = targetName ? this.kir.entities[targetName] : undefined;
+      const target = entity ?? (targetName ? this.kir.types?.[targetName] : undefined);
+      if (!target || (entity && !entity.embedded)) continue;
       const columns: EmbeddedRowColumn[] = [];
       for (const [name, column] of Object.entries(target.fields)) {
-        if (name === "id" || column.compute !== undefined || isSystem(column)) continue;
+        if (name === "id" || column.compute !== undefined || isSystem(column) || this.holdsValue(column)) continue;
         const meta = fieldMeta(name, column);
         if (!meta) continue;
         columns.push({

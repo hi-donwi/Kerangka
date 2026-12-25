@@ -37,8 +37,10 @@ export interface EntityShape {
 
 /** The entities of a model, each with its key, also when the model does not declare that field. */
 export function entityShapes(kir: KIRDocument): EntityShape[] {
-  return Object.entries(kir.entities ?? {}).map(([name, entity]) => {
-    const key = entity.key || "id";
+  // An object type is held in place like an embedded entity, and comes before what holds it.
+  const types = Object.entries(kir.types ?? {}).map(([name, type]) => [name, { key: "", embedded: true, fields: type.fields }] as const);
+  return [...types, ...Object.entries(kir.entities ?? {})].map(([name, entity]) => {
+    const key = entity.embedded ? (entity.key || "") : entity.key || "id";
     const embedded = Boolean(entity.embedded);
     const fields = Object.entries(entity.fields).map(([field, definition]): FieldShape => {
       const shape = shapeOf(kir, name, field, definition);
@@ -75,6 +77,7 @@ export function uses(entities: EntityShape[], kind: Shape["kind"]): boolean {
 }
 
 function shapeOf(kir: KIRDocument, entity: string, name: string, field: FieldDefinition): Shape {
+  if (!kir.entities?.[field.type] && kir.types?.[field.type]) return { kind: "embedded", entity: field.type };
   switch (field.type) {
     case "string":
     case "text":
@@ -112,7 +115,7 @@ function shapeOf(kir: KIRDocument, entity: string, name: string, field: FieldDef
     case "list":
       return { kind: "list", element: field.element ? shapeOf(kir, entity, name, field.element) : { kind: "any" } };
     default:
-      // `json`, and a value type of the model.
+      // `json`.
       return { kind: "any" };
   }
 }

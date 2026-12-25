@@ -5,6 +5,7 @@
 
 import 'decimal.dart';
 import 'eval.dart';
+import 'value_types.dart';
 
 class ValidationErrorItem {
   final String message;
@@ -364,6 +365,22 @@ class ReferenceEngine {
 
   dynamic _decodeValue(dynamic defVal, dynamic val, int depth) {
     final tname = _fieldTypeName(defVal);
+    // A type is named as it is written, where the name of a primitive is read in any case.
+    final valueTypes = ValueTypes(document, entities);
+    final type = valueTypes.of(valueTypes.named(defVal));
+    if (type != null) {
+      // A form sends "" for a value it left empty.
+      if (val == '') return null;
+      if (val is! Map || depth > 16) return val;
+      final fields = Map<String, dynamic>.from(type['fields'] as Map);
+      final filled = <String, dynamic>{
+        for (final field in fields.entries)
+          if (field.value is Map && (field.value as Map)['default'] != null)
+            field.key: (field.value as Map)['default'],
+        ...Map<String, dynamic>.from(val),
+      };
+      return _decodeFields(fields, filled, depth);
+    }
     if (tname == 'decimal') {
       if (val is String && _decimalWire.hasMatch(val.trim())) {
         return Decimal.read(val.trim()) ?? val;
@@ -386,7 +403,7 @@ class ReferenceEngine {
     }
 
     if (target.isNotEmpty && val is Map) {
-      final targetEntity = entities[target] as Map<String, dynamic>?;
+      final targetEntity = (entities[valueTypes.named(defVal)] ?? entities[target]) as Map<String, dynamic>?;
       if (targetEntity != null && targetEntity['embedded'] == true) {
         final targetFields = (targetEntity['fields'] as Map<String, dynamic>?) ?? {};
         return _decodeFields(targetFields, Map<String, dynamic>.from(val), depth);
@@ -810,6 +827,13 @@ class ReferenceEngine {
             ));
           }
         }
+      }
+    }
+
+    final valueTypes = ValueTypes(document, entities);
+    for (final entry in fields.entries) {
+      for (final found in valueTypes.find(entry.value, record[entry.key], entry.key)) {
+        errors.add(ValidationErrorItem(field: found.field, code: found.code, message: found.message));
       }
     }
 

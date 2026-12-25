@@ -14,24 +14,48 @@
  * validator can act on them.
  */
 
-import { FieldDefinition } from "../types.js";
+import { FieldDefinition, KIRDocument } from "../types.js";
 
 export interface JsonSchemaFieldOptions {
   /** Where a `$ref` points, e.g. `#/components/schemas` or `#/$defs`. */
   refBase: string;
   /**
-   * Entities stored inline. A reference to one of these *is* the document, so it
-   * resolves through `$ref`; a reference to anything else is a key, so it is a string.
+   * What is stored inline: embedded entities and object types. A field of one of these *is* the
+   * document, so it resolves through `$ref`; a reference to anything else is a key, so it is a string.
    */
   embeddedTargets?: ReadonlySet<string>;
 }
 
-/** The targets of the model's embedded entities, from the compiled IR. */
-export function embeddedTargetsOf(entities: Record<string, { embedded?: boolean }>): Set<string> {
-  return new Set(
-    Object.entries(entities)
+/** The names of the model's embedded entities and object types, from the compiled IR. */
+export function embeddedTargetsOf(kir: KIRDocument): Set<string> {
+  return new Set([
+    ...Object.entries(kir.entities ?? {})
       .filter(([, entity]) => entity?.embedded)
-      .map(([name]) => name)
+      .map(([name]) => name),
+    ...Object.keys(kir.types ?? {}),
+  ]);
+}
+
+/** One schema for each object type. A server takes no key besides its fields (ADR-0066). */
+export function valueTypeSchemas(kir: KIRDocument, options: JsonSchemaFieldOptions): Record<string, Record<string, unknown>> {
+  return Object.fromEntries(
+    Object.entries(kir.types ?? {}).map(([name, type]) => {
+      const fields = Object.entries(type.fields);
+      // A field with a default may be left out.
+      const required = fields.filter(([, field]) => field.required && field.default === undefined).map(([field]) => field);
+      const rules = [...(type.rules ?? []), ...(type.invariants ?? [])].map((rule) => rule.message);
+      return [
+        name,
+        {
+          type: "object",
+          ...(type.description ? { description: type.description } : {}),
+          properties: Object.fromEntries(fields.map(([field, definition]) => [field, toJsonSchemaField(definition, options)])),
+          ...(required.length > 0 ? { required } : {}),
+          additionalProperties: false,
+          ...(rules.length > 0 ? { "x-kerangka-rules": rules } : {}),
+        },
+      ];
+    })
   );
 }
 
@@ -43,6 +67,9 @@ export function toJsonSchemaField(
   options: JsonSchemaFieldOptions
 ): Record<string, unknown> {
   const schema: Record<string, unknown> = {};
+  if (field?.type !== undefined && options.embeddedTargets?.has(field.type)) {
+    return { $ref: `${options.refBase}/${field.type}`, ...(field.description ? { description: field.description } : {}) };
+  }
   const type = (field?.type ?? "string").toLowerCase();
 
   switch (type) {

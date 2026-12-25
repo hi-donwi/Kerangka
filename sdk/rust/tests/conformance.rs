@@ -20,7 +20,6 @@ fn read<T: serde::de::DeserializeOwned>(file: &str) -> T {
 /// Models as they are written, since the order of their fields is the order they are computed in.
 #[derive(serde::Deserialize)]
 struct Compiled {
-    types: Box<RawValue>,
     models: HashMap<String, HashMap<String, Box<RawValue>>>,
 }
 
@@ -53,15 +52,11 @@ fn each_case(suite: &str, expected: usize, check: impl Fn(&Value, &str) -> Resul
 
 /// The compiled models of a suite, each an engine by the id of its case.
 fn engines(suite: &str) -> impl Fn(&str) -> Engine {
-    let Compiled { types, mut models } = read("compiled/models.json");
+    let Compiled { mut models } = read("compiled/models.json");
     let models = models
         .remove(suite)
         .unwrap_or_else(|| panic!("no model of {suite} is compiled"));
-    move |id| {
-        let model = models[id].get().strip_prefix('{').expect("an object");
-        let document = format!("{{\"types\":{types},{model}");
-        Engine::load(&document).unwrap_or_else(|error| panic!("{id}: {error}"))
-    }
+    move |id| Engine::load(models[id].get()).unwrap_or_else(|error| panic!("{id}: {error}"))
 }
 
 fn object(value: &Value) -> Record {
@@ -169,7 +164,7 @@ fn decision_tables() {
 #[test]
 fn validation_rules() {
     let engine = engines("validation-rules");
-    each_case("validation-rules", 68, |case, id| {
+    each_case("validation-rules", 76, |case, id| {
         let engine = engine(id);
         let entity = entity(case);
         let found = engine.validate(&entity, &object(&case["input"]["record"]), None);

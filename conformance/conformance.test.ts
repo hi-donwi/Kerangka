@@ -8,19 +8,16 @@ import { loadEngine } from "@kerangka/engine-ts";
 
 /**
  * An engine in another language has no compiler, so the models of the suites are here in compiled
- * form too: `models[suite][case id]`, each with the `types` that all of them share.
+ * form too: `models[suite][case id]`.
  */
 it("has every model of the suites in compiled form", async () => {
   const casesDir = resolve(__dirname, "cases");
   const models: Record<string, Record<string, unknown>> = {};
-  let types: unknown;
   for (const file of readdirSync(casesDir).filter((f) => f.endsWith(".json")).sort()) {
     const { suite, cases } = JSON.parse(readFileSync(resolve(casesDir, file), "utf8"));
     for (const { id, input } of cases) {
       if (!input?.model) continue;
-      const { $schema, kir, meta: _, types: shared, ...model } = compile(input.model) as unknown as Record<string, unknown>;
-      types ??= shared;
-      expect(shared).toEqual(types);
+      const { $schema, kir, meta: _, ...model } = compile(input.model) as unknown as Record<string, unknown>;
       const { meta } = input.model;
       (models[suite] ??= {})[id] = meta ? { meta, ...model } : model;
     }
@@ -29,9 +26,7 @@ it("has every model of the suites in compiled form", async () => {
     const lines = Object.entries(byCase).map(([id, model]) => `      ${JSON.stringify(id)}: ${JSON.stringify(model)}`);
     return `    ${JSON.stringify(suite)}: {\n${lines.join(",\n")}\n    }`;
   });
-  await expect(
-    `{\n  "types": ${JSON.stringify(types)},\n  "models": {\n${compiled.join(",\n")}\n  }\n}\n`,
-  ).toMatchFileSnapshot("compiled/models.json");
+  await expect(`{\n  "models": {\n${compiled.join(",\n")}\n  }\n}\n`).toMatchFileSnapshot("compiled/models.json");
 });
 
 describe("Kerangka Conformance Test Suite", () => {

@@ -218,6 +218,9 @@ impl Engine {
         self.permitted(&operation, &request)?;
         let working = self.computed(request.entity, request.record.clone(), Some(&request.now))?;
         self.guarded(&operation, &request, &working)?;
+        if let Declared::Action(action) = request.declared {
+            self.check_input(&action.input, &request.input)?;
+        }
 
         let Request {
             entity,

@@ -183,7 +183,10 @@ func (c checker) value(path string) (any, error) {
 		case map[string]any:
 			target := targetName(def)
 			entity, known := c.engine.doc.Entities[target]
+			of, typed := c.engine.valueType(target)
 			switch {
+			case typed:
+				def = of.Fields[name]
 			case known && entity.Embedded:
 				def = entity.Fields[name]
 			case known:
@@ -191,7 +194,7 @@ func (c checker) value(path string) (any, error) {
 			case target == "" || target == "json":
 				def = nil
 			default:
-				return nil, errBeyondSubset // A value type, whose fields this engine does not read.
+				return nil, errBeyondSubset // A type whose fields this engine does not read.
 			}
 			value, err = c.engine.readValue(def, inside[name])
 		case []any:

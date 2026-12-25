@@ -12,7 +12,7 @@
 import { compileExpression, getNextCronRun, isTimezone, K1_FUNCTIONS, K1_OPERATORS, K1_ROW_AGGREGATES, parseDuration } from "@kerangka/k1";
 import { pointer, suggestion } from "./diagnostics.js";
 import { COMPOSITE_TYPES, PRIMITIVE_TYPES } from "./shorthand.js";
-import { CompilerDiagnostic, EntityDefinition, FieldDefinition, KIRDocument, QueryDefinition } from "./types.js";
+import { CompilerDiagnostic, EntityDefinition, FieldDefinition, KIRDocument, QueryDefinition, ValueTypeDefinition } from "./types.js";
 
 type CompiledEntity = KIRDocument["entities"][string];
 
@@ -49,6 +49,8 @@ export interface ValidationInput {
   rawEntities: Record<string, EntityDefinition>;
   origins: Record<string, EntityOrigins>;
   valueTypes: string[];
+  /** The object types of the IR, by name. */
+  objectTypes: Record<string, ValueTypeDefinition>;
   decisions: Record<string, unknown>;
   policies: Record<string, unknown>;
   /** With `where` and `orderBy` in the form that a store evaluates. */
@@ -141,6 +143,9 @@ export class ModelValidator {
     for (const [name, entity] of Object.entries(this.model.entities)) {
       this.validateEntity(name, entity);
     }
+    for (const [name, type] of Object.entries(this.model.objectTypes)) {
+      this.validateType(name, type);
+    }
     for (const [name, table] of Object.entries(this.model.decisions)) {
       this.checkDecision(name, table, pointer("decisions", name));
     }
@@ -156,6 +161,19 @@ export class ModelValidator {
       return;
     }
     this.checkSchedules(this.model.schedules);
+  }
+
+  private validateType(name: string, type: ValueTypeDefinition): void {
+    const at = (...rest: (string | number)[]) => pointer("types", name, ...rest);
+    const scope: Scope = { label: name, fields: type.fields };
+    for (const [fieldName, field] of Object.entries(type.fields)) {
+      this.checkFieldType(field, at("fields", fieldName));
+    }
+    (type.rules ?? []).forEach((rule, i) => {
+      if (rule.field !== undefined && !(rule.field in type.fields)) this.unknownField(rule.field, scope, at("rules", i, "field"));
+      this.checkExpression(rule.check, scope, at("rules", i));
+    });
+    (type.invariants ?? []).forEach((inv, i) => this.checkExpression(inv.assert, scope, at("invariants", i)));
   }
 
   private validateEntity(name: string, entity: CompiledEntity): void {
@@ -767,8 +785,9 @@ export class ModelValidator {
     if (!listNode || typeof listNode !== "object" || !("$bind" in listNode)) return undefined;
     const listName = listNode.$bind;
     if (typeof listName !== "string") return undefined;
-    const target = scope.fields[listName]?.element?.target;
-    const entity = target !== undefined ? this.model.entities[target] : undefined;
+    const element = scope.fields[listName]?.element;
+    const target = element?.target ?? element?.type;
+    const entity = target !== undefined ? (this.model.entities[target] ?? this.model.objectTypes[target]) : undefined;
     if (!entity) return undefined;
     return {
       label: `${target} (a row of ${scope.label}.${listName})`,

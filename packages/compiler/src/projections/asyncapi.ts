@@ -12,7 +12,7 @@
 
 import { normalizeField } from "../shorthand.js";
 import { FieldDefinition, KIRDocument } from "../types.js";
-import { embeddedTargetsOf, toJsonSchemaField } from "./json-schema-field.js";
+import { embeddedTargetsOf, toJsonSchemaField, valueTypeSchemas } from "./json-schema-field.js";
 
 export interface AsyncAPIOptions {
   /** Broker the events travel over. Default `kafka`; also `amqp`, `nats`, `websocket`. */
@@ -48,9 +48,7 @@ export class AsyncAPIGenerator {
 
     // The same mapping the OpenAPI and JSON Schema documents use; only the `$ref`
     // base differs, because a broker binds messages by name rather than by pointer.
-    const embeddedTargets = embeddedTargetsOf(
-      (kir.entities ?? {}) as Record<string, { embedded?: boolean }>
-    );
+    const embeddedTargets = embeddedTargetsOf(kir);
     const fieldSchema = (field: FieldDefinition): Record<string, unknown> =>
       toJsonSchemaField(field, { refBase: "#/components/schemas", embeddedTargets });
 
@@ -65,7 +63,7 @@ export class AsyncAPIGenerator {
     const channels: Record<string, unknown> = {};
     const operations: Record<string, unknown> = {};
     const messages: Record<string, unknown> = {};
-    const schemas: Record<string, unknown> = {};
+    const schemas: Record<string, unknown> = valueTypeSchemas(kir, { refBase: "#/components/schemas", embeddedTargets });
 
     for (const [eventName, fields] of Object.entries(events)) {
       const messageKey = `${eventName}Message`;

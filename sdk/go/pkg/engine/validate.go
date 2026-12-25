@@ -166,6 +166,9 @@ func (e *ReferenceEngine) validateValue(def, value any, path string, depth int) 
 		if entity := e.doc.Entities[e.embeddedIn(def)]; entity.Embedded {
 			errs = append(errs, e.validateFields(entity.Fields, held, path+".", depth+1)...)
 		}
+		if of, typed := e.valueType(targetName(def)); typed {
+			errs = append(errs, e.validateTyped(targetName(def), of, held, path, depth)...)
+		}
 	}
 	return errs
 }

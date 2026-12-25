@@ -79,7 +79,14 @@
     "types": {
       "type": "object",
       "additionalProperties": {
-        "type": "object"
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "object"
+          }
+        ]
       }
     },
     "packages": {

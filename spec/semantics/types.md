@@ -60,18 +60,36 @@ A closed list of string literals.
 "status": { "type": "enum", "values": ["draft", "submitted", "approved", "rejected"] }
 ```
 
-### 3.2 Value Objects (`types`)
-Reusable value structures defined under top-level `types`:
+### 3.2 Named types (`types`)
+Reusable types are defined under the top-level `types` (ADR-0066). A field, a list element, an action
+input or a field of another type uses one by its name.
+
+A **scalar type** is a base type with constraints, written as a shorthand or an object:
+```json
+"types": {
+  "Score": "integer >= 0 <= 100",
+  "Level": { "type": "enum", "values": ["low", "high"] }
+}
+```
+The compiler replaces it with its base type. A field may add `required`, `default`, `unique` and
+`description`, and may narrow a bound or the values. It may not widen them.
+
+An **object type** has `fields`, and may have `rules` and `invariants`:
 ```json
 "types": {
   "Money": {
     "fields": {
-      "amount": "decimal(18,4)!",
-      "currency": "string(3)!"
-    }
+      "amount": "decimal(12,2)!",
+      "currency": "string! = 'USD'"
+    },
+    "rules": ["len(currency) == 3"]
   }
 }
 ```
+A value of one is a JSON object with no key besides the fields (`UNKNOWN_FIELD`). Its fields are
+checked as the fields of a record are, with their path as the name (`total.currency`). When they
+hold, the rules are applied to the value and reported at its path (`RULE_FAILED` at `total`). The
+literal defaults of the fields are filled in.
 
 ### 3.3 Embedded Entities (`embedded`)
 Entities that have no independent identity or lifecycle and live completely inside their aggregate root.

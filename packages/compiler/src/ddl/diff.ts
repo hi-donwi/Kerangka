@@ -19,6 +19,7 @@ import {
   declaredIndexes,
   foreignKeyConstraint,
   formatSqlDefault,
+  holdsValue,
   impliedConstraintName,
   isForeignKey,
   isSqlExpressionDefault,
@@ -701,8 +702,10 @@ export class DBMigrationDiffer {
         const colName = toSnakeCase(newFieldName);
 
         // Type modification (Contract phase - Destructive)
+        // An object type that only changed its name is stored as it was.
+        const renamedType = holdsValue(this.oldKir, oldField) && holdsValue(this.newKir, newField);
         if (
-          oldField.type !== newField.type ||
+          (oldField.type !== newField.type && !renamedType) ||
           oldField.precision !== newField.precision ||
           oldField.scale !== newField.scale
         ) {

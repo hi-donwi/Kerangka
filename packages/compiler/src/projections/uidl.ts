@@ -628,19 +628,38 @@ export class UIDLGenerator {
     fieldName: string,
     field: FieldDefinition | undefined,
     kir: KIRDocument,
+    within = "",
   ): UIDLNode | null {
     if (!field) return null;
     const label = UIDLGenerator.formatColumnHeader(fieldName);
+    const path = `${within}${fieldName}`;
+    const id = `field-${path.replace(/\./g, "-")}`;
+
+    // A value of an object type is edited field by field.
+    const valueType = kir.entities[field.type] ? undefined : kir.types?.[field.type];
+    if (valueType) {
+      return {
+        id,
+        type: "Column" as const,
+        style: { ...COLUMN_STYLE, gap: "gap-4" },
+        children: [
+          { id: `${id}-title`, type: "Text" as const, props: { value: label, heading: 3 } },
+          ...Object.entries(valueType.fields)
+            .map(([name, inner]) => UIDLGenerator.formFieldNode(entityName, name, inner, kir, `${path}.`))
+            .filter((node): node is UIDLNode => node !== null),
+        ],
+      };
+    }
 
     if (field.type === "list") {
-      return UIDLGenerator.lineItemsTable(entityName, fieldName, field, kir);
+      return UIDLGenerator.lineItemsTable(entityName, path, field, kir);
     }
 
     const widget = UIDLGenerator.widgetFor(field);
     const isComputed = field.compute !== undefined;
 
     const base = {
-      id: `field-${fieldName}`,
+      id,
       type: widget,
       props: {
         label,
@@ -651,7 +670,7 @@ export class UIDLGenerator {
         ? {}
         : {
             events: {
-              onChange: [{ setState: { path: `state.form.${fieldName}`, value: null } }],
+              onChange: [{ setState: { path: `state.form.${path}`, value: null } }],
             },
           }),
     };
@@ -659,7 +678,7 @@ export class UIDLGenerator {
     if (widget === "Checkbox") {
       return {
         ...base,
-        props: { ...base.props, checked: { $bind: `state.form.${fieldName}` } },
+        props: { ...base.props, checked: { $bind: `state.form.${path}` } },
       };
     }
 
@@ -672,7 +691,7 @@ export class UIDLGenerator {
         ...base,
         props: {
           ...base.props,
-          value: { $bind: `state.form.${fieldName}` },
+          value: { $bind: `state.form.${path}` },
           ...(options.length > 0 ? { options } : {}),
         },
       };
@@ -682,7 +701,7 @@ export class UIDLGenerator {
       ...base,
       props: {
         ...base.props,
-        value: { $bind: `state.form.${fieldName}` },
+        value: { $bind: `state.form.${path}` },
       },
     };
   }
@@ -697,8 +716,8 @@ export class UIDLGenerator {
     field: FieldDefinition,
     kir: KIRDocument,
   ): UIDLNode {
-    const target = field.element?.target;
-    const childEntity = target ? kir.entities[target] : undefined;
+    const target = field.element?.target ?? field.element?.type;
+    const childEntity = target ? (kir.entities[target] ?? kir.types?.[target]) : undefined;
     const childFieldNames = childEntity ? Object.keys(childEntity.fields).slice(0, 5) : [];
     const columns: Record<string, unknown>[] =
       childFieldNames.length > 0
@@ -706,7 +725,7 @@ export class UIDLGenerator {
         : [{ key: fieldName, label: UIDLGenerator.formatColumnHeader(fieldName) }];
 
     return {
-      id: `field-${fieldName}`,
+      id: `field-${fieldName.replace(/\./g, "-")}`,
       type: "DataTable" as const,
       props: {
         title: UIDLGenerator.formatColumnHeader(fieldName),
