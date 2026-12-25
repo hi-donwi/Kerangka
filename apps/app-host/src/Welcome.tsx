@@ -13,7 +13,7 @@ import { listedScreens, screenLabel } from "./routes";
 
 const DOCS_URL = "https://github.com/hi-donwi/Kerangka#readme";
 
-export function Welcome({ screens }: { screens: ScreenView[] }) {
+export function Welcome({ screens, root = "" }: { screens: ScreenView[]; root?: string }) {
   const listed = listedScreens(screens);
   return (
     <section className="welcome" aria-labelledby="welcome-title">
@@ -45,13 +45,13 @@ export function Welcome({ screens }: { screens: ScreenView[] }) {
 
       <h2 className="welcome-label">Explore</h2>
       <div className="welcome-cards">
-        <Card href="/" title="Developer index" text="Try every endpoint in the playground.">
+        <Card href={`${root}/`} title="Developer index" text="Try every endpoint in the playground.">
           <rect width="7" height="7" x="3" y="3" rx="1" />
           <rect width="7" height="7" x="14" y="3" rx="1" />
           <rect width="7" height="7" x="14" y="14" rx="1" />
           <rect width="7" height="7" x="3" y="14" rx="1" />
         </Card>
-        <Card href="/openapi.json" title="API reference" text="The OpenAPI 3.1 description of this app.">
+        <Card href={`${root}/openapi.json`} title="API reference" text="The OpenAPI 3.1 description of this app.">
           <path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5c0 1.1.9 2 2 2h1" />
           <path d="M16 21h1a2 2 0 0 0 2-2v-5c0-1.1.9-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1" />
         </Card>

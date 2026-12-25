@@ -8,6 +8,7 @@ import {
   listedScreens,
   pathFromHash,
   resolveRoute,
+  rootOf,
   routeOf,
   rowFormId,
   screenLabel,
@@ -126,5 +127,11 @@ describe("navigation values", () => {
     expect(pathFromHash("#/todos")).toBe("/todos");
     expect(pathFromHash("")).toBe("/");
     expect(pathFromHash("#todos")).toBe("/todos");
+  });
+});
+
+describe("rootOf", () => {
+  it("is what stands before /app in the page's address", () => {
+    expect([rootOf("/app"), rootOf("/app/"), rootOf("/v1/app"), rootOf("/billing/v2/app/")]).toEqual(["", "", "/v1", "/billing/v2"]);
   });
 });

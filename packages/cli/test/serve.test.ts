@@ -25,3 +25,32 @@ describe("kerangka serve", () => {
     expect(second.output()).toContain("EADDRINUSE");
   }, 30_000);
 });
+
+describe("kerangka serve --base-path", () => {
+  it("serves under the path, and says so", async () => {
+    const server = start(["serve", TODO, "--port", "0", "--base-path", "v1/"]);
+    const [, base] = await until(server, /running at (http:\/\/[^\s]+:\d+\/v1)\s/, "the address");
+    expect((await fetch(`${base}/openapi.json`)).status).toBe(200);
+    expect((await fetch(new URL("/openapi.json", base))).status).toBe(404);
+    server.child.kill("SIGTERM");
+    expect(await server.exited).toBe(0);
+  }, 30_000);
+
+  it("does not start with a path it cannot write into a link", async () => {
+    const server = start(["serve", TODO, "--port", "0", "--base-path", "/a/../b"]);
+    expect(await server.exited).toBe(1);
+    expect(server.output()).toContain("Invalid base path");
+  }, 30_000);
+
+  it("names the path in the OpenAPI document only where asked", async () => {
+    const servers = async (command: string[], ...flags: string[]) => {
+      const run = start([...command, TODO, ...flags]);
+      expect(await run.exited).toBe(0);
+      return JSON.parse(run.output().slice(run.output().indexOf("{"))).servers as Array<{ url: string }>;
+    };
+    for (const command of [["openapi"], ["emit", "openapi"]]) {
+      expect((await servers(command, "--base-path", "/v1"))[0]!.url).toBe("/v1");
+      expect((await servers(command))[0]!.url).toBe("http://localhost:3000");
+    }
+  }, 30_000);
+});

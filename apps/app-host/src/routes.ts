@@ -91,6 +91,14 @@ export function routeOf(route: unknown): string | undefined {
   return typeof path === "string" ? path : undefined;
 }
 
+/**
+ * The path everything is served under, read off where this page is: `""`, or a prefix such as
+ * `/v1` for a page at `/v1/app`.
+ */
+export function rootOf(pathname: string): string {
+  return pathname.replace(/\/app\/?$/, "").replace(/\/$/, "");
+}
+
 /** `#/invoice-list` and an empty fragment, as paths. */
 export function pathFromHash(hash: string): string {
   const path = hash.replace(/^#/, "");

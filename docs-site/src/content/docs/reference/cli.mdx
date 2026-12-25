@@ -87,4 +87,20 @@ npx kerangka serve app.kerangka.json --stdio --session ./session.sqlite
 npx kerangka serve app.kerangka.json --stdio --session postgresql://user:pass@localhost/app
 ```
 
+### Serving under a path
+
+`--base-path` puts everything `serve` and `dev` answer under a prefix, for an address that several services share:
+the API, the OpenAPI document, the reference page at `/docs`, the screens, the UIDL documents, MCP, the change streams,
+the playground and the app page. A request outside of it is answered 404.
+
+```sh
+npx kerangka serve app.kerangka.json --base-path /v1        # /v1/api/invoice, /v1/openapi.json
+npx kerangka openapi app.kerangka.json --base-path /v1      # "servers": [{ "url": "/v1" }]
+npx kerangka emit openapi app.kerangka.json --base-path /v1 # the same
+```
+
+The path takes letters, digits, `.`, `-`, `_` and `~`; a leading slash is added and a trailing one dropped. A proxy in
+front of the server passes the path on as it is, without cutting the prefix off. A client is given the whole base URL,
+such as `https://api.example.com/v1`.
+
 See the <a href={import.meta.env.BASE_URL + '/getting-started/first-model/'}>first model</a> for practical usage.

@@ -7,11 +7,13 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { compile, generateOpenAPI } from "@kerangka/compiler";
+import { compile, generateOpenAPI, normalizeBasePath } from "@kerangka/compiler";
 import { resolveTargetFile } from "../target.js";
 
 export interface OpenAPICommandOptions {
   includeOperationalRoutes?: boolean;
+  /** Say that the API is served under this path, as `kerangka serve --base-path` does. */
+  basePath?: string;
 }
 
 export function openapiCommand(
@@ -29,7 +31,10 @@ export function openapiCommand(
 
     const source = fs.readFileSync(fullPath, "utf-8");
     const kir = compile(source, { sourcePath: fullPath });
-    const openapi = generateOpenAPI(kir, { includeOperationalRoutes: options.includeOperationalRoutes });
+    const openapi = generateOpenAPI(kir, {
+      includeOperationalRoutes: options.includeOperationalRoutes,
+      serverUrl: normalizeBasePath(options.basePath) || undefined,
+    });
     const formatted = JSON.stringify(openapi, null, 2);
 
     if (output && output !== "-") {

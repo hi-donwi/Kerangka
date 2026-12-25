@@ -47,12 +47,18 @@ export async function readAppAsset(root: string, name: string): Promise<AppAsset
   return { body, contentType: CONTENT_TYPES[name.slice(name.lastIndexOf(".") + 1)]! };
 }
 
-/** The page itself, with the model's title, or `undefined` when the app was not built. */
-export async function readAppPage(root: string, title: string): Promise<string | undefined> {
+/**
+ * The page itself, with the model's title and its files asked for under the server's prefix, or
+ * `undefined` when the app was not built.
+ */
+export async function readAppPage(root: string, title: string, basePath = ""): Promise<string | undefined> {
   const body = await readContained(root, "index.html");
   const escaped = title.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   // A function, so a `$` in the title is not read as a replacement pattern.
-  return body?.toString("utf8").replace(/<title>[^<]*<\/title>/, () => `<title>${escaped}</title>`);
+  return body
+    ?.toString("utf8")
+    .replace(/<title>[^<]*<\/title>/, () => `<title>${escaped}</title>`)
+    .replace(/(\s(?:src|href)=")\/app\//g, (_, attribute: string) => `${attribute}${basePath}/app/`);
 }
 
 async function readContained(root: string, name: string): Promise<Buffer | undefined> {

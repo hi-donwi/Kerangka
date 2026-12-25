@@ -20,6 +20,8 @@ import {
   mcpToolTargets,
   UIDLDocument,
   declaredStoreRules,
+  normalizeBasePath,
+  withinBasePath,
 } from "@kerangka/compiler";
 import {
   StorePort,
@@ -138,6 +140,11 @@ export interface ServerOptions {
   apiPage?: boolean;
   /** Where the built app page is read from. Default: the copy shipped with this package. */
   appPageDir?: string;
+  /**
+   * A path prefix, such as `/v1`, that everything is served under. A request outside of it is
+   * answered 404 (ADR-0074). Default: none.
+   */
+  basePath?: string;
   /**
    * What the playground page tells a reader to type to open Studio, e.g.
    * `npx kerangka studio model.kerangka.json`. `kerangka dev` sets it because it knows the file;
@@ -320,6 +327,8 @@ export class KerangkaServer {
   readonly kir: KIRDocument;
   port: number;
   readonly host: string;
+  /** `ServerOptions.basePath` as it is written into a path: `/v1`, or `""`. */
+  readonly basePath: string;
   readonly store: StorePort;
   readonly connectors: ConnectorsPort;
   readonly scheduler: SchedulerPort;
@@ -380,6 +389,7 @@ export class KerangkaServer {
     this.kir = kir;
     this.port = options.port ?? 3000;
     this.host = options.host || "localhost";
+    this.basePath = normalizeBasePath(options.basePath);
     this.quiet = options.quiet ?? false;
     this.idempotencyStore = options.idempotencyStore ?? new MemoryIdempotencyStore();
     this.maxBodyBytes = options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
@@ -423,7 +433,7 @@ export class KerangkaServer {
 
   private describeApi(): Record<string, unknown> {
     return withOperationalRoutes(
-      generateOpenAPI(this.kir, { serverUrl: `http://${this.host}:${this.port}` }),
+      generateOpenAPI(this.kir, { serverUrl: this.basePath || `http://${this.host}:${this.port}` }),
       this.session !== null
     );
   }
@@ -511,13 +521,14 @@ export class KerangkaServer {
           );
         }
         if (!this.quiet) {
-          console.log(`Kerangka Dev Server running at http://${this.host}:${this.port}`);
-          if (this.appDir) console.log(`- App: http://${this.host}:${this.port}/app`);
-          console.log(`- Playground: http://${this.host}:${this.port}/`);
-          if (this.apiPageEnabled) console.log(`- API reference: http://${this.host}:${this.port}/docs`);
-          console.log(`- OpenAPI Spec: http://${this.host}:${this.port}/openapi.json`);
-          console.log(`- GraphQL SDL: http://${this.host}:${this.port}/schema.graphql`);
-          console.log(`- MCP Tools: http://${this.host}:${this.port}/api/mcp/tools`);
+          const root = `http://${this.host}:${this.port}${this.basePath}`;
+          console.log(`Kerangka Dev Server running at ${root}`);
+          if (this.appDir) console.log(`- App: ${root}/app`);
+          console.log(`- Playground: ${root}/`);
+          if (this.apiPageEnabled) console.log(`- API reference: ${root}/docs`);
+          console.log(`- OpenAPI Spec: ${root}/openapi.json`);
+          console.log(`- GraphQL SDL: ${root}/schema.graphql`);
+          console.log(`- MCP Tools: ${root}/api/mcp/tools`);
         }
         resolve();
       });
@@ -546,7 +557,8 @@ export class KerangkaServer {
 
   async handleRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     const url = new URL(req.url || "/", `http://${this.host}:${this.port}`);
-    const pathname = url.pathname;
+    // Routes are matched without the prefix. `url` keeps the path as it was asked for.
+    const pathname = withinBasePath(this.basePath, url.pathname);
     const method = req.method?.toUpperCase() || "GET";
 
     // Set CORS headers
@@ -556,6 +568,11 @@ export class KerangkaServer {
       "Access-Control-Allow-Headers",
       "Content-Type, Authorization, Idempotency-Key, X-Tenant-Id, X-Actor-Id, X-Actor-Roles, X-Expected-Version, If-Match"
     );
+
+    if (pathname === undefined) {
+      this.sendProblem(res, 404, "Not Found", `Route '${url.pathname}' not found.`, "NOT_FOUND");
+      return;
+    }
 
     if (method === "OPTIONS") {
       res.statusCode = 204;
@@ -1405,7 +1422,8 @@ export class KerangkaServer {
 
   /** The app page, under the model's title. */
   private async handleAppPage({ res }: OperationalContext): Promise<void> {
-    const page = this.appDir ? await readAppPage(this.appDir, this.kir.meta?.title || this.kir.app) : undefined;
+    const title = this.kir.meta?.title || this.kir.app;
+    const page = this.appDir ? await readAppPage(this.appDir, title, this.basePath) : undefined;
     if (page === undefined) {
       const detail = this.appDir
         ? "The app page has not been built. Run `npm run build`."
@@ -1454,7 +1472,7 @@ export class KerangkaServer {
     if (!doc) {
       const view = owner.screens.view(docId);
       if (view?.kind === "dashboard") {
-        owner.redirect(res, 307, `/screens/${encodeURIComponent(docId)}`);
+        owner.redirect(res, 307, `${owner.basePath}/screens/${encodeURIComponent(docId)}`);
         return;
       }
       owner.sendProblem(res, 404, "Not Found", `UIDL document '${docId}' not found.`, "NOT_FOUND");
@@ -1884,6 +1902,7 @@ export class KerangkaServer {
     return renderPlayground(
       describePlayground(this.kir, {
         baseUrl: `http://${this.host}:${this.port}`,
+        basePath: this.basePath,
         screens: this.screens.views().map((screen) => ({ id: screen.id, kind: screen.kind })),
         uidlDocuments: Object.keys(this.uidlDocs),
         mcpTools: this.mcpTools.map((tool) => ({ name: tool.name, description: tool.description })),

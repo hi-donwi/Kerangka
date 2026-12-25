@@ -30,6 +30,7 @@ export * from "./lint/linter.js";
 export * from "./verify/verifier.js";
 export * from "./navigation.js";
 export { EVERYONE, PERMISSION_OPERATIONS } from "./access.js";
+export * from "./base-path.js";
 export * from "./packages/index.js";
 export { suggestion } from "./diagnostics.js";
 

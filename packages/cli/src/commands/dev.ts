@@ -18,6 +18,8 @@ import { untilStopped } from "./until-stopped.js";
 export interface DevOptions {
   port?: number;
   host?: string;
+  /** A path prefix, such as `/v1`, that everything is served under. */
+  basePath?: string;
   /** Start Studio next to the dev server, on its own loopback port. */
   studio?: boolean;
   studioPort?: number;
@@ -69,6 +71,7 @@ export async function devCommand(filePath: string, options: DevOptions = {}): Pr
       port: options.port ?? 3000,
       enableSchedulerRunner: true,
       host: options.host || "localhost",
+      basePath: options.basePath,
       store: new MemoryStore(undefined, declaredStoreRules(kir)),
       // A local playground drives guarded actions without a login: a request that names no
       // actor acts as one holding every role the model declares. `kerangka serve` never does.

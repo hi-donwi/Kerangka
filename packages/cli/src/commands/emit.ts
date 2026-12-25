@@ -28,6 +28,8 @@ export interface EmitCommandOptions extends ComposeCommandOptions {
   event?: string;
   strict?: boolean;
   includeOperationalRoutes?: boolean;
+  /** For `openapi`, as `kerangka openapi --base-path` takes it. */
+  basePath?: string;
   id?: string;
 }
 
@@ -41,7 +43,10 @@ export function emitCommand(
       return composeCommand(filePath, options);
 
     case "openapi":
-      return openapiCommand(filePath, options.output, { includeOperationalRoutes: options.includeOperationalRoutes });
+      return openapiCommand(filePath, options.output, {
+        includeOperationalRoutes: options.includeOperationalRoutes,
+        basePath: options.basePath,
+      });
 
     case "asyncapi":
       return asyncapiCommand(filePath, {

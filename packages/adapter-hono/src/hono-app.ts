@@ -11,6 +11,8 @@ import {
   generateGraphQL,
   generateMcpTools,
   generateOpenAPI,
+  normalizeBasePath,
+  withinBasePath,
   generateUIDL,
   UIDLGenerator,
   KIRDocument,
@@ -103,6 +105,12 @@ export interface KerangkaHonoOptions {
    * `resolveContext`. The default is the actor headers.
    */
   securitySchemes?: Record<string, Record<string, unknown>>;
+  /**
+   * A path prefix, such as `/v1`, for an app that is the whole server: it answers only under it,
+   * and `/health` and `/livez` at the root as well (ADR-0074). An app mounted with
+   * `parent.route("/v1", app)` leaves it out, or names the same path.
+   */
+  basePath?: string;
   cors?: boolean;
   /** Serve the API reference page of `/openapi.json` at `/docs` (ADR-0071). Default: true. */
   apiPage?: boolean;
@@ -129,8 +137,17 @@ function allowedMethods(rest: string[]): string[] | undefined {
   return undefined;
 }
 
+/** Asked of the process, so they also answer outside a `basePath`. */
+const PROBES: readonly string[] = ["/health", "/livez"];
+
 export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOptions = {}): Hono<KerangkaHonoEnv> {
-  const app = new Hono<KerangkaHonoEnv>();
+  const basePath = normalizeBasePath(options.basePath);
+  // `getPath` takes the prefix off for the router and leaves the routes without it, so mounting
+  // the app with `parent.route` does not write it twice.
+  const plain = new Hono().getPath;
+  const app = new Hono<KerangkaHonoEnv>(
+    basePath ? { getPath: (request) => withinBasePath(basePath, plain(request)) ?? plain(request) } : {}
+  );
 
   // An unhandled fault answers with the same Problem Details shape as every other error here,
   // and says nothing about what went wrong. Both halves matter: this adapter promises RFC 9457
@@ -182,7 +199,9 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
   const connectors = options.connectors;
   const scheduler = options.scheduler ?? new StoreScheduler(store);
   const idempotencyStore = options.idempotencyStore ?? new MemoryIdempotencyStore();
-  const serverUrl = options.serverUrl ?? "http://localhost:3000";
+  const given = options.serverUrl?.replace(/\/+$/, "");
+  const serverUrl = !basePath ? (options.serverUrl ?? "http://localhost:3000")
+    : given === undefined ? basePath : given.endsWith(basePath) ? given : `${given}${basePath}`;
 
   const openApiSpec = generateOpenAPI(kir, { serverUrl, host: "hono", securitySchemes: options.securitySchemes });
   const graphqlSchema = generateGraphQL(kir);
@@ -198,6 +217,15 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
       return sendProblem(c, refusal.status, refusal.code, refusal.message);
     },
   });
+
+  // What is outside the prefix is turned away here; the router has no say in it.
+  if (basePath) {
+    app.use("*", async (c, next) => {
+      const { pathname } = new URL(c.req.url);
+      if (withinBasePath(basePath, pathname) !== undefined || PROBES.includes(pathname)) return await next();
+      return c.text("404 Not Found", 404);
+    });
+  }
 
   // ---------------------------------------------------------------------------
   // CORS & Global Headers
@@ -267,7 +295,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
       status,
       code,
       detail,
-      instance: status === 403 ? undefined : c.req.path,
+      instance: status === 403 ? undefined : basePath ? new URL(c.req.url).pathname : c.req.path,
       errors,
     });
     return c.json(problem, status, {
@@ -484,8 +512,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
   // Metadata & System Endpoints
   // ---------------------------------------------------------------------------
 
-  app.get("/health", (c) => c.json({ status: "ok" }));
-  app.get("/livez", (c) => c.json({ status: "ok" }));
+  for (const probe of PROBES) app.get(probe, (c) => c.json({ status: "ok" }));
 
   app.get("/openapi.json", (c) => c.json(openApiSpec));
 
@@ -752,7 +779,9 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
       if (screens) {
         const view = screens.view(docId);
         if (view?.kind === "dashboard") {
-          return c.redirect(`/screens/${encodeURIComponent(docId)}`, 307);
+          // Beside the document that was asked for, under whatever prefix that was asked under.
+          const asked = new URL(c.req.url).pathname;
+          return c.redirect(`${asked.slice(0, asked.lastIndexOf("/uidl/"))}/screens/${encodeURIComponent(docId)}`, 307);
         }
       }
       const refused = UIDLGenerator.refusedDashboards(kir).find((item) => item.viewId === docId);
