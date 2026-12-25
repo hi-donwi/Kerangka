@@ -70,6 +70,8 @@ export interface ModelEntity {
   permissions: Partial<Record<PermissionOperation, PermissionGrant>>;
   /** Who may do what, as the compiler reads the whole model. Absent where nothing says so, and everyone may. */
   access: Partial<Record<PermissionOperation, PermissionGrant>>;
+  /** True where a condition for `read` is one that a list cannot evaluate, so that its role cannot list. */
+  readNotListed?: true;
   workflow?: ModelWorkflow;
   actions: string[];
   /** The roles of an action declared as `create`, which every create asks for (ADR-0064). Absent where it names none. */
@@ -148,6 +150,19 @@ function readAccess(permissions: unknown, everyone: unknown, closed: boolean): M
   return access;
 }
 
+/**
+ * What the compiled model lets a role read. The compiler gives a role with a condition `true` and
+ * applies the condition to the records (ADR-0072); one that it left in the grant keeps a list shut.
+ */
+function compiledAccess(info: EntityInfo): Pick<ModelEntity, "access" | "readNotListed"> {
+  const read = info.permissions?.read;
+  const permissions = isRecord(read) ? { ...info.permissions, read: { ...read, ...info.readConditions } } : info.permissions;
+  return {
+    access: readAccess(permissions, info.everyone, false),
+    ...(isRecord(read) && Object.values(read).some((grant) => typeof grant === "string") ? { readNotListed: true } : {}),
+  };
+}
+
 /** The roles that an action or a transition names, if it names any. */
 const readRoles = (value: unknown): Runners | undefined => (value === "everyone" ? value : stringList(value));
 
@@ -198,7 +213,7 @@ function readEntity(name: string, value: unknown, closed: boolean, info: EntityI
       editable: typeof rule.id === "string" && typeof rule.check === "string" && rule.versions === undefined,
     })),
     permissions,
-    access: info ? readAccess(info.permissions, info.everyone, false) : readAccess(entity.permissions, undefined, closed),
+    ...(info ? compiledAccess(info) : { access: readAccess(entity.permissions, undefined, closed) }),
     workflow: readWorkflow(entity.workflow, closed, info),
     actions: isRecord(entity.actions) ? Object.keys(entity.actions) : [],
     ...createRoles(info ? createOf(info) : isRecord(entity.actions) && isRecord(entity.actions.create) ? entity.actions.create.roles : undefined),
@@ -252,11 +267,7 @@ function fromInspection(inspection: Inspection | null): Model {
       entity: screen.entity,
     })),
     entities: inspection.entities.map((entity) => {
-      const permissions: ModelEntity["permissions"] = {};
-      for (const operation of PERMISSION_OPERATIONS) {
-        const grant = entity.everyone?.includes(operation) ? "everyone" : readGrant(entity.permissions?.[operation]);
-        if (grant) permissions[operation] = grant;
-      }
+      const compiled = compiledAccess(entity);
       const transitions = entity.operations.filter((item) => item.kind === "transition");
       return {
         name: entity.name,
@@ -268,8 +279,8 @@ function fromInspection(inspection: Inspection | null): Model {
           invalid: false,
         })),
         rules: [],
-        permissions,
-        access: permissions,
+        permissions: compiled.access,
+        ...compiled,
         workflow: entity.workflow
           ? {
               states: entity.workflow.states,

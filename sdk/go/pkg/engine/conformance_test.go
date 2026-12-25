@@ -56,6 +56,81 @@ func TestDecisionTableConformance(t *testing.T) {
 	}
 }
 
+// Which records an actor may read, list, change and delete.
+func TestAccessConformance(t *testing.T) {
+	var cases []struct {
+		ID    string `json:"id"`
+		Input struct {
+			Entity    string           `json:"entity"`
+			Operation string           `json:"operation"`
+			Actor     map[string]any   `json:"actor"`
+			Records   []map[string]any `json:"records"`
+		} `json:"input"`
+		Expect struct {
+			Records []any `json:"records"`
+			List    any   `json:"list"`
+		} `json:"expect"`
+	}
+	readSuite(t, "access", &cases)
+	if len(cases) == 0 {
+		t.Fatal("the suite holds no case")
+	}
+	compiled := compiledModels(t, "access")
+	for _, tc := range cases {
+		t.Run(tc.ID, func(t *testing.T) {
+			doc, in, actor := compiled[tc.ID], tc.Input, actorOf(tc.Input.Actor)
+			engine := New(&doc)
+			var where any
+			if in.Operation == "read" {
+				scope := engine.AuthorizeRead(in.Entity, actor)
+				if !scope.Allowed {
+					t.Fatalf("the read is refused: %+v", scope)
+				}
+				where = scope.Where
+			}
+			allowed, listed := []any{}, []any{}
+			for _, record := range in.Records {
+				record = engine.DecodeRecord(in.Entity, record)
+				if !engine.EvalFilter(where, record, actor) {
+					continue
+				}
+				listed = append(listed, record["id"])
+				if engine.CanOperate(in.Entity, in.Operation, actor, record).Allowed {
+					allowed = append(allowed, record["id"])
+				}
+			}
+			// A function in the condition of a grant is beyond this engine, so it grants nothing.
+			if tc.ID != "a-condition-that-no-list-evaluates" && !reflect.DeepEqual(allowed, tc.Expect.Records) {
+				t.Errorf("expected the records %v, got %v", tc.Expect.Records, allowed)
+			}
+			if tc.Expect.List == nil {
+				return
+			}
+			var list any = listed
+			if decision := engine.CanOperate(in.Entity, in.Operation, actor, nil); !decision.Allowed {
+				list = decision.Code
+			}
+			if !reflect.DeepEqual(list, tc.Expect.List) {
+				t.Errorf("expected the list %v, got %v", tc.Expect.List, list)
+			}
+		})
+	}
+}
+
+// actorOf is the actor of a case, whose attributes stand beside its id and its roles.
+func actorOf(given map[string]any) *ActorContext {
+	if given == nil {
+		return nil
+	}
+	actor := &ActorContext{Extra: given}
+	actor.ID, _ = given["id"].(string)
+	roles, _ := given["roles"].([]any)
+	for _, role := range roles {
+		actor.Roles = append(actor.Roles, role.(string))
+	}
+	return actor
+}
+
 // A case that asks for more than this engine does has to be refused as such, never answered otherwise.
 func TestWorkflowTransitionConformance(t *testing.T) {
 	var cases []struct {

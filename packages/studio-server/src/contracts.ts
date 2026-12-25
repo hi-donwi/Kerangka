@@ -123,6 +123,8 @@ export interface EntityInfo {
   permissions?: Record<string, unknown>;
   /** The operations that the model opens to every caller (ADR-0069). */
   everyone?: string[];
+  /** The condition of each role that `permissions.read` lets read some of the records (ADR-0072). */
+  readConditions?: Record<string, string>;
 }
 export interface JourneyInfo {
   id: string;

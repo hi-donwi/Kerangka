@@ -90,25 +90,71 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := s.store.Find(r.Context(), entity, nil, ports.QueryOptions{
-		TenantID: actor.TenantID,
-		Limit:    100,
-	})
+	find := s.findPage
+	if s.engine.HasReadFilter(entity) {
+		find = s.findReadable
+	}
+	result, err := find(r.Context(), entity, actor, 0)
 	if err != nil {
 		fail(w, r, err)
 		return
 	}
-
 	for i, item := range result.Items {
-		// The page and the total of a store that does not keep tenants apart count records of
-		// others, so leaving those out would still not be the answer.
-		if !s.inTenant(entity, item, actor.TenantID) {
-			fail(w, r, errOtherTenant)
-			return
-		}
 		result.Items[i] = s.engine.EncodeRecord(entity, item)
 	}
 	writeJSON(w, http.StatusOK, result)
+}
+
+// pageSize is how many records a list answers with, and how many it asks a store for at a time.
+const pageSize = 100
+
+// findPage asks the store for the records of the caller's tenant, from the one at offset.
+func (s *Server) findPage(ctx context.Context, entity string, actor *engine.ActorContext, offset int) (*ports.QueryResult[map[string]any], error) {
+	page, err := s.store.Find(ctx, entity, nil, ports.QueryOptions{
+		TenantID: actor.TenantID,
+		Limit:    pageSize,
+		Offset:   offset,
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range page.Items {
+		// The page and the total of a store that does not keep tenants apart count records of
+		// others, so leaving those out would still not be the answer.
+		if !s.inTenant(entity, item, actor.TenantID) {
+			return nil, errOtherTenant
+		}
+	}
+	return page, nil
+}
+
+// findReadable is the first page of the records that the read filter keeps for the caller, and how
+// many it keeps. A store knows nothing of the filter, so this reads all of its pages.
+func (s *Server) findReadable(ctx context.Context, entity string, actor *engine.ActorContext, offset int) (*ports.QueryResult[map[string]any], error) {
+	result := &ports.QueryResult[map[string]any]{Items: []map[string]any{}, Limit: pageSize}
+	for {
+		page, err := s.findPage(ctx, entity, actor, offset)
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range page.Items {
+			if !s.readable(entity, item, actor) {
+				continue
+			}
+			if result.Total++; len(result.Items) < pageSize {
+				result.Items = append(result.Items, item)
+			}
+		}
+		offset += len(page.Items)
+		if len(page.Items) == 0 || offset >= page.Total {
+			return result, nil
+		}
+	}
+}
+
+// readable reports whether the read filter of the entity keeps the record for the caller.
+func (s *Server) readable(entity string, record map[string]any, actor *engine.ActorContext) bool {
+	return s.engine.EvalFilter(s.doc.Entities[entity].ReadFilter, s.engine.DecodeRecord(entity, record), actor)
 }
 
 func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
@@ -118,6 +164,11 @@ func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
 	}
 	record, ok := s.load(w, r, entity, actor)
 	if !ok {
+		return
+	}
+	if !s.readable(entity, record, actor) {
+		writeProblem(w, http.StatusForbidden, "PERMISSION_DENIED", "Permission Denied",
+			fmt.Sprintf("Access to '%s' is denied by its read filter.", entity))
 		return
 	}
 	writeJSON(w, http.StatusOK, s.engine.EncodeRecord(entity, record))
@@ -439,15 +490,14 @@ func (s *Server) authorize(w http.ResponseWriter, entity, operation string, acto
 	return false
 }
 
-// authorizeRead adds the read filter to the read permission: a filter this engine cannot apply
-// refuses the read, because skipping it would return every row (ADR-0040).
+// authorizeRead adds the read filter to the read permission: one that was not compiled refuses the
+// read, because skipping it would return every row (ADR-0040). The records are held to it by readable.
 func (s *Server) authorizeRead(w http.ResponseWriter, entity string, actor *engine.ActorContext) bool {
 	if !s.authorize(w, entity, "read", actor) {
 		return false
 	}
-	if s.engine.HasReadFilter(entity) {
-		writeProblem(w, http.StatusNotImplemented, "UNSUPPORTED", "Not Supported By This Engine",
-			fmt.Sprintf("'%s' declares a readFilter, which this engine cannot apply yet", entity))
+	if scope := s.engine.AuthorizeRead(entity, actor); !scope.Allowed {
+		writeProblem(w, http.StatusForbidden, scope.Code, "Permission Denied", scope.Reason)
 		return false
 	}
 	return true

@@ -271,7 +271,9 @@ export class Compiler {
 
     const queries: Record<string, QueryDefinition> = {};
     for (const [queryName, query] of Object.entries(doc.queries ?? {})) {
-      queries[queryName] = this.normalizeQuery(query as QueryDefinition, pointer("queries", queryName));
+      const { from, entity } = query as QueryDefinition;
+      const fields = compiledEntities[from ?? entity ?? ""]?.fields;
+      queries[queryName] = this.normalizeQuery(query as QueryDefinition, pointer("queries", queryName), fields);
     }
 
     const events = doc.events && types.expandEvents(doc.events as Record<string, unknown>);
@@ -352,7 +354,7 @@ export class Compiler {
     return Object.fromEntries(compiled) as Record<string, unknown>;
   }
 
-  private normalizeQuery(query: QueryDefinition, at: string): QueryDefinition {
+  private normalizeQuery(query: QueryDefinition, at: string, fields?: object): QueryDefinition {
     // A `where` written as text is lowered to the tuple form every store evaluates, the same
     // lowering a readFilter gets. Left as a string, the REST evaluator saw no array, skipped
     // the predicate, and answered the query with every row: a filter that failed open.
@@ -361,7 +363,7 @@ export class Compiler {
     let problem: string | undefined;
     if (typeof where === "string") {
       try {
-        lowered = lowerReadFilter(where);
+        lowered = lowerReadFilter(where, fields);
       } catch (err) {
         problem = (err as Error).message;
       }
@@ -388,9 +390,9 @@ export class Compiler {
   }
 
   /** The predicate of a `readFilter`. One that is refused keeps nothing, and fails the compilation. */
-  private lowerFilter(source: string, at: string): unknown {
+  private lowerFilter(source: string, at: string, fields: object | undefined): unknown {
     try {
-      return lowerReadFilter(source);
+      return lowerReadFilter(source, fields);
     } catch (err) {
       this.addError("READ_FILTER_INVALID", (err as Error).message, at, CONDITION_HINT);
       return false;
@@ -426,7 +428,10 @@ export class Compiler {
         // this merge actually produces in several places (`rules[].check`, `invariants[].assert`),
         // and narrowing that gap is a separate piece of work. So the lowered predicate leaves here
         // as the one cast on this path, rather than widening an IR type nobody has audited.
-        entity: { ...entity, readFilter: this.lowerFilter(entity.readFilter, pointer("entities", entityName, "readFilter")) } as EntityDefinition,
+        entity: {
+          ...entity,
+          readFilter: this.lowerFilter(entity.readFilter, pointer("entities", entityName, "readFilter"), entity.fields),
+        } as EntityDefinition,
         origins,
       };
     }
@@ -434,10 +439,7 @@ export class Compiler {
     const mergedFields: Record<string, any> = { ...entity.fields };
     const mergedRules = [...(entity.rules ?? [])];
     const mergedInvariants = [...(entity.invariants ?? [])];
-    let mergedReadFilter: unknown =
-      typeof entity.readFilter === "string"
-        ? this.lowerFilter(entity.readFilter, pointer("entities", entityName, "readFilter"))
-        : undefined;
+    const traitFilters: unknown[] = [];
 
     const mergedPermissions: Record<string, unknown> = { ...entity.permissions };
 
@@ -577,10 +579,18 @@ export class Compiler {
       // discard both. ANDing the tuples also means a trait filter can no longer be defeated by a
       // parenthesis mismatch in the author's source.
       if (trait.readFilter && typeof trait.readFilter === "string") {
-        const lowered = this.lowerFilter(trait.readFilter, pointer("traits", traitName, "readFilter"));
-        mergedReadFilter = mergedReadFilter === undefined ? lowered : ["and", mergedReadFilter, lowered];
+        traitFilters.push(this.lowerFilter(trait.readFilter, pointer("traits", traitName, "readFilter"), mergedFields));
       }
     });
+    // After the traits, since it may read a field of one.
+    const ownFilter =
+      typeof entity.readFilter === "string"
+        ? [this.lowerFilter(entity.readFilter, pointer("entities", entityName, "readFilter"), mergedFields)]
+        : [];
+    const mergedReadFilter = [...ownFilter, ...traitFilters].reduce<unknown>(
+      (merged, filter) => (merged === undefined ? filter : ["and", merged, filter]),
+      undefined
+    );
 
     (entity.exclude ?? []).forEach((member, i) => {
       if (resolved && !offered.has(member)) {

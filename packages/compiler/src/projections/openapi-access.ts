@@ -35,9 +35,12 @@ export function permissionRequirement(entity: KIREntityDefinition, operation: st
   const declared = permissions[operation];
   if (Array.isArray(declared)) return { roles: declared.map(String), conditionalRoles: [] };
   const grants = Object.entries((declared ?? {}) as Record<string, unknown>);
+  // The compiler wrote the conditions of `read` into the read filter (ADR-0072).
+  const conditions = (operation === "read" && entity.readConditions) || {};
+  const conditional = ([role, grant]: [string, unknown]) => typeof grant === "string" || Object.hasOwn(conditions, role);
   return {
-    roles: grants.filter(([, grant]) => grant === true).map(([role]) => role),
-    conditionalRoles: grants.filter(([, grant]) => typeof grant === "string").map(([role]) => role),
+    roles: grants.filter((entry) => entry[1] === true && !conditional(entry)).map(([role]) => role),
+    conditionalRoles: grants.filter(conditional).map(([role]) => role),
   };
 }
 
@@ -50,7 +53,7 @@ export function describeAccess(
   requirements: (RoleRequirement | undefined)[],
   flags: { listing?: boolean; readFilter?: boolean; guard?: boolean } = {}
 ): AccessDescription {
-  // A list has no one record to test a condition against, so a conditional grant cannot list.
+  // A list has no one record to test a condition against. Those that it can apply are in the filter.
   const asked = requirements
     .filter((requirement): requirement is RoleRequirement => requirement !== undefined)
     .map((requirement) => (flags.listing ? { ...requirement, conditionalRoles: [] } : requirement));
@@ -90,7 +93,7 @@ export function accessSentences(access: AccessDescription): string {
     if (conditionalRoles.length > 0) {
       sentences.push(
         `${roles.length > 0 ? "Also" : "Who may call it:"} the roles ${names(conditionalRoles)}, ` +
-        "each only when a condition on the record holds."
+        "each only for the records that a condition allows."
       );
     }
     if (access.alsoRequiresOneOf) {

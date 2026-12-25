@@ -39,14 +39,17 @@ Expressions evaluate under strict non-Turing-complete safety constraints:
 
 ## 4. Conditions on a List
 
-The `readFilter` of an entity or a trait, and the `where` of a query, are evaluated for every record of a
-list, also by a database. They are conditions of a smaller language:
+The `readFilter` of an entity or a trait, the `where` of a query, and the conditions for `read` in
+`permissions` are evaluated for every record of a list, also by a database. They are conditions of a
+smaller language:
 
 - **Values:** a field of the record, a literal, an attribute of the actor (`actor.team`), and `now()`.
 - **Conditions:** `==`, `!=`, `<`, `<=`, `>`, `>=` and `in(value, list)` on two values, `isSet(value)`, a field that
-  is a flag, an attribute of the actor that is `true`, and `!`, `&&`, `||` on conditions.
+  is a flag, an attribute of the actor that is `true`, `contains(actor.roles, value)`, and `!`, `&&`, `||` on
+  conditions.
 
-Anything else is refused when the model is compiled, with `READ_FILTER_INVALID` or `QUERY_WHERE_INVALID`.
+Anything else is refused when the model is compiled, with `READ_FILTER_INVALID` or `QUERY_WHERE_INVALID`. In
+`permissions` it is allowed, and keeps the role from listing ([permissions.md](permissions.md), section 5).
 A missing value is treated as in section 3, with two additions:
 
 - A field compared with `false` is equal to it when it was never set: `archived == false` keeps the records

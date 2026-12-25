@@ -41,6 +41,14 @@ All notable changes to this project are documented here. The format follows
   model, and `verify` does not warn of it.
 - The compiler writes all three out, so no engine changes (ADR-0069). `spec/semantics/permissions.md` specifies access,
   and the documentation has a page about it.
+- **A condition for `read` filters lists.** With `"read": { "clerk": "ownerId == actor.id", "admin": true }` a clerk lists
+  their own records, in every list, named query, stream and MCP tool. Before, the clerk was refused each of them and only
+  read one record at a time. A condition that a list cannot evaluate still works that way, and `verify` says so
+  (`PERMISSION_READ_NOT_LISTED`, ADR-0072).
+- A `readFilter` and the `where` of a query may ask for a role: `contains(actor.roles, 'admin')`.
+- The Go server applies read filters. It refused every read of an entity that has one. A list has the first 100 records
+  that the caller may read, and their number.
+- A conformance suite, `access`: which records an actor may read, list, change and delete.
 - Studio shows who may do what as the model comes out, with included roles, traits and a closed model, and its forms
   have a box for everyone.
 
@@ -59,11 +67,17 @@ All notable changes to this project are documented here. The format follows
   `/transitions/`, and it has no event stream.
 - The unused `BearerAuth` scheme and the `401` answers are gone from the document: no host reads a bearer token.
   `ProblemDetails` lists refused values in `errors`, as the hosts send them, not in `invalidParams`.
+- **A condition for `read` treats a missing value as a list does, for one record too.** `archived == false` lets a role
+  read a record that was never marked, and `team == actor.team` no longer lets someone without a team read a record
+  without one. This holds for conditions that a list can evaluate.
 - The starters that have roles are closed models. In the `commerce` starter a customer creates and places an order, and
   an admin reads the orders, the invoices and the reservations. Everyone could do all of it.
 
 ### Fixed
 
+- **An attribute that the actor does not have equals nothing in a list in the Dart engine too.** `evalFilter` let someone
+  without a team have the records without one from `team == actor.team`. It also treats a flag that was never set as
+  `false`, as the other engines do.
 - Studio tells a transition that everyone may run from one that nobody may, and its form has a box for everyone. Before,
   the form wrote an empty list for a transition without roles.
 - The transition form of Studio keeps what it does not show, such as `do` and `emit`. It removed them.

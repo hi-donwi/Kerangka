@@ -332,13 +332,15 @@ class ReferenceEngine {
     return scope.allowed ? scope.where : null;
   }
 
+  /// Whether a list keeps a record. A condition this engine cannot evaluate keeps none. Give it the
+  /// record as [decodeRecord] reads it, since a decimal on the wire is a text.
   bool evalFilter(
     Object? predicate, [
     Map<String, dynamic>? record,
     Map<String, dynamic>? actor,
   ]) {
     if (predicate == null) return true;
-    final outcome = evalNode(predicate, record, actor);
+    final outcome = evalListCondition(predicate, record, actor);
     return outcome.supported && truthy(outcome.value);
   }
 

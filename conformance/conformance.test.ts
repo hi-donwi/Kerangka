@@ -5,6 +5,7 @@ import * as os from "node:os";
 import { compileExpression, evaluate, withoutDecimals } from "@kerangka/k1";
 import { compile, parseFieldShorthand, CompilerError } from "@kerangka/compiler";
 import { loadEngine } from "@kerangka/engine-ts";
+import { evaluateWhereInMemory, fieldTypeLookup } from "@kerangka/adapter-hono";
 
 /**
  * An engine in another language has no compiler, so the models of the suites are here in compiled
@@ -103,6 +104,26 @@ describe("Kerangka Conformance Test Suite", () => {
               }
               if (tc.expect.effects) {
                 expect(res.effects).toEqual(tc.expect.effects);
+              }
+              break;
+            }
+
+            case "access": {
+              const kir = compile(tc.input.model);
+              const engine = loadEngine(kir);
+              const { entity, operation, records } = tc.input;
+              const actor = tc.input.actor ?? undefined;
+              const ids = (kept: Record<string, unknown>[]) => kept.map(({ id }) => id);
+
+              const scope = operation === "read" ? engine.authorizeRead(entity, actor) : { allowed: true as const, where: null };
+              expect(scope.allowed).toBe(true);
+              const where = scope.allowed ? scope.where ?? undefined : undefined;
+              const kept = evaluateWhereInMemory(records, where, actor, fieldTypeLookup(kir, entity));
+
+              expect(ids(kept.filter((record) => engine.canOperate(entity, operation, actor, record).allowed))).toEqual(tc.expect.records);
+              if (tc.expect.list !== undefined) {
+                const decision = engine.canOperate(entity, operation, actor);
+                expect(decision.allowed ? ids(kept) : decision.code).toEqual(tc.expect.list);
               }
               break;
             }

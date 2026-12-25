@@ -53,6 +53,7 @@ import {
   DEFAULT_MAX_BODY_BYTES,
   evaluateWhereInMemory,
   fieldTypeLookup,
+  listDenial,
   listMatching,
   MemoryIdempotencyStore,
   mergePatchWrite,
@@ -988,9 +989,8 @@ export class KerangkaServer {
 
   /**
    * Writes the refusal and returns false when `actor` may not perform `operation` (ADR-0044).
-   * A grant that depends on the record is decided against `record`; a list has no record to
-   * decide it against without reading rows the actor may not see, so it is refused with the
-   * advice to declare the condition as a readFilter (ADR-0040).
+   * A grant that depends on the record is decided against `record`. A list has none, so it is
+   * refused where the condition is one that a read filter cannot hold (ADR-0072).
    */
   private authorize(
     res: http.ServerResponse,
@@ -1055,11 +1055,8 @@ export class KerangkaServer {
   ): { allowed: true } | { allowed: false; code: string; reason: string } {
     const decision = this.engine.canOperate(entityName, operation, actor, record);
     if (decision.allowed) return { allowed: true };
-    const reason =
-      decision.code === "PERMISSION_NEEDS_RECORD" && options.listing
-        ? `${decision.reason}; a list cannot apply a per-record read condition, so declare it as the entity's readFilter instead`
-        : decision.reason ?? "Permission denied.";
-    return { allowed: false, code: decision.code ?? "PERMISSION_DENIED", reason };
+    const reason = options.listing ? listDenial(decision) : decision.reason;
+    return { allowed: false, code: decision.code ?? "PERMISSION_DENIED", reason: reason ?? "Permission denied." };
   }
 
   /** Whether `actor` may read this one record: its read permission, then its read filter. */

@@ -296,6 +296,8 @@ export interface KIRDocument {
     permissions?: Record<string, unknown>;
     /** The operations that the model opens to every caller. One that nobody declares is as open, and not in here. */
     everyone?: string[];
+    /** The condition under which a role may read a record. `readFilter` applies it, and `permissions.read` has `true`. */
+    readConditions?: Record<string, string>;
     workflow?: {
       field: string;
       states: string[];

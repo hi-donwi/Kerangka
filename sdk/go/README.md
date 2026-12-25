@@ -38,7 +38,7 @@ than skipped, because skipping would grant what the model forbids (ADR-0008, ADR
 | A rule or an invariant outside that subset, or one that reads a computed field this SDK leaves empty | `RULE_UNSUPPORTED` or `INVARIANT_UNSUPPORTED`; the server answers 501 to every write it applies to, and stores nothing |
 | A role-map permission with a condition (`"billing": "status == 'draft'"`) | 501 for that caller from the server. `CanOperate` decides it when it is given the record; roles mapped to `true` and role lists are enforced |
 | An action called `create`, `update` or `delete` | Its roles hold for the routes that write, and in `CanOperate` (ADR-0064). The rest of it is not run: a `when`, and for a create also `run`, `do`, `then` and `emit`, answer 501. `UnsupportedAction` names it |
-| A `readFilter` | Reads of that entity answer 501. `AuthorizeRead` and `EvalFilter` apply it to records you hold |
+| A `readFilter`, and a condition for `read` in a role map | Applied. A list answers with the first 100 records that the caller may read and with their number; the server reads all pages of the store for it. A record outside the filter is 403. `AuthorizeRead` and `EvalFilter` apply it to records you hold |
 | A computed field with an expression it does not compute | Left empty; a value the caller sends for it is ignored |
 
 Run models that need the rest through the reference engine (`kerangka serve`) until it lands.

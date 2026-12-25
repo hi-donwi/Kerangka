@@ -9,6 +9,7 @@ import { embeddedTargetsOf, toJsonSchemaField, valueTypeSchemas } from "./json-s
 import { actionResultSchema, cloudEventSchema } from "./action-result.js";
 import { createInputs } from "./create-inputs.js";
 import { withOperationalRoutes } from "./operational-openapi.js";
+import { writtenFilter } from "../access.js";
 import {
   accessSentences,
   describeAccess,
@@ -352,7 +353,10 @@ export class OpenAPIGenerator {
           { guard: actionOf(name)?.when !== undefined }
         );
       const reads = (listing: boolean) =>
-        describeAccess([permissionRequirement(entity, "read")], { listing, readFilter: entity.readFilter !== undefined });
+        describeAccess([permissionRequirement(entity, "read")], {
+          listing: listing && entity.readConditions === undefined,
+          readFilter: writtenFilter(entity) !== undefined,
+        });
 
       const pathKey = `/api/${entityName.toLowerCase()}`;
       const itemPathKey = `${pathKey}/{id}`;

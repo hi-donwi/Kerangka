@@ -147,6 +147,7 @@ What `verify` says about who may do what (ADR-0044, ADR-0068, ADR-0069). A warni
 | `WORKFLOW_INVALID_ROLE` | error | A transition names a role that `roles` does not list |
 | `PERMISSION_OPERATION_OPEN` | warning | A model with roles leaves an operation, an action or a transition open to every caller |
 | `PERMISSION_ROLE_CAN_DO_NOTHING` | warning | A role in `roles` that nothing names |
+| `PERMISSION_READ_NOT_LISTED` | warning | A condition for `read` is one that a list cannot evaluate, so the roles that have a condition cannot list |
 | `PERMISSION_INCLUDED_ROLE_MISSED` | warning | A condition asks `actor.roles` for a role that another one includes, and does not name the other |
 
 ### 3.6 Expressions
