@@ -25,6 +25,7 @@ import {
   ROOT_KEYS,
   ENTITY_KEYS,
   FIELD_KEYS,
+  TRAIT_FIELD_KEYS,
   WORKFLOW_KEYS,
   TRANSITION_KEYS,
   ACTION_KEYS,
@@ -83,9 +84,10 @@ describe("the model meta-schema", () => {
 
     it("knows every key FieldDefinition declares", () => {
       const declared = interfaceKeys("FieldDefinition");
-      const known = FIELD_KEYS as readonly string[];
+      // The field of a trait may declare every key, and any other field some of them.
+      const known = TRAIT_FIELD_KEYS as readonly string[];
       const missing = declared.filter((key) => !known.includes(key));
-      expect(missing, `FIELD_KEYS is missing: ${missing.join(", ")}`).toEqual([]);
+      expect(missing, `TRAIT_FIELD_KEYS is missing: ${missing.join(", ")}`).toEqual([]);
     });
 
     it("knows every key WorkflowDefinition declares", () => {

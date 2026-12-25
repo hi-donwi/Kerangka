@@ -78,6 +78,10 @@ export interface FieldDefinition {
   compute?: ExprNode | string;
   description?: string;
   renamedFrom?: string;
+  /** A field of a trait that only the server sets (ADR-0056). */
+  system?: boolean;
+  /** One that also never changes. */
+  immutable?: boolean;
 }
 
 /**

@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Security
 
+- **A `system` field of a trait stays one when its type has a name.** With a type of `types`, such as
+  `{ "type": "Mail!", "system": true }`, the compiler dropped `system` and `immutable`, and a caller could set the
+  field. The fields of the standard traits have built-in types and were not affected.
 - **An action called `create`, `update` or `delete` asks `permissions` by whichever way it is run.** Run by its name,
   over a route, a tool, a policy or a job, it asked only for its own `roles`, so a caller that `permissions` refused
   could still create, change or delete through it: the TypeScript and Rust engines, up to 0.9.0 (ADR-0064). Such a
