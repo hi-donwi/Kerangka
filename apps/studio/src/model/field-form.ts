@@ -1,11 +1,12 @@
+import { normalizeField } from "../../../../packages/compiler/src/shorthand.js";
 import type { FieldDefinition } from "../../../../packages/compiler/src/types.js";
 
 /**
  * The column editor's form, and the field definition it writes.
  *
  * A plain column is written in the shorthand the reference models use ("string!"); a
- * column with constraints is written in the object form. Keys the form does not manage,
- * such as a computed expression or a rename marker, are carried over untouched.
+ * column with constraints is written in the object form. What the form does not show, such as
+ * a rename marker or the length of a text, is carried over untouched.
  */
 
 export const FIELD_TYPES = [
@@ -27,7 +28,9 @@ export const FIELD_TYPES = [
 ] as const;
 
 const NUMERIC = new Set(["int", "integer", "decimal", "float"]);
-const KEPT = ["compute", "renamedFrom", "precision", "scale", "element"] as const;
+const SHOWN = new Set(["type", "required", "unique", "default", "values", "target", "description"]);
+/** What only means something for the type it was written for. */
+const OF_THE_TYPE = new Set(["precision", "scale", "element", "min", "max"]);
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const RESERVED = new Set(["__proto__", "constructor", "prototype"]);
 
@@ -128,8 +131,17 @@ export function definitionFromForm(form: FieldForm, previous: string | Record<st
     }
   }
   if (form.description.trim()) value.description = form.description.trim();
-  if (previous && typeof previous === "object") {
-    for (const key of KEPT) if (previous[key] !== undefined && value[key] === undefined) value[key] = previous[key];
+  if (previous) {
+    const before = normalizeField(previous as string | FieldDefinition);
+    const kept = Object.entries(before).filter(([key, item]) => {
+      if (item === undefined || SHOWN.has(key)) return false;
+      if ((key === "min" || key === "max") && isNumericType(type)) return false;
+      return !OF_THE_TYPE.has(key) || before.type === type;
+    });
+    Object.assign(value, Object.fromEntries(kept));
+    // The form shows a value such as a list or an object as text, which is not how it is written.
+    const written = before.default;
+    if (typeof written === "object" && written !== null && before.type === type && String(written) === form.defaultValue) value.default = written;
   }
   const plain = Object.keys(value).every((key) => key === "type" || key === "required");
   if (plain && !(previous && typeof previous === "object")) return { ok: true, definition: `${type}${form.required ? "!" : ""}` };

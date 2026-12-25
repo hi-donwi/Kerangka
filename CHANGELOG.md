@@ -107,6 +107,8 @@ All notable changes to this project are documented here. The format follows
 - Studio tells a transition that everyone may run from one that nobody may, and its form has a box for everyone. Before,
   the form wrote an empty list for a transition without roles.
 - The transition form of Studio keeps what it does not show, such as `do` and `emit`. It removed them.
+- The column form of Studio keeps what it does not show. Saving a column removed the precision of a `decimal(12,2)`, the
+  shortest and longest length of a text, and the marks of a trait field.
 - The permission form of Studio writes "always" as `true`. It wrote the condition `"true"`, which a list cannot apply, so
   that role could not list the records.
 - A list filter on a number or a boolean, such as `?qty=3` or `?urgent=true`, found nothing with the default store: the
