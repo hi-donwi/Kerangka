@@ -5,6 +5,7 @@
  * License: Apache-2.0
  */
 
+import { ACCESS_OPERATIONS, accessMatrix, conditionMeaning, operationAccess, type AccessCell } from "../access-matrix.js";
 import { normalizeField } from "../shorthand.js";
 import { KIRDocument, ActionDefinition, EntityDefinition, FieldDefinition } from "../types.js";
 
@@ -213,6 +214,8 @@ export class ModelDiffer {
     // 6. Actions are the last published contract: what a client is allowed to do,
     // with which input, and what happens when it does.
     ModelDiffer.diffActions(oldKir, newKir, changes);
+
+    ModelDiffer.diffPermissions(oldKir, newKir, changes);
 
     const breakingCount = changes.filter(c => c.classification === "breaking").length;
     const additiveCount = changes.filter(c => c.classification === "additive").length;
@@ -431,6 +434,42 @@ export class ModelDiffer {
   }
 
   /**
+   * Who may create, read, update and delete, compared by what each caller is answered and not by the
+   * text of `permissions`: included roles, a closed model and `everyone` change it too. A caller who
+   * gets less breaks; one who gets more is named, since a reviewer has to see it.
+   */
+  private static diffPermissions(oldKir: KIRDocument, newKir: KIRDocument, changes: ModelChange[]): void {
+    const callers = [null, ...new Set([...(oldKir.roles ?? []), ...(newKir.roles ?? []), ...namedRoles(oldKir), ...namedRoles(newKir)])];
+    for (const [entityName, oldEntity] of Object.entries(oldKir.entities ?? {})) {
+      const newEntity = newKir.entities?.[entityName];
+      if (!newEntity || oldEntity.embedded || newEntity.embedded) continue;
+
+      for (const operation of ACCESS_OPERATIONS) {
+        const what = `'${operation}' on '${entityName}'`;
+        /** The callers of each message, so that one change is said once. */
+        const found = new Map<string, { classification: ChangeClassification; callers: (string | null)[] }>();
+        for (const role of callers) {
+          const change = accessChange(operationAccess(oldEntity, operation, role), operationAccess(newEntity, operation, role), what);
+          if (!change) continue;
+          const entry = found.get(change.message) ?? { classification: change.classification, callers: [] };
+          entry.callers.push(role);
+          found.set(change.message, entry);
+        }
+        for (const [message, { classification, callers: who }] of found) {
+          changes.push({
+            classification,
+            path: `entities.${entityName}.permissions.${operation}`,
+            message: `${callerList(who)} ${message}`,
+            ...(classification === "breaking" ? { hint: "Widen the access first, move the callers, then narrow." } : {}),
+            before: oldEntity.permissions?.[operation],
+            after: newEntity.permissions?.[operation]
+          });
+        }
+      }
+    }
+  }
+
+  /**
    * Who may run an action or a transition. Narrowing that is the change that breaks a client
    * silently: the call still compiles and returns a denial. Without `roles` everyone may run it,
    * and with an empty list nobody.
@@ -581,6 +620,42 @@ export class ModelDiffer {
       });
     }
   }
+}
+
+type Answer = Omit<AccessCell, "role">;
+
+/** What changed for one caller, or nothing where the two answers mean the same. */
+function accessChange(
+  before: Answer,
+  after: Answer,
+  what: string
+): { classification: ChangeClassification; message: string } | undefined {
+  const same = before.answer === after.answer && conditionMeaning(before.condition ?? "") === conditionMeaning(after.condition ?? "");
+  if (same) return undefined;
+  if (after.answer === "allowed") return { classification: "compatible", message: `gained access to ${what}.` };
+  if (after.answer === "denied") return { classification: "breaking", message: `lost access to ${what}.` };
+  if (before.answer === "denied") {
+    return { classification: "compatible", message: `gained access to ${what}, under the condition ${after.condition}.` };
+  }
+  return {
+    classification: "breaking",
+    message:
+      before.answer === "allowed"
+        ? `may now do ${what} only under the condition ${after.condition}.`
+        : `may now do ${what} under another condition: ${after.condition}, was ${before.condition}.`
+  };
+}
+
+function callerList(callers: (string | null)[]): string {
+  const roles = callers.filter((role): role is string => role !== null).map((role) => `'${role}'`);
+  const names = roles.length > 0 ? [`${roles.length === 1 ? "Role" : "Roles"} ${roles.join(", ")}`] : [];
+  if (callers.includes(null)) names.push(roles.length > 0 ? "callers without a role" : "Callers without a role");
+  return names.join(" and ");
+}
+
+/** The roles that permissions name, declared or not. */
+function namedRoles(kir: KIRDocument): string[] {
+  return accessMatrix(kir).callers.filter((role): role is string => role !== null);
 }
 
 /** An action's input fields are stored as written, so normalise them before comparing. */

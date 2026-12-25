@@ -6,7 +6,7 @@ description: Say who may read, change, and run what, with roles, conditions, and
 A model says who may do what. The engine decides it for every request, whichever server or language runs
 the model.
 
-Role maps, `"everyone"`, closed models, and lists under a condition need version 0.10.0.
+Role maps, `"everyone"`, closed models, lists under a condition, and `kerangka access` need version 0.10.0.
 
 ## Roles
 
@@ -130,6 +130,47 @@ signed-in user one role, and let the others include it:
 ```json
 "roles": { "member": {}, "clerk": { "includes": ["member"] }, "manager": { "includes": ["clerk"] } }
 ```
+
+## See who may do what
+
+`kerangka access` writes the model out as each caller meets it: every role, and a caller without one,
+against every operation, action, and transition.
+
+```sh
+npx kerangka access examples/invoicing.kerangka.json --entity Invoice
+```
+
+```text
+Access: invoicing
+Open model: what it says nothing about is open to every caller.
+
+Invoice
+  create           allowed  admin, billing
+                   denied   no role, viewer
+  read             allowed  admin, billing, viewer
+                   denied   no role
+  update           allowed  admin
+                   if       billing: status == 'draft'
+                   denied   no role, viewer
+  delete           allowed  admin
+                   denied   no role, billing, viewer
+  transition send  allowed  billing
+                   denied   no role, admin, viewer
+                   note     a guard must hold too
+  transition pay   allowed  billing
+                   denied   no role, admin, viewer
+  transition void  allowed  admin
+                   denied   no role, billing, viewer
+```
+
+Conditions are shown as written and not evaluated. A note says where a guard, a read filter, or the tenant
+narrows an answer further. `--role` keeps one role (`none` is a caller without one), `--format markdown`
+makes tables, and `--format json` the same data for a program. The order is that of the model, so the file
+can be committed and reviewed.
+
+`kerangka diff` compares two versions in the same way. A caller who loses access, or has it only under a
+condition now, is a breaking change. One who gains access is named. A change of words that means the same is
+none.
 
 ## Who the caller is
 

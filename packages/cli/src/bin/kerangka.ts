@@ -26,6 +26,7 @@ import { codegenCommand } from "../commands/codegen.js";
 import { diffCommand } from "../commands/diff.js";
 import { composeCommand } from "../commands/compose.js";
 import { emitCommand } from "../commands/emit.js";
+import { accessCommand } from "../commands/access.js";
 import { graphCommand } from "../commands/graph.js";
 import { initCommand, listStartersCommand } from "../commands/init.js";
 import { addCommand } from "../commands/add.js";
@@ -77,6 +78,8 @@ COMMANDS:
   codegen <file>          Generate typed models (TypeScript, Java 21, Python, Go, Rust, Dart)
   diff <file1> <file2>    Analyze structural and breaking changes between two model versions
   graph <file>            Draw the architecture / context map as Mermaid
+  access <file>           Show who may do what: each role against each operation, per entity
+                           (--format text|json|markdown, --entity, --role)
   expand <file>           Print entities and views with shorthands, traits, and templates expanded
   stats <file>            Display architectural metrics and complexity analysis
   test <file>             Execute declarative examples against the reference engine
@@ -91,7 +94,10 @@ OPTIONS:
   --check-destructive     Exit with error code if unapproved destructive steps are detected in 'db diff'
   --allow-destructive     Approve the destructive steps listed by 'db diff' (use after review)
   --phase <name>          Restrict 'db diff' to a migration phase (all | expand | contract, default: all)
-  --format <text|json>    Diagnostics format for 'check', 'lint', and 'db diff' (default: text)
+  --format <text|json>    Diagnostics format for 'check', 'lint', and 'db diff' (default: text);
+                          'access' takes markdown too
+  --entity <name>         Narrow 'access' or 'emit json-schema' to one entity
+  --role <name>           Narrow 'access' to one role ('none' is a caller without a role)
   --preset <name>         Lint preset for 'lint' (kerangka:recommended | kerangka:off)
   --topology <name>       Deployment topology for 'lint' and 'graph'
   --direction <TD|LR>     Layout direction for 'graph' (default: TD)
@@ -140,6 +146,8 @@ EXAMPLES:
   kerangka db diff db.sqlite model.json --dialect sqlite --phase expand
   kerangka db diff old.json new.json --allow-destructive -o migrations/002_contract.sql
   kerangka graph examples/commerce
+  kerangka access examples/invoicing.kerangka.json --role billing
+  kerangka access examples/invoicing.kerangka.json --format markdown -o ACCESS.md
   kerangka graph examples/commerce --topology distributed
   kerangka dev examples/invoicing.kerangka.json --port 3000
   kerangka dev examples/invoicing.kerangka.json --studio
@@ -172,6 +180,7 @@ async function main(): Promise<void> {
         audit: { type: "boolean", default: true },
         "check-breaking": { type: "boolean" },
         entity: { type: "string" },
+        role: { type: "string" },
         event: { type: "string" },
         strict: { type: "boolean" },
         id: { type: "string" },
@@ -512,6 +521,14 @@ async function main(): Promise<void> {
         });
         break;
       }
+      case "access":
+        success = accessCommand(file!, {
+          format: values.format,
+          output: values.output,
+          entity: values.entity,
+          role: values.role,
+        });
+        break;
       case "stats":
         success = statsCommand(file!);
         break;

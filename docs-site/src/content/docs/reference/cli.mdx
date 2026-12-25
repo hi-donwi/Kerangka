@@ -16,11 +16,24 @@ artifacts from `.kerangka.json` models.
 | `test <file>` | Execute declarative examples against the reference engine |
 | `run <file> <action>` | Execute one action and print the result (preview only) |
 | `lint <path>` | Report boundaries, naming rules, and complexity budgets |
+| `access <file>` | Who may do what: each role against each operation, per entity |
 | `diff <old> <new>` | Structural and breaking changes between two versions of a model |
 | `decisions export`, `decisions import` | Move decision tables to and from CSV |
 | `expand <file>` | Print the model with shorthands, traits, defs, and templates expanded |
 | `graph <file>` | Draw the context map as Mermaid |
 | `stats <file>` | Architectural metrics and complexity |
+
+### Who may do what
+
+```sh
+npx kerangka access app.kerangka.json                               # text, one block per entity
+npx kerangka access app.kerangka.json --entity Invoice --role clerk # one of each
+npx kerangka access app.kerangka.json --format markdown -o ACCESS.md
+```
+
+`--format` takes `text` (the default), `json`, and `markdown`. `--role none` is a caller without a role. An
+entity or a role that the model does not have ends the command with an error. See
+[Access control](../../concepts/access/) for how to read the answers.
 
 ## Starting and extending a project
 

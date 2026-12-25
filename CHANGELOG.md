@@ -63,6 +63,11 @@ All notable changes to this project are documented here. The format follows
 - Both hosts serve an API reference page at `/docs`, made from `/openapi.json`: who may call each operation, its
   parameters, schemas, examples and problem codes, and a form that sends a real request. It is one page with nothing
   to download, and `apiPage: false` turns it off (ADR-0071).
+- `kerangka access <model>` shows who may do what: each role, and a caller without one, against each operation,
+  action and transition, as text, Markdown or JSON. `accessMatrix` of the compiler gives the same data.
+- `kerangka diff` compares what `permissions` allow to each caller, also through included roles and `"access":
+  "closed"`. A caller who loses access, or has it only under a condition, is a breaking change; one who gains
+  access is named.
 
 ### Changed
 
