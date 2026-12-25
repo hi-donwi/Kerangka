@@ -7,8 +7,10 @@ import {
   SOURCE_COUNT,
   StudioError,
   sourcePath,
+  type AccessDraftOperation,
   type DraftOperation,
   type EntityDraftOperation,
+  type PermissionGrant,
   type JourneyDraftOperation,
   type NavigationEntryInput,
   type UidlDraftOperation,
@@ -26,6 +28,7 @@ import { openProject } from "./project.js";
 import { inspectProject } from "./inspection.js";
 import { applyDraftOperations, changedSources, overlaySources } from "./draft.js";
 import { ENTITY_OPERATIONS } from "./entity-edit.js";
+import { ACCESS_OPERATIONS } from "./access-edit.js";
 import { sourceRevision } from "./revision.js";
 import { saveSources } from "./save.js";
 import { runScenario } from "./scenario.js";
@@ -341,21 +344,81 @@ function parseEntityOperation(entry: Record<string, unknown>): EntityDraftOperat
   const operation = entry.operation;
   if (operation !== "create" && operation !== "read" && operation !== "update" && operation !== "delete")
     throw new StudioError("STUDIO_DRAFT_REQUEST");
-  const grant = entry.grant;
-  if (grant === "everyone") return { op: "setEntityPermission", entity, operation, grant };
-  if (Array.isArray(grant)) {
-    if (grant.length > 32 || !grant.every((role) => boundedString(role, 64))) throw new StudioError("STUDIO_DRAFT_REQUEST");
-    return { op: "setEntityPermission", entity, operation, grant: [...grant] as string[] };
-  }
+  return { op: "setEntityPermission", entity, operation, grant: parseGrant(entry.grant) };
+}
+
+// A grant names at most this many roles, well over what a matrix is read with.
+const GRANT_ROLES = 128;
+
+function parseRoleList(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > GRANT_ROLES || !value.every((role) => boundedString(role, 64)))
+    throw new StudioError("STUDIO_DRAFT_REQUEST");
+  return [...value] as string[];
+}
+
+function parseGrant(grant: unknown): PermissionGrant {
+  if (grant === "everyone") return grant;
+  if (Array.isArray(grant)) return parseRoleList(grant);
   if (typeof grant !== "object" || grant === null) throw new StudioError("STUDIO_DRAFT_REQUEST");
   const conditions = Object.entries(grant as Record<string, unknown>);
-  if (conditions.length > 32) throw new StudioError("STUDIO_DRAFT_REQUEST");
+  if (conditions.length > GRANT_ROLES) throw new StudioError("STUDIO_DRAFT_REQUEST");
   const parsed: Record<string, string> = {};
   for (const [role, condition] of conditions) {
     if (!boundedString(role, 64) || !boundedString(condition, 2048)) throw new StudioError("STUDIO_DRAFT_REQUEST");
     parsed[role] = condition;
   }
-  return { op: "setEntityPermission", entity, operation, grant: parsed };
+  return parsed;
+}
+
+/** Read one role, grant or access mode operation. Only the shape and the bounds are checked here. */
+function parseAccessOperation(entry: Record<string, unknown>): AccessDraftOperation {
+  const text = (value: unknown, limit = 128): string => {
+    if (!boundedString(value, limit)) throw new StudioError("STUDIO_DRAFT_REQUEST");
+    return value;
+  };
+  const operation = (allowed: readonly string[]) => {
+    if (!allowed.includes(entry.operation as string)) throw new StudioError("STUDIO_DRAFT_REQUEST");
+    return entry.operation as "create" | "read" | "update" | "delete";
+  };
+  const description = () => {
+    const value = entry.description;
+    if (typeof value !== "string" || value.length > 512) throw new StudioError("STUDIO_DRAFT_REQUEST");
+    return value;
+  };
+  switch (entry.op) {
+    case "setTraitPermission":
+      return { op: entry.op, trait: text(entry.trait), operation: operation(["create", "read", "update", "delete"]), grant: parseGrant(entry.grant) };
+    case "setFieldPermission": {
+      if ((entry.entity === undefined) === (entry.trait === undefined)) throw new StudioError("STUDIO_DRAFT_REQUEST");
+      const owner = entry.trait === undefined ? { entity: text(entry.entity) } : { trait: text(entry.trait) };
+      return { op: entry.op, ...owner, field: text(entry.field), operation: operation(["create", "read", "update"]), grant: parseGrant(entry.grant) };
+    }
+    case "setRunRoles": {
+      const kind = entry.kind;
+      if (kind !== "action" && kind !== "transition") throw new StudioError("STUDIO_DRAFT_REQUEST");
+      const roles = entry.roles === "everyone" ? entry.roles : parseRoleList(entry.roles);
+      return { op: entry.op, entity: text(entry.entity), kind, name: text(entry.name), roles };
+    }
+    case "addRole":
+      return {
+        op: entry.op,
+        role: text(entry.role, 64),
+        ...(entry.description === undefined ? {} : { description: description() }),
+        ...(entry.includes === undefined ? {} : { includes: parseRoleList(entry.includes) }),
+      };
+    case "setRole":
+      return { op: entry.op, role: text(entry.role, 64), description: description(), includes: parseRoleList(entry.includes) };
+    case "renameRole":
+      return { op: entry.op, role: text(entry.role, 64), to: text(entry.to, 64) };
+    case "deleteRole":
+      if (entry.remove !== undefined && typeof entry.remove !== "boolean") throw new StudioError("STUDIO_DRAFT_REQUEST");
+      return { op: entry.op, role: text(entry.role, 64), ...(entry.remove ? { remove: true } : {}) };
+    case "setAccessMode":
+      if (typeof entry.closed !== "boolean") throw new StudioError("STUDIO_DRAFT_REQUEST");
+      return { op: entry.op, closed: entry.closed };
+    default:
+      throw new StudioError("STUDIO_DRAFT_REQUEST");
+  }
 }
 
 /**
@@ -411,6 +474,10 @@ function parseDraftRequest(raw: string): DraftRequest {
     }
     if (entry.op === "setTransition") {
       operations.push(parseTransition(entry));
+      continue;
+    }
+    if (typeof entry.op === "string" && ACCESS_OPERATIONS.has(entry.op as AccessDraftOperation["op"])) {
+      operations.push(parseAccessOperation(entry));
       continue;
     }
     if (entry.op === "setNavigation") {

@@ -1,6 +1,6 @@
 # Kerangka Studio: Local Inspection and Preview
 
-The host serves the canvas console (Map, Data, API flow, Frontend, and Automations; see the
+The host serves the canvas console (Map, Data, API flow, Frontend, Automations, and Access; see the
 [Studio overview](README.md#the-canvas-console)) over one operator-selected project, with
 sanitized diagnostics and the generated OpenAPI and PostgreSQL output. Launched without
 `--studio-writable` it never writes a source: edits stay drafts in the browser session. It does not
@@ -192,7 +192,7 @@ Unit and host tests cover source confinement/limits, auth/Host/Origin/write reje
 actual launcher and custom prefix, sanitized diagnostics, draft operations and their
 bounds, saves and revision conflicts, and the canvas projections against the compiler's
 real OpenAPI and DDL output. Browser tests cover access denial, the Map, Data, API flow,
-Frontend, and Automations canvases, drafting without writing, the engine test runner,
+Frontend, Automations, and Access canvases, drafting without writing, the engine test runner,
 navigation and page structure edits, save and conflict recovery on a writable host, and
 320px overflow on every canvas. Preview isolation in the browser is covered: opaque
 parent-DOM denial, blocked local-sink fetch, ignored forged messages, preview reload,

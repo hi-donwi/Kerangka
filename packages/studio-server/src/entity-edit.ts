@@ -59,6 +59,20 @@ function inlineJson(value: Record<string, unknown> | unknown[]): string {
   return entries.length ? `{ ${entries.join(", ")} }` : "{}";
 }
 
+/**
+ * Set who may do one operation in the `permissions` of an entity, a trait or a field. Undefined
+ * when `permissions` of the holder is not an object.
+ */
+export function writeGrant(text: string, holder: JsonNode, operation: string, next: PermissionGrant): string | undefined {
+  const permissions = findPath(holder, ["permissions"]);
+  const value = grantValue(next);
+  const grant = typeof value === "string" ? JSON.stringify(value) : inlineJson(value);
+  if (!permissions) return insertEntry(text, holder, "permissions", inlineJson({ [operation]: value }));
+  if (permissions.kind !== "object") return undefined;
+  const existing = findPath(permissions, [operation]);
+  return existing ? setValue(text, existing, grant) : insertEntry(text, permissions, operation, grant);
+}
+
 function containerIndent(text: string, node: JsonNode): string | undefined {
   if (node.kind !== "object" || node.entries.length === 0) return undefined;
   return lineIndent(text, node.entries[0]!.start);
@@ -166,13 +180,6 @@ export function applyEntityOperation(
     return removeArrayItem(text, rules, index);
   }
 
-  const permissions = findPath(entity, ["permissions"]);
-  const value = grantValue(operation.grant);
-  const grant = typeof value === "string" ? JSON.stringify(value) : inlineJson(value);
-  if (!permissions) return insertEntry(text, entity, "permissions", inlineJson({ [operation.operation]: value }));
-  if (permissions.kind !== "object") {
-    return refuse("STUDIO_OPERATION_TARGET", `The access block of '${operation.entity}' is not an object.`, `${entityPath}/permissions`);
-  }
-  const existing = findPath(permissions, [operation.operation]);
-  return existing ? setValue(text, existing, grant) : insertEntry(text, permissions, operation.operation, grant);
+  const written = writeGrant(text, entity, operation.operation, operation.grant);
+  return written ?? refuse("STUDIO_OPERATION_TARGET", `The access block of '${operation.entity}' is not an object.`, `${entityPath}/permissions`);
 }

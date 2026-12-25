@@ -1671,8 +1671,9 @@ textarea {
   color: var(--ink-2);
 }
 
-.form input:not([type="checkbox"]),
-.form select {
+.form input:not([type="checkbox"], [type="radio"]),
+.form select,
+.filter input {
   width: 100%;
   min-width: 0;
   padding: 7px 9px;
@@ -1735,6 +1736,172 @@ textarea {
 .role-row {
   display: grid;
   gap: 4px;
+}
+
+/* Access canvas */
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.matrix-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border-top: 1px solid var(--line);
+}
+
+/* Separate borders, since collapsed ones do not stay with a sticky cell. */
+.matrix {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 13px;
+}
+
+.matrix th,
+.matrix td {
+  padding: 2px 6px;
+  border-bottom: 1px solid var(--line-2);
+  text-align: left;
+  white-space: nowrap;
+  background: var(--surface);
+}
+
+.matrix thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 8px 6px;
+  border-bottom-color: var(--line);
+}
+
+.matrix th:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  border-right: 1px solid var(--line);
+  padding-left: 16px;
+}
+
+.matrix thead th:first-child {
+  z-index: 3;
+}
+
+.matrix tbody th[scope="row"] {
+  font-weight: 400;
+  padding-left: 36px;
+}
+
+.matrix-entity th,
+.matrix-entity td {
+  background: var(--surface-2);
+}
+
+.matrix-entity button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: none;
+  padding: 4px 0;
+  color: var(--ink);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.cell {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 56px;
+  padding: 3px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: none;
+  cursor: pointer;
+}
+
+.cell-yes {
+  color: var(--ink);
+  background: var(--teal-soft);
+}
+
+.cell-if {
+  color: var(--ink);
+  background: var(--orange-soft);
+}
+
+.cell-no {
+  color: var(--muted);
+}
+
+.cell[aria-pressed="true"] {
+  border-color: var(--teal);
+}
+
+.cell-tip {
+  display: none;
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 0;
+  z-index: 4;
+  width: max-content;
+  max-width: 280px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  white-space: normal;
+  text-align: left;
+}
+
+.cell:focus-visible .cell-tip,
+.cell:hover .cell-tip {
+  display: block;
+}
+
+.filter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.filter input {
+  width: 120px;
+}
+
+.choices {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.role-list,
+.usage-list {
+  list-style: none;
+  padding: 0;
+}
+
+.role-list li,
+.usage-list li {
+  display: grid;
+  justify-items: start;
+  gap: 2px;
+  margin-bottom: 8px;
+}
+
+.usage-list code,
+.cell-condition {
+  overflow-wrap: anywhere;
 }
 
 /* Empty states and problems */
@@ -1829,6 +1996,11 @@ textarea {
   .view-api {
     display: flex;
     flex-direction: column;
+  }
+
+  .matrix-scroll {
+    flex: none;
+    max-height: 70vh;
   }
 
   .inspector,

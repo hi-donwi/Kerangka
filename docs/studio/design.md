@@ -24,6 +24,9 @@ accent pairs must meet 4.5:1 for normal text. Icons are inline stroke SVGs with 
 or an accessible name; there are no emoji, icon fonts, or remote images, because the page's
 Content Security Policy loads nothing from another origin.
 
+The Access canvas uses no colour alone: each cell has an icon and the word Yes, No, or If. Its header row and first
+column stay in view, entities fold, and one cell takes the Tab key while the arrow keys move between cells.
+
 ## Layout
 
 At desktop width each canvas fills the space between the top bar and a 360px details panel.

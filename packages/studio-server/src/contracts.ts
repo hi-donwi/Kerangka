@@ -126,6 +126,47 @@ export interface EntityInfo {
   /** The condition of each role that `permissions.read` lets read some of the records (ADR-0072). */
   readConditions?: Record<string, string>;
 }
+/** The answer of one cell: `0` may not, `1` may, and text is the condition under which it may. */
+export type AccessCellInfo = 0 | 1 | string;
+
+/** Where the document says who may do what a row is about. */
+export interface AccessDeclaration {
+  /** `elsewhere` is a template or a package, which Studio does not edit. */
+  origin: "entity" | "trait" | "elsewhere";
+  trait?: string;
+  /** The entities that use the trait. */
+  sharedBy?: string[];
+  /** `permissions` of an entity, a trait or a field, or `roles` of an action or a transition. */
+  of: "permissions" | "roles";
+  /** As the document writes it. */
+  grant?: unknown;
+}
+
+export interface AccessRowInfo {
+  kind: "operation" | "field" | "action" | "transition";
+  /** A field row is named after the field and the operation, such as `salary.read`. */
+  name: string;
+  source: "roles" | "nobody" | "everyone" | "unsaid";
+  notes: Array<"guard" | "read-filter" | "deleted-hidden" | "conditions-cannot-list">;
+  /** One for each caller. */
+  cells: AccessCellInfo[];
+  declared: AccessDeclaration[];
+}
+
+export interface AccessRoleInfo {
+  name: string;
+  description?: string;
+  includes: string[];
+}
+
+/** The access matrix of the compiler (ADR-0079). */
+export interface AccessInfo {
+  /** `null` is a caller with no role. Roles that are named and not declared come last. */
+  callers: Array<string | null>;
+  roles: AccessRoleInfo[];
+  entities: Array<{ name: string; tenantScoped: boolean; rows: AccessRowInfo[] }>;
+}
+
 export interface JourneyInfo {
   id: string;
   name: string;
@@ -152,6 +193,7 @@ export interface Inspection {
   closed?: boolean;
   /** The compiled navigation, normalized: `roles` is absent when every role sees the entry. */
   navigation?: Array<{ view: string; roles?: string[] }>;
+  access?: AccessInfo;
   entities: EntityInfo[];
   screens: ScreenInfo[];
   /**
@@ -284,8 +326,27 @@ export type EntityDraftOperation =
   | { op: "removeEntityRule"; entity: string; rule: string }
   | { op: "setEntityPermission"; entity: string; operation: PermissionOperation; grant: PermissionGrant };
 
+/**
+ * Roles and grants as the Access canvas edits them (ADR-0079). A grant of an entity's
+ * `permissions` is `setEntityPermission`, as on the other canvases.
+ */
+export type AccessDraftOperation =
+  | { op: "setTraitPermission"; trait: string; operation: PermissionOperation; grant: PermissionGrant }
+  /** A field of an entity, or of a trait where `trait` is named. */
+  | { op: "setFieldPermission"; entity?: string; trait?: string; field: string; operation: PermissionOperation; grant: PermissionGrant }
+  /** Only the `roles` of an action or a transition. Nobody may run it with an empty list. */
+  | { op: "setRunRoles"; entity: string; kind: "action" | "transition"; name: string; roles: string[] | "everyone" }
+  | { op: "addRole"; role: string; description?: string; includes?: string[] }
+  /** An empty description or list of includes removes the key. */
+  | { op: "setRole"; role: string; description: string; includes: string[] }
+  | { op: "renameRole"; role: string; to: string }
+  /** Refused while the model names the role, unless `remove` takes those places with it. */
+  | { op: "deleteRole"; role: string; remove?: boolean }
+  | { op: "setAccessMode"; closed: boolean };
+
 export type DraftOperation =
   | EntityDraftOperation
+  | AccessDraftOperation
   | { op: "addEntityField"; entity: string; field: string; definition: FieldDefinitionInput }
   | { op: "setEntityField"; entity: string; field: string; definition: FieldDefinitionInput }
   /** Empty sections and titles remove both keys, so the form shows every field in model order. */

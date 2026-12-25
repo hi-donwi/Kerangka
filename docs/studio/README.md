@@ -1,7 +1,7 @@
 # Kerangka Studio
 
 Status: CP0 accepted on 2026-10-16. The console is now a set of node canvases (Map, Data,
-API flow, Frontend, and Automations) over the same source bundle; see [The Canvas Console](#the-canvas-console)
+API flow, Frontend, Automations, and Access) over the same source bundle; see [The Canvas Console](#the-canvas-console)
 and the [launch guide and verified boundary](read-only.md). P0 design acceptance and local
 tests are not production-readiness or writable/shared-preview approval.
 
@@ -20,10 +20,13 @@ when the file on disk still has the revision the draft started from.
 | API flow | Each generated endpoint as steps (request, find record, access, state check, validate, change, respond) with the refusals each step can return | Access grants, transitions, and entity rules; a test runner sends a synthetic record and actor to the engine |
 | Frontend | How a person moves through the app (ADR-0052): the host's session gate, each role and the screen it lands on, the routes `navigation` gives it, the list that opens each form, and the actions a form offers by state. A route the host will refuse is drawn as a refusal, and a screen no role reaches is marked. Preview mode draws each screen with synthetic records in the isolated frame, as a chosen role sees its navigation | `navigation`: add or remove a list or dashboard, reorder entries, and show an entry to some roles or to every role. Page structure: a list's columns and the form a row opens, a form's sections and their titles; each can return to its default |
 | Automations | What runs without a person (ADR-0053): schedules and timed transitions, the operations they start, the events each operation emits, the policies that react to them, and the connectors it calls. What a policy runs, a listener, or a connector is marked when the model lacks it; a schedule or a timer that runs an operation the model lacks does not compile | None; read-only in this phase, edited in source |
+| Access | The access matrix of the compiler (ADR-0079): each entity's operations, fields with their own permissions, actions, and transitions, for a caller with no role and for each role. A cell says Yes, No, or If, and why | The grant behind a cell, where it is written; roles, their description and includes; rename and delete with the places listed first; open or closed, with the difference shown first |
 
 The draft operations behind those edits are `addEntity`, `addEntityField`, `setEntityField`,
 `removeEntityField`, `setEntityRule`, `removeEntityRule`, `setEntityPermission`,
-`setTransition`, `setNavigation`, `setFormSections`, `setListColumns`, and `setListOpen`. Each one is bounded and validated by the host before it is applied, and
+`setTransition`, `setNavigation`, `setFormSections`, `setListColumns`, `setListOpen`,
+`setTraitPermission`, `setFieldPermission`, `setRunRoles`, `addRole`, `setRole`, `renameRole`, `deleteRole`, and
+`setAccessMode`. Each one is bounded and validated by the host before it is applied, and
 the compiler then checks the result; problems appear in the toolbar, and undo returns to
 the previous draft. Card positions are kept in the [editor layout](editor-layout.md).
 
@@ -52,6 +55,9 @@ Known limits of this phase:
 - The Automations canvas draws the keys the engine runs (`schedules`, transition `after` and
   `timer`, `emit`, `policies`, `extensions` and `call`) and runs none of them. It proposes no
   edit yet, and it does not draw task overdue escalations or decision tables.
+- The Access canvas needs an inspection, which a workspace of contexts does not have yet. It edits JSON sources in a
+  writable session only. A grant from a template or a package, and a condition written as a tree, are shown and not
+  edited. A delete is refused for a role that a condition asks for.
 - The previous workbench (source explorer, page designer, journey and workflow canvases,
   and Context map) was removed. The server keeps its journey contracts, and the preview
   isolation browser tests now run against the Frontend canvas.

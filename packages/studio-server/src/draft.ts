@@ -23,6 +23,7 @@ import {
   type JsonNode,
 } from "./json-edit.js";
 import { journeyInternalErrors, parseJourney } from "./journey.js";
+import { accessOperationLabel, applyAccessOperation, isAccessOperation } from "./access-edit.js";
 import { applyEntityOperation, entityOperationLabel, isEntityOperation } from "./entity-edit.js";
 import { applyNavigation } from "./navigation-edit.js";
 import { applyListLayout } from "./view-edit.js";
@@ -999,6 +1000,15 @@ export function applyDraftOperations(
         sources[snapshot.entry] = { format: "json", text: editedText };
         edited.add(snapshot.entry);
         applied.push(entityOperationLabel(operation));
+      }
+      continue;
+    }
+    if (isAccessOperation(operation)) {
+      const changed = applyAccessOperation(snapshot.entry, sources, operation, diagnostics);
+      if (changed !== undefined) {
+        for (const [path, text] of Object.entries(changed)) sources[path] = { format: "json", text };
+        edited.add(snapshot.entry);
+        applied.push(accessOperationLabel(operation));
       }
       continue;
     }

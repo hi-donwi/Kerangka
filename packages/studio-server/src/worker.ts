@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { buildAccessInfo } from "./access-info.js";
 import { readAutomations } from "./automations.js";
 import { journeyInternalErrors, parseJourney, resolveJourney } from "./journey.js";
 import { count, kib } from "./limits.js";
@@ -408,6 +409,7 @@ function inspect(input: SourceSnapshot): InspectionResult {
         roles: kir.roles ?? [],
         ...(kir.access === "closed" ? { closed: true } : {}),
         navigation: navigationEntries(kir.navigation),
+        access: buildAccessInfo(kir, raw),
         synthetic,
         screens,
         ...(rolePreview ? { rolePreview } : {}),

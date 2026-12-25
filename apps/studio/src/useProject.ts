@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   DraftOperation,
+  DraftResponse,
   SourceText,
   StudioDiagnostic,
   StudioResponse,
@@ -37,6 +38,8 @@ export interface Project {
   undoLabel?: string;
   redoLabel?: string;
   apply: (label: string, operations: DraftOperation[]) => Promise<boolean>;
+  /** What operations would give on the draft, without adding them to it. */
+  preview: (operations: DraftOperation[]) => Promise<DraftResponse>;
   importBundle: (file: File) => Promise<void>;
   undo: () => void;
   redo: () => void;
@@ -130,6 +133,17 @@ export function useProject(): Project {
       }
     },
     [busy, token],
+  );
+
+  const preview = useCallback(
+    async (operations: DraftOperation[]): Promise<DraftResponse> => {
+      const state = historyRef.current;
+      if (!state) throw new Error("No project is open.");
+      const shown = current(state).response;
+      const draftOnTop = shown.bundle.revision !== state.baseRevision;
+      return submitDraft(token, { expectedRevision: state.baseRevision, operations, ...(draftOnTop ? { sources: shown.bundle.sources } : {}) });
+    },
+    [token],
   );
 
   // An import is one more change on top of the draft: Undo takes it back, and only Save writes it.
@@ -263,6 +277,7 @@ export function useProject(): Project {
     undoLabel: history && canUndo(history) ? history.entries[history.index]!.label : undefined,
     redoLabel: history && canRedo(history) ? history.entries[history.index + 1]!.label : undefined,
     apply,
+    preview,
     importBundle,
     undo: () => setHistory((value) => (value ? undo(value) : value)),
     redo: () => setHistory((value) => (value ? redo(value) : value)),

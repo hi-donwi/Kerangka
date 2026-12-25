@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import markUrl from "./mark.svg";
-import { AlertIcon, ApiIcon, BoltIcon, CloseIcon, DatabaseIcon, ExportIcon, ImportIcon, MapIcon, RedoIcon, SaveIcon, ScreenIcon, UndoIcon } from "./icons";
+import { AlertIcon, ApiIcon, BoltIcon, ShieldIcon, CloseIcon, DatabaseIcon, ExportIcon, ImportIcon, MapIcon, RedoIcon, SaveIcon, ScreenIcon, UndoIcon } from "./icons";
 import { readEndpoints } from "./model/endpoints";
 import { buildErd } from "./model/erd";
 import { readModel } from "./model/source";
@@ -20,6 +20,7 @@ const TABS: Array<{ id: Tab; label: string; icon: typeof MapIcon }> = [
   { id: "api", label: "API flow", icon: ApiIcon },
   { id: "frontend", label: "Frontend", icon: ScreenIcon },
   { id: "automations", label: "Automations", icon: BoltIcon },
+  { id: "access", label: "Access", icon: ShieldIcon },
 ];
 
 // Fetch the first canvas beside the project instead of after it. A failure is shown, with a
@@ -123,13 +124,16 @@ function Studio({ project }: { project: Project }) {
     entry,
     revision: response.bundle.revision,
     sourceText: source?.text ?? "",
+    sources: response.bundle.sources,
     model,
     inspection,
     endpoints,
     erd,
     busy: project.busy,
     canEdit: model.editable,
+    writable: project.writable,
     apply: project.apply,
+    preview: project.preview,
     layout,
     open: (next, target) => {
       setFocus(target);

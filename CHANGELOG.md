@@ -6,8 +6,6 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-The new features here need version 0.11.0.
-
 ### Added
 
 - **A package may declare decision tables**, called by name like those of the model (ADR-0078).
@@ -17,6 +15,9 @@ The new features here need version 0.11.0.
   --ignore-scripts`, and then locks. `--dry-run` shows the command. `--frozen` writes nothing and fails unless
   `kerangka.lock` matches. `pkg lock` still downloads nothing.
 - `pkg list` shows defs, decision tables and policies.
+- Studio has an Access canvas (ADR-0079): the access matrix of the compiler, the grant behind each cell, and roles
+  that can be added, described, renamed everywhere, and deleted with their places listed first. It needs version
+  0.11.0.
 
 ### Changed
 
