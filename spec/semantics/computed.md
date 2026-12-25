@@ -37,9 +37,12 @@ A computed field is declared by providing a `compute` expression on the field de
    - A directed dependency graph of fields is constructed for each entity.
 2. **Topological Evaluation Ordering:**
    - Computed fields are evaluated in topological order, ensuring that any prerequisite computed field (e.g., `subtotal`) is fully evaluated before a downstream computed field (e.g., `taxAmount`, `grandTotal`) reads its value.
+   - The order in which the fields are declared does not matter.
+   - Where a computed field reads another one, the compiled entity lists its computed fields in this order, as `computeOrder`. An engine computes them in that order, and any that the list leaves out after them.
+   - In the second argument of `sum` or `avg` a bare name is a field of the row, and `record.name` is a field of the record.
 3. **Cycle Rejection (`COMPUTED_CYCLE`):**
    - Cycles in computed fields (e.g. `fieldA` depends on `fieldB`, which depends on `fieldA`) represent impossible or non-terminating calculations.
-   - Any dependency cycle causes compilation to fail with error code `COMPUTED_CYCLE`.
+   - Any dependency cycle, a field that reads itself included, causes compilation to fail with error code `COMPUTED_CYCLE`. The message names the fields in the order of the cycle.
 
 ## 4. Pure Functional Semantics
 

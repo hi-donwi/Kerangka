@@ -913,16 +913,17 @@ export class Engine {
     const entity = this.ir.entities?.[entityName];
     if (!entity) return { ...record };
 
-    return this.computeFields(entity.fields ?? {}, this.exactRecord(entityName, record), now, 0);
+    return this.computeFields(entity, this.exactRecord(entityName, record), now, 0);
   }
 
   /** The rows a record holds are computed first, so that its own fields read what they hold now. */
   private computeFields(
-    defs: Record<string, unknown>,
+    owner: { fields?: Record<string, unknown>; computeOrder?: string[] },
     record: Record<string, unknown>,
     now: string | Date | undefined,
     depth: number
   ): Record<string, unknown> {
+    const defs = owner.fields ?? {};
     const result = { ...record };
     if (depth <= MAX_DECODE_DEPTH) {
       for (const [name, def] of Object.entries(defs)) {
@@ -931,10 +932,12 @@ export class Engine {
       }
     }
 
-    for (const [fieldName, fieldDef] of Object.entries(defs)) {
+    // A field that the order leaves out still comes after it, so that no value sent for it stays.
+    const names = Object.keys(defs);
+    for (const fieldName of owner.computeOrder ? new Set([...owner.computeOrder, ...names]) : names) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const f = fieldDef as any;
-      if (f.compute && typeof f.compute === "object") {
+      const f = defs[fieldName] as any;
+      if (f?.compute && typeof f.compute === "object") {
         try {
           const val = evaluate(
             f.compute as ExprNode,
@@ -967,9 +970,9 @@ export class Engine {
     const target = type === "ref" ? (def as { target?: string }).target : type;
     if (!target || !isPlainRecord(value)) return value;
     const entity = this.ir.entities?.[target];
-    if (entity) return entity.embedded ? this.computeFields(entity.fields ?? {}, value, now, depth) : value;
+    if (entity) return entity.embedded ? this.computeFields(entity, value, now, depth) : value;
     const valueType = this.valueTypeOf(def);
-    return valueType ? this.computeFields(valueType.fields, value, now, depth) : value;
+    return valueType ? this.computeFields(valueType, value, now, depth) : value;
   }
 
   /**

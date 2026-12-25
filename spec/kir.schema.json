@@ -188,6 +188,13 @@
           "type": "object",
           "additionalProperties": { "$ref": "#/$defs/field" }
         },
+        "computeOrder": {
+          "type": "array",
+          "items": { "type": "string" },
+          "minItems": 1,
+          "uniqueItems": true,
+          "description": "The computed fields in the order to compute them, each after those that it reads. It is there when a computed field reads another one. Without it, any order does."
+        },
         "indexes": {
           "type": "array",
           "description": "Indexes of the entity's table, each over its fields in the order given.",

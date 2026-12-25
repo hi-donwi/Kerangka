@@ -255,6 +255,8 @@ export interface KIRDocument {
     key: string;
     embedded: boolean;
     fields: Record<string, FieldDefinition>;
+    /** The computed fields, each after those that it reads. Only where one reads another. */
+    computeOrder?: string[];
     indexes?: IndexDefinition[];
     /**
      * The read predicate, already lowered to the engine's tuple AST.

@@ -72,6 +72,8 @@ All notable changes to this project are documented here. The format follows
   its rows, so a record that was accepted before may be refused. An action or a transition asks the rules of the rows in
   a field that it changes, and the invariants of every row. Go, Python and Dart do this as far as each of them evaluates
   rules.
+- **Computed fields that read each other in a circle are refused** when the model is compiled, and so is one that reads
+  itself (`COMPUTED_CYCLE`). Such a field was always empty, or came from a value that a caller had sent.
 
 ### Fixed
 
@@ -92,6 +94,9 @@ All notable changes to this project are documented here. The format follows
 - A computed field of an embedded row was never computed, so the value that a caller sent was kept and totals read it. It
   is now computed in the row before the record reads it. Go, Python and Dart compute only the kinds of compute that they
   compute on a record.
+- **A computed field may read one that is declared after it.** It was computed first, so it was empty in a new record, and
+  in a change it came from the value that was stored or sent. The compiled model now says the order, in `computeOrder`,
+  and the TypeScript and the Rust engine follow it. Compile your models again.
 
 ## [0.8.1] - 2026-12-25
 

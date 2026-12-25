@@ -10,6 +10,7 @@ import { compileExpression, ExprNode } from "@kerangka/k1";
 import { parse as parseYaml } from "yaml";
 import { offsetToPosition, pointer, SourceLocator, suggestion } from "./diagnostics.js";
 import { declaredDefs, nameDefs, resolveDefs } from "./defs.js";
+import { computeOrder } from "./computed.js";
 import { validateModelStructure, validateTraitStructure } from "./meta-schema.js";
 import { KerangkaLockfile, LOCKFILE_NAME, PackageResolver, readLockfile, verifyLockfile } from "./packages/index.js";
 import { normalizeField } from "./shorthand.js";
@@ -640,6 +641,17 @@ export class Compiler {
       compiledFields[fieldName] = normalized;
     }
 
+    const { order, cycle } = computeOrder(compiledFields);
+    if (cycle) {
+      const [first = ""] = cycle;
+      this.addError(
+        "COMPUTED_CYCLE",
+        `The computed field '${first}' of ${entityName} reads itself: ${cycle.join(" -> ")}.`,
+        `${origins.fields[first] ?? pointer("entities", entityName, "fields", first)}/compute`,
+        "A computed field may read another one, as long as that one does not read it in turn."
+      );
+    }
+
     const key = entity.key ?? (compiledFields.id ? "id" : (uniqueCandidate ?? "id"));
 
     // Compile rules
@@ -788,6 +800,7 @@ export class Compiler {
       key,
       embedded,
       fields: compiledFields,
+      ...(order ? { computeOrder: order } : {}),
       ...(entity.indexes?.length
         ? { indexes: entity.indexes.map((index) => ({ fields: [index].flat().map(parseOrderBy) })) }
         : {}),
