@@ -2,6 +2,7 @@ import { normalizeField } from "../../../../packages/compiler/src/shorthand.js";
 import type { FieldDefinition } from "../../../../packages/compiler/src/types.js";
 import { navigationEntries, type NavigationEntry } from "../../../../packages/compiler/src/navigation.js";
 import type {
+  EntityInfo,
   Inspection,
   PermissionGrant,
   PermissionOperation,
@@ -42,10 +43,15 @@ export interface ModelTransition {
   name: string;
   from: string[];
   to: string;
-  /** Absent where everyone may run it. An empty list means nobody may. */
-  roles?: string[];
+  /** The roles as the source has them. Absent where it says nothing. */
+  roles?: Runners;
+  /** Who may run it, which is more than `roles` where a role includes others. */
+  runners: Runners;
   when?: string;
 }
+
+/** Who may run an action or a transition. Nobody may with an empty list. */
+export type Runners = string[] | "everyone";
 
 export interface ModelWorkflow {
   field?: string;
@@ -60,7 +66,10 @@ export interface ModelEntity {
   key?: string;
   fields: ModelField[];
   rules: ModelRule[];
+  /** The grants as the source has them. */
   permissions: Partial<Record<PermissionOperation, PermissionGrant>>;
+  /** Who may do what, as the compiler reads the whole model. Absent where nothing says so, and everyone may. */
+  access: Partial<Record<PermissionOperation, PermissionGrant>>;
   workflow?: ModelWorkflow;
   actions: string[];
   /** The roles of an action declared as `create`, which every create asks for (ADR-0064). Absent where it names none. */
@@ -84,6 +93,8 @@ export interface Model {
   /** True when the canvases may propose edits to the entry source. */
   editable: boolean;
   roles: string[];
+  /** Nobody may do what the model says nothing about. */
+  closed: boolean;
   entities: ModelEntity[];
   views: ModelView[];
   /** The navigation entries in order (ADR-0052). Empty when the model declares none. */
@@ -117,6 +128,7 @@ function readField(name: string, raw: unknown): ModelField {
 }
 
 function readGrant(value: unknown): PermissionGrant | undefined {
+  if (value === "everyone") return value;
   if (Array.isArray(value)) return strings(value);
   if (!isRecord(value)) return undefined;
   const grant: Record<string, string> = {};
@@ -124,7 +136,22 @@ function readGrant(value: unknown): PermissionGrant | undefined {
   return grant;
 }
 
-function readWorkflow(value: unknown): ModelWorkflow | undefined {
+/** The grants that hold: those of the compiled model, or without one those of the source. */
+function readAccess(permissions: unknown, everyone: unknown, closed: boolean): ModelEntity["access"] {
+  const access: ModelEntity["access"] = {};
+  for (const operation of PERMISSION_OPERATIONS) {
+    const open = Array.isArray(everyone) && everyone.includes(operation);
+    const grant = open ? "everyone" : readGrant(isRecord(permissions) ? permissions[operation] : undefined);
+    if (grant) access[operation] = grant;
+    else if (closed) access[operation] = [];
+  }
+  return access;
+}
+
+/** The roles that an action or a transition names, if it names any. */
+const readRoles = (value: unknown): Runners | undefined => (value === "everyone" ? value : stringList(value));
+
+function readWorkflow(value: unknown, closed: boolean, info: EntityInfo | undefined): ModelWorkflow | undefined {
   if (!isRecord(value)) return undefined;
   const transitions = isRecord(value.transitions) ? value.transitions : {};
   return {
@@ -134,18 +161,21 @@ function readWorkflow(value: unknown): ModelWorkflow | undefined {
     terminal: strings(value.terminal ?? value.final),
     transitions: Object.entries(transitions).map(([name, item]) => {
       const transition = isRecord(item) ? item : {};
+      const roles = readRoles(transition.roles);
+      const compiled = info?.operations.find((operation) => operation.kind === "transition" && operation.name === name);
       return {
         name,
         from: strings(transition.from),
         to: typeof transition.to === "string" ? transition.to : "",
-        roles: stringList(transition.roles),
+        roles,
+        runners: compiled ? (compiled.roles ?? "everyone") : (roles ?? (closed ? [] : "everyone")),
         when: text(transition.when),
       };
     }),
   };
 }
 
-function readEntity(name: string, value: unknown): ModelEntity {
+function readEntity(name: string, value: unknown, closed: boolean, info: EntityInfo | undefined): ModelEntity {
   const entity = isRecord(value) ? value : {};
   const fields = isRecord(entity.fields) ? entity.fields : {};
   const permissions: ModelEntity["permissions"] = {};
@@ -168,9 +198,10 @@ function readEntity(name: string, value: unknown): ModelEntity {
       editable: typeof rule.id === "string" && typeof rule.check === "string" && rule.versions === undefined,
     })),
     permissions,
-    workflow: readWorkflow(entity.workflow),
+    access: info ? readAccess(info.permissions, info.everyone, false) : readAccess(entity.permissions, undefined, closed),
+    workflow: readWorkflow(entity.workflow, closed, info),
     actions: isRecord(entity.actions) ? Object.keys(entity.actions) : [],
-    ...createRoles(isRecord(entity.actions) && isRecord(entity.actions.create) ? entity.actions.create.roles : undefined),
+    ...createRoles(info ? createOf(info) : isRecord(entity.actions) && isRecord(entity.actions.create) ? entity.actions.create.roles : undefined),
   };
 }
 
@@ -181,6 +212,8 @@ const createRoles = (value: unknown): Pick<ModelEntity, "createRoles"> => {
   const roles = stringList(value);
   return roles ? { createRoles: roles } : {};
 };
+
+const createOf = (info: EntityInfo) => info.operations.find((item) => item.kind === "action" && item.name === "create")?.roles;
 
 function readViews(value: unknown): ModelView[] {
   if (!isRecord(value)) return [];
@@ -206,10 +239,11 @@ function readViews(value: unknown): ModelView[] {
 }
 
 function fromInspection(inspection: Inspection | null): Model {
-  if (!inspection) return { editable: false, roles: [], entities: [], views: [], navigation: [] };
+  if (!inspection) return { editable: false, roles: [], closed: false, entities: [], views: [], navigation: [] };
   return {
     editable: false,
     roles: inspection.roles,
+    closed: inspection.closed ?? false,
     navigation: navigationEntries(inspection.navigation),
     // A generated screen is labelled with its view name; an authored page has no view.
     views: inspection.screens.map((screen) => ({
@@ -220,7 +254,7 @@ function fromInspection(inspection: Inspection | null): Model {
     entities: inspection.entities.map((entity) => {
       const permissions: ModelEntity["permissions"] = {};
       for (const operation of PERMISSION_OPERATIONS) {
-        const grant = readGrant(entity.permissions?.[operation]);
+        const grant = entity.everyone?.includes(operation) ? "everyone" : readGrant(entity.permissions?.[operation]);
         if (grant) permissions[operation] = grant;
       }
       const transitions = entity.operations.filter((item) => item.kind === "transition");
@@ -235,16 +269,17 @@ function fromInspection(inspection: Inspection | null): Model {
         })),
         rules: [],
         permissions,
+        access: permissions,
         workflow: entity.workflow
           ? {
               states: entity.workflow.states,
               initial: entity.workflow.initial,
               terminal: entity.workflow.terminal,
-              transitions: transitions.map((item) => ({ name: item.name, from: item.from ?? [], to: item.to ?? "", roles: item.roles })),
+              transitions: transitions.map((item) => ({ name: item.name, from: item.from ?? [], to: item.to ?? "", roles: item.roles, runners: item.roles ?? "everyone" })),
             }
           : undefined,
         actions: entity.operations.filter((item) => item.kind === "action").map((item) => item.name),
-        ...createRoles(entity.operations.find((item) => item.kind === "action" && item.name === "create")?.roles),
+        ...createRoles(createOf(entity)),
       };
     }),
   };
@@ -262,10 +297,13 @@ export function readModel(source: SourceText | undefined, inspection: Inspection
   if (!isRecord(document)) return fromInspection(inspection);
   const roles = Array.isArray(document.roles) ? strings(document.roles) : isRecord(document.roles) ? Object.keys(document.roles) : [];
   const entities = isRecord(document.entities) ? document.entities : {};
+  const closed = document.access === "closed";
+  const compiled = new Map(inspection?.entities.map((entity) => [entity.name, entity]));
   return {
     editable: true,
     roles,
-    entities: Object.entries(entities).map(([name, value]) => readEntity(name, value)),
+    closed,
+    entities: Object.entries(entities).map(([name, value]) => readEntity(name, value, closed, compiled.get(name))),
     views: readViews(document.views),
     navigation: navigationEntries(document.navigation),
   };

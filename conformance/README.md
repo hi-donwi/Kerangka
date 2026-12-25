@@ -50,7 +50,7 @@ compiler, of which there is one (ADR-0002).
 | `k1-expressions` | 108 | yes | yes | no | no |
 | `validation-rules` | 81 | yes | yes | no | no |
 | `workflow-transitions` | 32 | yes | yes | partly | partly |
-| `operations` | 53 | yes | yes | no | no |
+| `operations` | 57 | yes | yes | no | no |
 | `decision-tables` | 24 | yes | yes | yes | yes |
 | `decimal-output` | 8 | yes | yes | no | no |
 | `shorthand-expansion` | 40 | yes | compiler | compiler | compiler |

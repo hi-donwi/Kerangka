@@ -102,30 +102,54 @@ type RoleState = Record<string, { allowed: boolean; condition: string }>;
 
 function grantState(roles: string[], grant: PermissionGrant | undefined): RoleState {
   const state: RoleState = {};
-  const all = new Set(roles);
-  if (grant && !Array.isArray(grant)) Object.keys(grant).forEach((role) => all.add(role));
-  if (Array.isArray(grant)) grant.forEach((role) => all.add(role));
-  for (const role of all) {
-    if (Array.isArray(grant)) state[role] = { allowed: grant.includes(role), condition: "" };
-    else if (grant && role in grant) state[role] = { allowed: true, condition: grant[role] === "true" ? "" : (grant[role] ?? "") };
-    else state[role] = { allowed: false, condition: "" };
+  const named = grant === "everyone" ? [] : (grant ?? []);
+  for (const role of new Set([...roles, ...(Array.isArray(named) ? named : Object.keys(named))])) {
+    if (Array.isArray(named)) state[role] = { allowed: named.includes(role), condition: "" };
+    else {
+      const condition = named[role];
+      state[role] = { allowed: condition !== undefined && condition !== "false", condition: condition === "true" || condition === "false" ? "" : (condition ?? "") };
+    }
   }
   return state;
+}
+
+/** Roles that may, though the source does not name them: they include a role that it does. */
+function included(named: PermissionGrant | undefined, compiled: PermissionGrant | undefined): string[] {
+  const names = (grant: PermissionGrant | undefined) => (grant === undefined || grant === "everyone" ? [] : Array.isArray(grant) ? grant : Object.keys(grant));
+  const written = new Set(names(named));
+  return names(compiled).filter((role) => !written.has(role));
+}
+
+function IncludedRoles({ roles }: { roles: string[] }) {
+  if (roles.length === 0) return null;
+  return (
+    <p className="muted">
+      Also allowed, by a role {roles.length === 1 ? "it includes" : "they include"}: {roles.join(", ")}.
+    </p>
+  );
 }
 
 function GrantEditor({ workspace, entity, operation }: { workspace: Workspace; entity: ModelEntity; operation: PermissionOperation }) {
   const grant = entity.permissions[operation];
   const [state, setState] = useState<RoleState>(() => grantState(workspace.model.roles, grant));
-  useEffect(() => setState(grantState(workspace.model.roles, grant)), [grant, workspace.model.roles]);
+  const open = grant === "everyone" || (grant === undefined && !workspace.model.closed);
+  const [everyone, setEveryone] = useState(open);
+  useEffect(() => {
+    setState(grantState(workspace.model.roles, grant));
+    setEveryone(open);
+  }, [grant, open, workspace.model.roles]);
   const roles = Object.keys(state);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     const allowed = roles.filter((role) => state[role]!.allowed);
-    const conditional = allowed.some((role) => state[role]!.condition.trim());
-    const next: PermissionGrant = conditional
-      ? Object.fromEntries(allowed.map((role) => [role, state[role]!.condition.trim() || "true"]))
+    // A role that is denied what it includes stays denied, unless it is ticked.
+    const denied = typeof grant === "object" && !Array.isArray(grant) ? roles.filter((role) => !state[role]!.allowed && grant[role] === "false") : [];
+    const conditional = denied.length > 0 || allowed.some((role) => state[role]!.condition.trim());
+    const named = conditional
+      ? Object.fromEntries([...allowed.map((role) => [role, state[role]!.condition.trim() || "true"]), ...denied.map((role) => [role, "false"])])
       : allowed;
+    const next: PermissionGrant = everyone ? "everyone" : named;
     await workspace.apply(`Set ${operation} access on ${entity.name}`, [
       { op: "setEntityPermission", entity: entity.name, operation, grant: next },
     ]);
@@ -134,18 +158,27 @@ function GrantEditor({ workspace, entity, operation }: { workspace: Workspace; e
   return (
     <form className="form section" aria-label={`Who may ${operation} ${entity.name}`} onSubmit={submit}>
       <h3>Who may {operation}</h3>
+      <label className="check">
+        <input type="checkbox" checked={everyone} onChange={(event) => setEveryone(event.target.checked)} /> Everyone, with or without a role
+      </label>
+      {grant === undefined ? (
+        <p className="muted">
+          The table does not say who may {operation}. The model is {workspace.model.closed ? "closed, so nobody may" : "open, so everyone may"}.
+        </p>
+      ) : null}
       {roles.length === 0 ? <p className="muted">The model declares no roles yet.</p> : null}
       {roles.map((role) => (
         <div key={role} className="role-row">
           <label>
             <input
               type="checkbox"
-              checked={state[role]!.allowed}
+              disabled={everyone}
+              checked={!everyone && state[role]!.allowed}
               onChange={(event) => setState((current) => ({ ...current, [role]: { ...current[role]!, allowed: event.target.checked } }))}
             />{" "}
             {role}
           </label>
-          {state[role]!.allowed ? (
+          {!everyone && state[role]!.allowed ? (
             <input
               aria-label={`Condition for ${role}`}
               placeholder="Always (or a condition, such as employeeId == actor.id)"
@@ -156,6 +189,7 @@ function GrantEditor({ workspace, entity, operation }: { workspace: Workspace; e
           ) : null}
         </div>
       ))}
+      <IncludedRoles roles={included(grant, entity.access[operation])} />
       <div className="form-actions">
         <button type="submit" className="button primary" disabled={workspace.busy}>
           Apply access
@@ -177,13 +211,14 @@ function TransitionEditor({
   focus: PipelineStep["kind"];
 }) {
   const states = entity.workflow?.states ?? [];
-  const [roles, setRoles] = useState<string[]>(transition.roles ?? []);
-  const [everyone, setEveryone] = useState(transition.roles === undefined);
+  const declared = transition.roles === "everyone" ? [] : (transition.roles ?? []);
+  const [roles, setRoles] = useState<string[]>(declared);
+  const [everyone, setEveryone] = useState(transition.runners === "everyone");
   const [when, setWhen] = useState(transition.when ?? "");
   const [from, setFrom] = useState<string[]>(transition.from);
   const [to, setTo] = useState(transition.to);
   const [error, setError] = useState<string | null>(null);
-  const allRoles = [...new Set([...workspace.model.roles, ...(transition.roles ?? [])])];
+  const allRoles = [...new Set([...workspace.model.roles, ...declared])];
   const toggle = (list: string[], value: string, on: boolean) => (on ? [...new Set([...list, value])] : list.filter((item) => item !== value));
 
   const submit = async (event: FormEvent) => {
@@ -191,6 +226,8 @@ function TransitionEditor({
     if (!from.length) return setError("Pick at least one state the transition starts from.");
     if (!to) return setError("Pick the state the transition leads to.");
     setError(null);
+    // What the source does not say stays unsaid while it still holds.
+    const unsaid = transition.roles === undefined && (workspace.model.closed ? !everyone && roles.length === 0 : everyone);
     await workspace.apply(`Edit transition ${entity.name}.${transition.name}`, [
       {
         op: "setTransition",
@@ -198,7 +235,7 @@ function TransitionEditor({
         transition: transition.name,
         from,
         to,
-        ...(everyone ? {} : { roles }),
+        ...(unsaid ? {} : { roles: everyone ? "everyone" : roles }),
         ...(when.trim() ? { when: when.trim() } : {}),
       },
     ]);
@@ -220,6 +257,7 @@ function TransitionEditor({
           </label>
         ))}
         {!everyone && roles.length === 0 ? <p className="muted">No role is picked, so nobody may run it.</p> : null}
+        <IncludedRoles roles={included(transition.roles, transition.runners)} />
         <label htmlFor="transition-when">Guard</label>
         <input id="transition-when" value={when} placeholder="No guard" spellCheck={false} onChange={(event) => setWhen(event.target.value)} />
       </fieldset>

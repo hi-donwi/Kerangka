@@ -25,6 +25,18 @@ All notable changes to this project are documented here. The format follows
 - It documents `Idempotency-Key`, `If-Match`, `X-Tenant-Id` and the answer headers, named queries, `PATCH`, the field
   filters of a list, and the problem codes of each operation. Requests and answers have an example, made from the types,
   values, defaults and bounds of the fields. What only the server writes is `readOnly`.
+- **A role may include others.** `roles` may be a map, `"manager": { "includes": ["clerk"] }`, and a manager then has
+  each grant of a clerk: in `permissions`, in the `roles` of an action or a transition, and in `navigation`. `verify`
+  warns of a condition that asks `actor.roles` for an included role (`PERMISSION_INCLUDED_ROLE_MISSED`), since including
+  gives the grants and not the name.
+- **`"access": "closed"` closes a model.** Nobody may do what it does not mention: create, read, update or delete a
+  record, or run an action or a transition without `roles`. Without it a model is open, as before.
+- **`"everyone"` says that an operation is meant to be open,** in `permissions` and as `roles`. It works in both kinds of
+  model, and `verify` does not warn of it.
+- The compiler writes all three out, so no engine changes (ADR-0069). `spec/semantics/permissions.md` specifies access,
+  and the documentation has a page about it.
+- Studio shows who may do what as the model comes out, with included roles, traits and a closed model, and its forms
+  have a box for everyone.
 
 ### Changed
 
@@ -41,12 +53,16 @@ All notable changes to this project are documented here. The format follows
   `/transitions/`, and it has no event stream.
 - The unused `BearerAuth` scheme and the `401` answers are gone from the document: no host reads a bearer token.
   `ProblemDetails` lists refused values in `errors`, as the hosts send them, not in `invalidParams`.
+- The starters that have roles are closed models. In the `commerce` starter a customer creates and places an order, and
+  an admin reads the orders, the invoices and the reservations. Everyone could do all of it.
 
 ### Fixed
 
 - Studio tells a transition that everyone may run from one that nobody may, and its form has a box for everyone. Before,
   the form wrote an empty list for a transition without roles.
 - The transition form of Studio keeps what it does not show, such as `do` and `emit`. It removed them.
+- The permission form of Studio writes "always" as `true`. It wrote the condition `"true"`, which a list cannot apply, so
+  that role could not list the records.
 
 ## [0.9.0] - 2026-12-25
 

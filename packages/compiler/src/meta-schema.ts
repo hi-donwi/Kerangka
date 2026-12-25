@@ -31,6 +31,7 @@
  * asserts they agree, which is the only thing keeping them honest.
  */
 
+import { EVERYONE, PERMISSION_OPERATIONS, roleCycle, roleIncludes, roleNames } from "./access.js";
 import { pointer, suggestion } from "./diagnostics.js";
 import type { CompilerDiagnostic } from "./types.js";
 
@@ -48,6 +49,7 @@ export const ROOT_KEYS = [
   "$schema",
   "meta",
   "roles",
+  "access",
   "lint",
   "multitenancy",
   "packages",
@@ -81,7 +83,10 @@ const MAP_KEYS = [
 ] as const;
 
 /** Root keys whose value must be an array. */
-const LIST_KEYS = ["contexts", "roles", "navigation", "examples"] as const;
+const LIST_KEYS = ["contexts", "navigation", "examples"] as const;
+
+/** The keys the definition of a role may have. */
+const ROLE_KEYS = ["description", "includes"] as const;
 
 /** The keys an entity may declare. */
 export const ENTITY_KEYS = [
@@ -117,9 +122,6 @@ export const FIELD_KEYS = [
   "unique",
   "values"
 ] as const;
-
-/** What `permissions` of an entity decides. An action and a transition name their `roles` themselves. */
-export const PERMISSION_OPERATIONS = ["create", "read", "update", "delete"] as const;
 
 /**
  * The keys a trait may declare. A trait adds to an entity, and an entity template is what
@@ -421,11 +423,103 @@ class StructuralValidator {
       }
     }
 
+    if (doc.access !== undefined && doc.access !== "open" && doc.access !== "closed") {
+      this.error(
+        "SCHEMA_INVALID",
+        `'access' must be "open" or "closed", not ${describe(doc.access)}.`,
+        pointer("access"),
+        'Write "access": "closed", and nobody may do what the model says nothing about.'
+      );
+    }
+
+    this.validateRoles(doc.roles);
     this.validateTraits(doc.traits);
     this.validateEntities(doc.entities);
     this.validateViews(doc.views);
-    this.validateNavigation(doc.navigation, doc.views, doc.roles);
+    this.validateNavigation(doc.navigation, doc.views, roleNames(doc.roles));
     return this.diagnostics;
+  }
+
+  /** Check the declared `roles`: a list of names, or a map from a role to what it includes. */
+  private validateRoles(roles: unknown): void {
+    if (roles === undefined) return;
+    if (!Array.isArray(roles) && !isPlainObject(roles)) {
+      this.error(
+        "SCHEMA_INVALID",
+        `'roles' must be an array of names or an object of roles, not ${describe(roles)}.`,
+        pointer("roles"),
+        'Write "roles": [ "clerk", "manager" ], or "roles": { "clerk": {}, "manager": { "includes": [ "clerk" ] } }.'
+      );
+      return;
+    }
+    if (Array.isArray(roles)) this.checkStringList(roles, "roles", pointer("roles"), "role names");
+    const names = roleNames(roles);
+    names.forEach((name, index) => {
+      if (name !== EVERYONE) return;
+      this.error(
+        "ROLE_RESERVED",
+        `No role can be called '${EVERYONE}', which is the word for every caller.`,
+        pointer("roles", Array.isArray(roles) ? index : name),
+        "Give the role another name."
+      );
+    });
+    if (Array.isArray(roles)) return;
+
+    for (const [name, definition] of Object.entries(roles)) {
+      const at = (...rest: (string | number)[]) => pointer("roles", name, ...rest);
+      if (!isPlainObject(definition)) {
+        this.error(
+          "SCHEMA_INVALID",
+          `Role '${name}' must be an object, not ${describe(definition)}.`,
+          at(),
+          `Write "${name}": {}, or "${name}": { "includes": [ "clerk" ] }.`
+        );
+        continue;
+      }
+      this.unknownKeys(definition, ROLE_KEYS, (key) => at(key), "role key");
+      if (definition.description !== undefined && typeof definition.description !== "string") {
+        this.error("SCHEMA_INVALID", `'description' must be a string, not ${describe(definition.description)}.`, at("description"), "Say in a few words who has the role.");
+      }
+      this.checkStringList(definition.includes, "includes", at("includes"), "role names");
+      if (!Array.isArray(definition.includes)) continue;
+      definition.includes.forEach((included, index) => {
+        if (typeof included !== "string" || names.includes(included)) return;
+        this.error(
+          "ROLE_UNKNOWN",
+          `Role '${name}' includes '${included}', which 'roles' does not declare.`,
+          at("includes", index),
+          suggestion(included, names, "roles")
+        );
+      });
+    }
+    const cycle = roleCycle(roleIncludes(roles));
+    if (cycle) {
+      this.error(
+        "ROLE_CYCLE",
+        `The roles ${cycle.map((role) => `'${role}'`).join(" -> ")} include each other.`,
+        pointer("roles", cycle[0]!, "includes"),
+        "Leave out one of them. Roles that may do the same are one role."
+      );
+    }
+  }
+
+  /** Check the `roles` of an action or a transition: a list of names, or the word `everyone`. */
+  private checkRoles(roles: unknown, path: string): void {
+    if (roles === EVERYONE) return;
+    this.checkStringList(roles, "roles", path, "role names");
+    if (Array.isArray(roles)) this.checkNotEveryone(roles, (index) => `${path}/${index}`, "roles");
+  }
+
+  /** `everyone` stands for a whole list. In one, or as a role with a condition, it would be a role that nobody has. */
+  private checkNotEveryone(roles: readonly unknown[], at: (index: number) => string, key: string): void {
+    const index = roles.indexOf(EVERYONE);
+    if (index < 0) return;
+    this.error(
+      "ROLE_RESERVED",
+      `'${EVERYONE}' is every caller, and no role among others.`,
+      at(index),
+      `Write "${key}": "${EVERYONE}". For everyone who is signed in, declare a role that they all have.`
+    );
   }
 
   /** The same layer for the part of a model that a context holds. */
@@ -679,10 +773,9 @@ class StructuralValidator {
    * declared roles that see it. Its filter is presentation, so it takes no condition: a role
    * that may not open the screen is still refused by the entity's permissions.
    */
-  private validateNavigation(navigation: unknown, views: unknown, roles: unknown): void {
+  private validateNavigation(navigation: unknown, views: unknown, declaredRoles: readonly string[]): void {
     if (!Array.isArray(navigation)) return; // already reported by checkList
     const viewIds = isPlainObject(views) ? Object.keys(views) : [];
-    const declaredRoles = Array.isArray(roles) ? roles.filter((role): role is string => typeof role === "string") : [];
     navigation.forEach((entry, index) => {
       const at = pointer("navigation", String(index));
       if (typeof entry === "string") return;
@@ -1050,7 +1143,10 @@ class StructuralValidator {
         continue;
       }
 
+      if (value === EVERYONE) continue;
+
       if (Array.isArray(value)) {
+        this.checkNotEveryone(value, (index) => `${path}/${index}`, operation);
         value.forEach((role, index) => {
           if (typeof role === "string") return;
           this.error(
@@ -1064,6 +1160,7 @@ class StructuralValidator {
       }
 
       if (isPlainObject(value)) {
+        this.checkNotEveryone(Object.keys(value), () => `${path}/${EVERYONE}`, operation);
         for (const [role, condition] of Object.entries(value)) {
           // `true` grants unconditionally, `false` denies explicitly, and a string is a condition
           // decided against the record. A number reads as present and grants nothing.
@@ -1080,7 +1177,7 @@ class StructuralValidator {
 
       this.error(
         "SCHEMA_INVALID",
-        `'${operation}' must be an array of role names or an object of roles, not ${describe(value)}.`,
+        `'${operation}' must be an array of role names, an object of roles, or "${EVERYONE}", not ${describe(value)}.`,
         path,
         `Write "${operation}": [ "admin" ], or "${operation}": { "admin": true }.`
       );
@@ -1111,7 +1208,7 @@ class StructuralValidator {
       const aat = (key: string) => `${at(name)}${key ? `/${key}` : ""}`;
       if (this.templateInstance(action, ACTION_KEYS, aat, "action key")) continue;
       this.unknownKeys(action, ACTION_KEYS, aat, "action key");
-      this.checkStringList(action.roles, "roles", aat("roles"), "role names");
+      this.checkRoles(action.roles, aat("roles"));
       this.checkEmitList(action, aat);
 
       // `input` is a map of parameters in exactly the shape a field map is, so it gets the
@@ -1437,7 +1534,7 @@ class StructuralValidator {
         );
       }
 
-      this.checkStringList(transition.roles, "roles", at(name, "roles"), "role names");
+      this.checkRoles(transition.roles, at(name, "roles"));
 
       // A timed transition: `after` is a duration, and `timer` is a duration or an object
       // naming one. These are honoured by the engine (ADR-0015) and were missing from
@@ -1522,15 +1619,16 @@ export function validateTraitStructure(traits: unknown): Diagnostic[] {
 export function modelSchema(): Record<string, unknown> {
   const mapOfObjects = { type: "object", additionalProperties: { type: "object" } } as const;
   const grant = {
-    description: "The role names, or a map from a role to true, false or a condition on the record.",
+    description: "The role names, a map from a role to true, false or a condition on the record, or everyone.",
     oneOf: [
+      { const: EVERYONE },
       { type: "array", items: { type: "string" } },
       { type: "object", additionalProperties: { type: ["boolean", "string"] } }
     ]
   } as const;
   const permissions = {
     type: "object",
-    description: "Who may do what with a record. An operation that is not here is open to everyone.",
+    description: "Who may do what with a record. Everyone may do what is not here, or nobody if 'access' is closed.",
     properties: Object.fromEntries(PERMISSION_OPERATIONS.map((operation) => [operation, grant])),
     additionalProperties: false
   } as const;
@@ -1558,7 +1656,24 @@ export function modelSchema(): Record<string, unknown> {
         },
         additionalProperties: true
       },
-      roles: { type: "array", items: { type: "string" } },
+      roles: {
+        description: "The role names, or a map from a role to what it is and which roles it includes.",
+        oneOf: [
+          { type: "array", items: { type: "string" } },
+          {
+            type: "object",
+            additionalProperties: {
+              type: "object",
+              properties: { description: { type: "string" }, includes: { type: "array", items: { type: "string" } } },
+              additionalProperties: false
+            }
+          }
+        ]
+      },
+      access: {
+        enum: ["open", "closed"],
+        description: "Who may do what the model says nothing about: everyone (open, the default) or nobody (closed)."
+      },
       multitenancy: {
         type: "object",
         required: ["strategy"],

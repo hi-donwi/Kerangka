@@ -406,6 +406,7 @@ function inspect(input: SourceSnapshot): InspectionResult {
         app: kir.app,
         title: String(kir.meta.title),
         roles: kir.roles ?? [],
+        ...(kir.access === "closed" ? { closed: true } : {}),
         navigation: navigationEntries(kir.navigation),
         synthetic,
         screens,
@@ -449,6 +450,7 @@ function inspect(input: SourceSnapshot): InspectionResult {
             })),
           ],
           permissions: entity.permissions,
+          everyone: entity.everyone,
         })),
         outputs: {
           openapi: JSON.stringify(generateOpenAPI(kir)),

@@ -8,6 +8,9 @@
         "orderId": "string!",
         "status": "enum(draft, issued, paid) = draft"
       },
+      "permissions": {
+        "read": ["admin"]
+      },
       "actions": {
         "create": { "roles": ["system"] }
       }

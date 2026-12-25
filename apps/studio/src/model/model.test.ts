@@ -4,7 +4,7 @@ import type { Inspection, ScreenInfo } from "../../../../packages/studio-server/
 import { groupEndpoints, readEndpoints } from "./endpoints.js";
 import { buildErd } from "./erd.js";
 import { buildPipeline, describeGrant } from "./pipeline.js";
-import { findEntity, readModel } from "./source.js";
+import { findEntity, readModel, type Runners } from "./source.js";
 import { primaryKey, snakeCase, tableColumns, tableStatement } from "./sql.js";
 import { buildSystemMap } from "./system-map.js";
 
@@ -40,6 +40,7 @@ describe("model source", () => {
       from: ["submitted"],
       to: "approved",
       roles: ["manager"],
+      runners: ["manager"],
       when: "employeeId != actor.id",
     });
     expect(model.views).toEqual([
@@ -53,6 +54,48 @@ describe("model source", () => {
       },
     ]);
     expect(model.navigation).toEqual([]);
+  });
+
+  it("reads who may do what from the compiled model, and what to edit from the source", () => {
+    const text = JSON.stringify({
+      roles: { clerk: {}, manager: { includes: ["clerk"] } },
+      access: "closed",
+      entities: {
+        Memo: {
+          fields: { id: "string!" },
+          permissions: { read: "everyone", create: ["clerk"] },
+          workflow: { field: "status", transitions: { send: { from: "a", to: "b", roles: ["clerk"] }, back: { from: "b", to: "a" }, end: { from: "b", to: "c", roles: "everyone" } } },
+        },
+      },
+    });
+    const compiled = {
+      entities: [
+        {
+          name: "Memo",
+          permissions: { create: ["clerk", "manager"], update: [], delete: [] },
+          everyone: ["read"],
+          operations: [
+            { name: "send", kind: "transition", roles: ["clerk", "manager"], guarded: false },
+            { name: "back", kind: "transition", roles: [], guarded: false },
+            { name: "end", kind: "transition", guarded: false },
+          ],
+        },
+      ],
+    } as unknown as Inspection;
+    const read = (inspection: Inspection | null) => {
+      const { closed, roles, entities } = readModel({ format: "json", text }, inspection);
+      const memo = entities[0]!;
+      return { closed, roles, written: memo.permissions, access: memo.access, runners: memo.workflow!.transitions.map((item) => item.runners) };
+    };
+    const written = { read: "everyone", create: ["clerk"] };
+    const head = { closed: true, roles: ["clerk", "manager"], written };
+    expect(read(compiled)).toEqual({
+      ...head,
+      access: { read: "everyone", create: ["clerk", "manager"], update: [], delete: [] },
+      runners: [["clerk", "manager"], [], "everyone"],
+    });
+    // A draft that does not compile shows what its source says.
+    expect(read(null)).toEqual({ ...head, access: { ...written, update: [], delete: [] }, runners: [["clerk"], [], "everyone"] });
   });
 
   it("marks a field it cannot read instead of dropping it", () => {
@@ -150,14 +193,14 @@ describe("request pipeline", () => {
     expect(steps[4]!.detail).toEqual(["status to approved"]);
   });
 
-  it("reads a transition without roles as open to any role, one with none as closed, and one without states as never running", () => {
+  it("reads a transition for everyone as open, one with no role as closed, and one without states as never running", () => {
     const approve = request.workflow!.transitions.find((transition) => transition.name === "approve")!;
-    const stepsFor = (roles?: string[]) => {
-      const entity = { ...request, workflow: { ...request.workflow!, transitions: [{ ...approve, roles, from: [] }] } };
+    const stepsFor = (runners: Runners) => {
+      const entity = { ...request, workflow: { ...request.workflow!, transitions: [{ ...approve, runners, from: [] }] } };
       return buildPipeline(endpoints.find((item) => item.id === "request_approve")!, entity, "request").steps;
     };
-    const steps = stepsFor();
-    expect(steps.find((step) => step.kind === "access")!.detail).toEqual(["Any role", "Guard: employeeId != actor.id"]);
+    const steps = stepsFor("everyone");
+    expect(steps.find((step) => step.kind === "access")!.detail).toEqual(["Everyone", "Guard: employeeId != actor.id"]);
     expect(stepsFor([]).find((step) => step.kind === "access")!.detail).toEqual(["Nobody", "Guard: employeeId != actor.id"]);
     expect(steps.find((step) => step.kind === "validate")!.detail).toEqual(["Never: no starting state is declared"]);
   });
@@ -171,7 +214,9 @@ describe("request pipeline", () => {
   });
 
   it("words a grant the way a reviewer reads it", () => {
-    expect(describeGrant(undefined)).toEqual(["Not declared"]);
+    expect(describeGrant(undefined)).toEqual(["Everyone: not declared"]);
+    expect(describeGrant("everyone")).toEqual(["Everyone"]);
+    expect(describeGrant({ clerk: "ownerId == actor.id", guest: "false" })).toEqual(["clerk if ownerId == actor.id"]);
     expect(describeGrant([])).toEqual(["Nobody"]);
     expect(describeGrant({ manager: "true" })).toEqual(["manager"]);
   });

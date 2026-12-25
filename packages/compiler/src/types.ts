@@ -133,7 +133,8 @@ export interface EmitDeclaration {
 export interface WorkflowTransition {
   from: string | string[];
   to: string;
-  roles?: string[];
+  /** Who may run it: these roles, or every caller. */
+  roles?: string[] | "everyone";
   when?: ExprNode | string;
   then?: unknown[];
   /** Events this transition emits, as names or declarations. */
@@ -161,7 +162,8 @@ export interface WorkflowDefinition {
 }
 
 export interface ActionDefinition {
-  roles?: string[];
+  /** Who may run it: these roles, or every caller. */
+  roles?: string[] | "everyone";
   input?: Record<string, FieldDefinition | string>;
   when?: ExprNode | string;
   run?: Record<string, ExprNode | string | unknown>;
@@ -197,6 +199,12 @@ export interface EntityDefinition {
   actions?: Record<string, ActionDefinition>;
 }
 
+/** What a model says of a role: which others it includes, and so may do what they may (ADR-0069). */
+export interface RoleDefinition {
+  description?: string;
+  includes?: string[];
+}
+
 export interface RawKerangkaDocument {
   kerangka: string;
   app: string;
@@ -207,7 +215,9 @@ export interface RawKerangkaDocument {
     timezone?: string;
     [key: string]: unknown;
   };
-  roles?: string[];
+  roles?: string[] | Record<string, RoleDefinition>;
+  /** Whether everyone or nobody may do what the model says nothing about (ADR-0069). */
+  access?: "open" | "closed";
   multitenancy?: {
     strategy: "discriminator" | "schema" | "database";
     field?: string;
@@ -244,6 +254,10 @@ export interface KIRDocument {
     compilerVersion: string;
   };
   roles?: string[];
+  /** The roles as the model wrote them, where it says more than their names. What they include is written out. */
+  roleDefinitions?: Record<string, RoleDefinition>;
+  /** The model is closed: nobody may do what it says nothing about. That is written out as well. */
+  access?: "closed";
   multitenancy?: {
     strategy: "discriminator" | "schema" | "database";
     field?: string;
@@ -280,6 +294,8 @@ export interface KIRDocument {
     }[];
     invariants?: { id: string; message: string; assert: ExprNode }[];
     permissions?: Record<string, unknown>;
+    /** The operations that the model opens to every caller. One that nobody declares is as open, and not in here. */
+    everyone?: string[];
     workflow?: {
       field: string;
       states: string[];
@@ -289,6 +305,8 @@ export interface KIRDocument {
         from: string | string[];
         to: string;
         roles?: string[];
+        /** The model says that everyone may run it. */
+        everyone?: true;
         when?: ExprNode;
         then?: unknown[];
         after?: string;
@@ -298,6 +316,8 @@ export interface KIRDocument {
     };
     actions?: Record<string, {
       roles?: string[];
+      /** The model says that everyone may run it. */
+      everyone?: true;
       input?: Record<string, FieldDefinition>;
       when?: ExprNode;
       run?: Record<string, ExprNode | unknown>;

@@ -8,7 +8,7 @@
  */
 
 import { pointer, SourceLocator, suggestion } from "../diagnostics.js";
-import { PERMISSION_OPERATIONS } from "../meta-schema.js";
+import { AccessRules, PERMISSION_OPERATIONS, roleNames } from "../access.js";
 import { CompilerDiagnostic, KIRDocument } from "../types.js";
 import { roleGranted, screenRequirement } from "../navigation.js";
 
@@ -303,7 +303,8 @@ function analyzeRows(
 export function verifyWorkflows(
   entities: Record<string, unknown> | undefined,
   appRoles: string[] = [],
-  locator?: SourceLocator
+  locator?: SourceLocator,
+  access?: unknown
 ): CompilerDiagnostic[] {
   const findings: CompilerDiagnostic[] = [];
   if (!entities) return findings;
@@ -348,11 +349,10 @@ export function verifyWorkflows(
           findings.push({
             severity: "error",
             code: "WORKFLOW_UNRUNNABLE_TRANSITION",
-            message: `Transition '${transName}' on '${entityName}' has an empty roles list and cannot be run by anyone.`,
+            ...nobodyRuns(`Transition '${transName}' on '${entityName}'`, access, JSON.stringify(appRoles[0] ?? "admin")),
             path: transPtr,
             line: transPos?.line,
             column: transPos?.column,
-            hint: `Specify at least one authorized role, or remove the empty 'roles' array to allow default authorization.`,
           });
         } else {
           for (const role of transDef.roles) {
@@ -467,17 +467,89 @@ function readsActor(condition: unknown): boolean {
 
 /**
  * The operations of an entity that every caller may do, whatever its roles (ADR-0044): neither
- * the permissions, nor an action of that name (ADR-0064), nor a read filter says who.
+ * the permissions, nor an action of that name (ADR-0064), nor a read filter says who. What the
+ * model gives to `everyone` is said (ADR-0069).
  */
 function openOperations(entity: Record<string, unknown>): string[] {
   const permissions = isRecord(entity.permissions) ? entity.permissions : {};
   const actions = isRecord(entity.actions) ? entity.actions : {};
+  const everyone = Array.isArray(entity.everyone) ? entity.everyone : [];
   return PERMISSION_OPERATIONS.filter((operation) => {
-    if (Object.hasOwn(permissions, operation)) return false;
+    if (Object.hasOwn(permissions, operation) || everyone.includes(operation)) return false;
     if (operation === "read") return !readsActor(entity.readFilter);
     const action = actions[operation];
-    return !(isRecord(action) && Array.isArray(action.roles));
+    return !(isRecord(action) && saysWho(action));
   });
+}
+
+/** Whether an action or a transition says who may run it, even if that is everyone or nobody. */
+function saysWho(operation: Record<string, unknown>): boolean {
+  return Array.isArray(operation.roles) || operation.everyone === true;
+}
+
+/** Why nobody can run `what`, whose list of roles is empty. A closed model has one where it says nothing. */
+function nobodyRuns(what: string, access: unknown, example: string): Pick<CompilerDiagnostic, "message" | "hint"> {
+  return access === "closed"
+    ? {
+        message: `${what} names no role, and the model is closed, so nobody can run it.`,
+        hint: `Name the roles, such as "roles": [${example}]. Write "roles": "everyone" to open it, or ["system"] if only a timer or a policy runs it.`,
+      }
+    : {
+        message: `${what} has an empty list of roles, so nobody can run it.`,
+        hint: `Name the roles, such as "roles": [${example}], or leave 'roles' out to let everyone run it.`,
+      };
+}
+
+/**
+ * Conditions that ask `actor.roles` for a role that another role includes. Whoever has only the
+ * other role does not have this one, because including a role gives its grants and not its name.
+ */
+function verifyIncludedRoles(doc: KIRDocument | Record<string, unknown>, locator?: SourceLocator): CompilerDiagnostic[] {
+  const rules = new AccessRules(doc.roleDefinitions, false);
+  const includers = new Map(
+    roleNames(doc.roleDefinitions)
+      .map((role) => [role, rules.widen([role]).slice(1)] as const)
+      .filter(([, by]) => by.length > 0)
+  );
+  if (includers.size === 0) return [];
+
+  const findings = new Map<string, CompilerDiagnostic>();
+  const report = (role: string, path: string[]) => {
+    const at = pointer(...path);
+    const position = locator?.locate(at);
+    const by = includers.get(role)!;
+    findings.set(`${at} ${role}`, {
+      severity: "warning",
+      code: "PERMISSION_INCLUDED_ROLE_MISSED",
+      message: `A condition asks whether the caller has the role '${role}'. ${listed(by.map((name) => `'${name}'`))} ${by.length > 1 ? "include" : "includes"} it, but a caller with only that role does not have '${role}'.`,
+      path: at,
+      line: position?.line,
+      column: position?.column,
+      hint: `Ask for those roles as well, or name the roles under "permissions" or "roles", where an included role counts.`,
+    });
+  };
+  const isRoles = (node: unknown) =>
+    (isRecord(node) && node.$bind === "actor.roles") || (Array.isArray(node) && node[0] === "actor" && node[1] === "roles");
+  const visit = (node: unknown, path: string[]): void => {
+    if (typeof node === "string") {
+      if (!/\bactor\s*\.\s*roles\b/.test(node)) return;
+      for (const [, , text] of node.matchAll(/(['"])(.*?)\1/g)) if (includers.has(text!)) report(text!, path);
+      return;
+    }
+    if (typeof node !== "object" || node === null) return;
+    const parts = Array.isArray(node) ? node : Array.isArray((node as { args?: unknown }).args) ? (node as { args: unknown[] }).args : [];
+    if (parts.some(isRoles)) {
+      for (const part of parts) {
+        const value = isRecord(part) ? part.literal : part;
+        if (typeof value === "string" && includers.has(value)) report(value, path);
+      }
+    }
+    // The parts of a condition have no place of their own in the document.
+    const condition = Array.isArray(node) ? typeof node[0] === "string" : "$expr" in node;
+    for (const [key, value] of Object.entries(node)) visit(value, condition || key === "args" ? path : [...path, key]);
+  };
+  visit(doc.entities, ["entities"]);
+  return [...findings.values()];
 }
 
 /** The actions and transitions of an entity. `create`, `update` and `delete` are operations. */
@@ -538,11 +610,11 @@ export function verifyPermissions(
         path,
         line: position?.line,
         column: position?.column,
-        hint: `Name the roles under "permissions", such as "${operations[0]}": [${example}]. An empty list closes it.`,
+        hint: `Name the roles under "permissions", such as "${operations[0]}": [${example}]. An empty list closes it, and "everyone" says that it is meant to be open.`,
       });
     }
     for (const [kind, name, declared, path] of runnable(entityName, entity)) {
-      if (declared.roles !== undefined || readsActor(declared.when)) continue;
+      if (saysWho(declared) || readsActor(declared.when)) continue;
       const position = locator?.locate(path);
       open.push({
         severity: "warning",
@@ -551,7 +623,7 @@ export function verifyPermissions(
         path,
         line: position?.line,
         column: position?.column,
-        hint: `Name the roles, such as "roles": [${example}].`,
+        hint: `Name the roles, such as "roles": [${example}], or write "roles": "everyone" if that is meant.`,
       });
     }
 
@@ -567,11 +639,10 @@ export function verifyPermissions(
           findings.push({
             severity: "error",
             code: "PERMISSION_ACTION_NO_ROLE",
-            message: `Action '${entityName}.${actionName}' has an empty roles list and cannot be executed by any actor.`,
+            ...nobodyRuns(`Action '${entityName}.${actionName}'`, doc.access, example),
             path: actionPtr,
             line: actionPos?.line,
             column: actionPos?.column,
-            hint: `Specify at least one authorized role or remove the empty 'roles' array.`,
           });
         } else {
           for (const r of a.roles) {
@@ -1094,9 +1165,10 @@ export function verifyDocument(
   const appRoles: string[] = Array.isArray(doc.roles) ? doc.roles : [];
 
   const findings: CompilerDiagnostic[] = [
-    ...verifyWorkflows(doc.entities as Record<string, unknown>, appRoles, locator),
+    ...verifyWorkflows(doc.entities as Record<string, unknown>, appRoles, locator, doc.access),
     ...verifyDecisionTables(doc.decisions as Record<string, unknown>, locator),
     ...verifyPermissions(doc, locator),
+    ...verifyIncludedRoles(doc, locator),
     ...verifyEvents(doc, locator),
     ...verifyPolicyTargets(doc, locator),
     ...verifyEffectiveDated(doc, locator),

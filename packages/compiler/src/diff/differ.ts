@@ -546,7 +546,8 @@ export class ModelDiffer {
           changes
         );
 
-        ModelDiffer.diffRoles(path, label, oldAction.roles, newAction.roles, declaredRoles, changes);
+        // The IR has no word for everyone in `roles`: there it has no roles.
+        ModelDiffer.diffRoles(path, label, oldAction.roles as string[] | undefined, newAction.roles as string[] | undefined, declaredRoles, changes);
 
         ModelDiffer.diffBehaviour(path, label, oldAction, newAction, changes);
       }

@@ -40,10 +40,40 @@
       "additionalProperties": true
     },
     "roles": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      }
+      "description": "The role names, or a map from a role to what it is and which roles it includes.",
+      "oneOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "description": {
+                "type": "string"
+              },
+              "includes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "access": {
+      "enum": [
+        "open",
+        "closed"
+      ],
+      "description": "Who may do what the model says nothing about: everyone (open, the default) or nobody (closed)."
     },
     "multitenancy": {
       "type": "object",
@@ -120,11 +150,14 @@
           },
           "permissions": {
             "type": "object",
-            "description": "Who may do what with a record. An operation that is not here is open to everyone.",
+            "description": "Who may do what with a record. Everyone may do what is not here, or nobody if 'access' is closed.",
             "properties": {
               "create": {
-                "description": "The role names, or a map from a role to true, false or a condition on the record.",
+                "description": "The role names, a map from a role to true, false or a condition on the record, or everyone.",
                 "oneOf": [
+                  {
+                    "const": "everyone"
+                  },
                   {
                     "type": "array",
                     "items": {
@@ -143,8 +176,11 @@
                 ]
               },
               "read": {
-                "description": "The role names, or a map from a role to true, false or a condition on the record.",
+                "description": "The role names, a map from a role to true, false or a condition on the record, or everyone.",
                 "oneOf": [
+                  {
+                    "const": "everyone"
+                  },
                   {
                     "type": "array",
                     "items": {
@@ -163,8 +199,11 @@
                 ]
               },
               "update": {
-                "description": "The role names, or a map from a role to true, false or a condition on the record.",
+                "description": "The role names, a map from a role to true, false or a condition on the record, or everyone.",
                 "oneOf": [
+                  {
+                    "const": "everyone"
+                  },
                   {
                     "type": "array",
                     "items": {
@@ -183,8 +222,11 @@
                 ]
               },
               "delete": {
-                "description": "The role names, or a map from a role to true, false or a condition on the record.",
+                "description": "The role names, a map from a role to true, false or a condition on the record, or everyone.",
                 "oneOf": [
+                  {
+                    "const": "everyone"
+                  },
                   {
                     "type": "array",
                     "items": {
@@ -290,11 +332,14 @@
           },
           "permissions": {
             "type": "object",
-            "description": "Who may do what with a record. An operation that is not here is open to everyone.",
+            "description": "Who may do what with a record. Everyone may do what is not here, or nobody if 'access' is closed.",
             "properties": {
               "create": {
-                "description": "The role names, or a map from a role to true, false or a condition on the record.",
+                "description": "The role names, a map from a role to true, false or a condition on the record, or everyone.",
                 "oneOf": [
+                  {
+                    "const": "everyone"
+                  },
                   {
                     "type": "array",
                     "items": {
@@ -313,8 +358,11 @@
                 ]
               },
               "read": {
-                "description": "The role names, or a map from a role to true, false or a condition on the record.",
+                "description": "The role names, a map from a role to true, false or a condition on the record, or everyone.",
                 "oneOf": [
+                  {
+                    "const": "everyone"
+                  },
                   {
                     "type": "array",
                     "items": {
@@ -333,8 +381,11 @@
                 ]
               },
               "update": {
-                "description": "The role names, or a map from a role to true, false or a condition on the record.",
+                "description": "The role names, a map from a role to true, false or a condition on the record, or everyone.",
                 "oneOf": [
+                  {
+                    "const": "everyone"
+                  },
                   {
                     "type": "array",
                     "items": {
@@ -353,8 +404,11 @@
                 ]
               },
               "delete": {
-                "description": "The role names, or a map from a role to true, false or a condition on the record.",
+                "description": "The role names, a map from a role to true, false or a condition on the record, or everyone.",
                 "oneOf": [
+                  {
+                    "const": "everyone"
+                  },
                   {
                     "type": "array",
                     "items": {

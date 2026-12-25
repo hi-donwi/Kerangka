@@ -88,7 +88,8 @@ const viewerOf = (role: string) => ({ roles: role === ANY_ROLE ? [] : [role] });
 function rawPermissions(entity: ModelEntity | undefined): Record<string, unknown> | undefined {
   if (!entity) return undefined;
   const raw: Record<string, unknown> = {};
-  for (const [operation, grant] of Object.entries(entity.permissions)) {
+  for (const [operation, grant] of Object.entries(entity.access)) {
+    if (grant === "everyone") continue;
     if (Array.isArray(grant)) {
       raw[operation] = grant;
       continue;

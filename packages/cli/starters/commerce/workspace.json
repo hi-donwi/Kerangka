@@ -3,6 +3,7 @@
   "app": "${app}",
   "meta": { "title": "Modular Commerce Workspace", "timezone": "UTC" },
   "roles": ["customer", "system", "admin"],
+  "access": "closed",
   "contexts": ["orders", "billing", "inventory"],
   "lint": { "extends": ["kerangka:recommended"] },
   "examples": [

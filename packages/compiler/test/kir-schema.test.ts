@@ -16,7 +16,8 @@ const everything = {
   kerangka: "0.1",
   app: "everything",
   meta: { title: "Everything", description: "Each part of a model", version: "1.2.0", timezone: "Asia/Jakarta" },
-  roles: ["admin", "clerk"],
+  roles: { admin: { includes: ["clerk"], description: "Runs the shop" }, clerk: {} },
+  access: "closed",
   multitenancy: { strategy: "discriminator", field: "orgId", header: "X-Org", claim: "org" },
   types: { Money: "decimal(12,2)", Address: { fields: { street: "string!", city: "string" }, rules: ["len(street) > 0"] } },
   traits: { owned: { fields: { ownerId: { type: "string!", system: true, immutable: true } }, readFilter: "ownerId == actor.id" } },
@@ -50,7 +51,7 @@ const everything = {
         },
       ],
       invariants: [{ id: "positive", assert: "total >= 0", message: "Not below zero" }],
-      permissions: { read: ["admin", "clerk"], update: { admin: true, clerk: "status == 'open'" }, delete: [] },
+      permissions: { read: ["admin", "clerk"], update: { admin: true, clerk: "status == 'open'" }, delete: [], create: "everyone" },
       workflow: {
         field: "status",
         states: ["open", "sent", "paid"],
@@ -60,11 +61,12 @@ const everything = {
         transitions: {
           send: { from: "open", to: "sent", roles: ["clerk"], when: "total > 0", then: [{ set: { archived: "false" } }], emit: ["Sent"] },
           pay: { from: ["open", "sent"], to: "paid", timer: { at: "due" }, emit: [{ event: "Paid", data: { code: "code", amount: "total" } }] },
-          expire: { from: "sent", to: "open", after: "P30D" },
+          expire: { from: "sent", to: "open", after: "P30D", roles: "everyone" },
         },
       },
       actions: {
         rename: { roles: ["admin"], input: { name: "string! <= 20" }, when: "status == 'open'", run: { tags: "null" }, emit: ["Sent"], do: [{ set: { archived: "true" } }] },
+        restore: { roles: "everyone", do: [{ set: { archived: "false" } }] },
       },
     },
   },
