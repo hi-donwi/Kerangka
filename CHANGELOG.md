@@ -68,6 +68,10 @@ All notable changes to this project are documented here. The format follows
   one that was read last won.
 - `kerangka.lock` has version 2. A project that has the file is refused until `kerangka pkg lock` writes it again. A
   lockfile that is no valid JSON, or that has no hash for a package, is refused too. Before, it was passed over.
+- **A row is held to the rules of its entity.** The rules and invariants of an embedded entity are now asked of each of
+  its rows, so a record that was accepted before may be refused. An action or a transition asks the rules of the rows in
+  a field that it changes, and the invariants of every row. Go, Python and Dart do this as far as each of them evaluates
+  rules.
 
 ### Fixed
 
@@ -85,6 +89,9 @@ All notable changes to this project are documented here. The format follows
   `order_123e4567-…`, also where the key is a `uuid` or a number, so the first update of the record was refused. In the
   Hono adapter it was a UUID key that had this. A policy or a schedule that creates a record with a `uuid` key made
   nothing. Where the key is a number, a policy or a schedule has to give it, and says so if it does not.
+- A computed field of an embedded row was never computed, so the value that a caller sent was kept and totals read it. It
+  is now computed in the row before the record reads it. Go, Python and Dart compute only the kinds of compute that they
+  compute on a record.
 
 ## [0.8.1] - 2026-12-25
 

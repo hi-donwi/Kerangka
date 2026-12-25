@@ -3295,6 +3295,475 @@
           }
         ]
       }
+    },
+    {
+      "id": "op-computed-row",
+      "description": "A computed field of a row is computed before the record reads it, whatever was sent for it",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Part": {
+              "embedded": true,
+              "fields": {
+                "n": "int!",
+                "twice": {
+                  "type": "int",
+                  "compute": "n * 2"
+                }
+              }
+            },
+            "Line": {
+              "embedded": true,
+              "fields": {
+                "qty": "int!",
+                "price": "int!",
+                "parts": "list(Part)",
+                "sub": {
+                  "type": "int",
+                  "compute": "qty * price"
+                },
+                "doubled": {
+                  "type": "int",
+                  "compute": "sum(parts, twice)"
+                }
+              },
+              "rules": [
+                {
+                  "id": "qty",
+                  "message": "A line needs a quantity",
+                  "field": "qty",
+                  "check": "qty > 0"
+                }
+              ]
+            },
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "lines": "list(Line)",
+                "total": {
+                  "type": "int",
+                  "compute": "sum(lines, sub)"
+                },
+                "parts": {
+                  "type": "int",
+                  "compute": "sum(lines, doubled)"
+                },
+                "note": "string"
+              },
+              "actions": {
+                "touch": {
+                  "do": [
+                    {
+                      "set": {
+                        "note": "'seen'"
+                      }
+                    }
+                  ]
+                },
+                "add": {
+                  "input": {
+                    "qty": "int!"
+                  },
+                  "do": [
+                    {
+                      "append": {
+                        "lines": {
+                          "qty": "input.qty",
+                          "price": 5
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "touch",
+        "now": "2026-03-01T00:00:00.000Z",
+        "record": {
+          "id": "o-1",
+          "lines": [
+            {
+              "qty": 2,
+              "price": 3,
+              "sub": 99
+            },
+            {
+              "qty": 1,
+              "price": 4
+            }
+          ]
+        }
+      },
+      "expect": {
+        "ok": true,
+        "record": {
+          "total": 10,
+          "lines": [
+            {
+              "qty": 2,
+              "price": 3,
+              "sub": 6,
+              "doubled": 0
+            },
+            {
+              "qty": 1,
+              "price": 4,
+              "sub": 4,
+              "doubled": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "op-computed-row-in-a-row",
+      "description": "A computed field of a row inside a row is computed first",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Part": {
+              "embedded": true,
+              "fields": {
+                "n": "int!",
+                "twice": {
+                  "type": "int",
+                  "compute": "n * 2"
+                }
+              }
+            },
+            "Line": {
+              "embedded": true,
+              "fields": {
+                "qty": "int!",
+                "price": "int!",
+                "parts": "list(Part)",
+                "sub": {
+                  "type": "int",
+                  "compute": "qty * price"
+                },
+                "doubled": {
+                  "type": "int",
+                  "compute": "sum(parts, twice)"
+                }
+              },
+              "rules": [
+                {
+                  "id": "qty",
+                  "message": "A line needs a quantity",
+                  "field": "qty",
+                  "check": "qty > 0"
+                }
+              ]
+            },
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "lines": "list(Line)",
+                "total": {
+                  "type": "int",
+                  "compute": "sum(lines, sub)"
+                },
+                "parts": {
+                  "type": "int",
+                  "compute": "sum(lines, doubled)"
+                },
+                "note": "string"
+              },
+              "actions": {
+                "touch": {
+                  "do": [
+                    {
+                      "set": {
+                        "note": "'seen'"
+                      }
+                    }
+                  ]
+                },
+                "add": {
+                  "input": {
+                    "qty": "int!"
+                  },
+                  "do": [
+                    {
+                      "append": {
+                        "lines": {
+                          "qty": "input.qty",
+                          "price": 5
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "touch",
+        "now": "2026-03-01T00:00:00.000Z",
+        "record": {
+          "id": "o-1",
+          "lines": [
+            {
+              "qty": 1,
+              "price": 1,
+              "doubled": 50,
+              "parts": [
+                {
+                  "n": 3,
+                  "twice": 100
+                },
+                {
+                  "n": 4
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "ok": true,
+        "record": {
+          "parts": 14,
+          "lines": [
+            {
+              "qty": 1,
+              "price": 1,
+              "sub": 1,
+              "doubled": 14,
+              "parts": [
+                {
+                  "n": 3,
+                  "twice": 6
+                },
+                {
+                  "n": 4,
+                  "twice": 8
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "op-append-computed-row",
+      "description": "An appended row has its computed fields",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Part": {
+              "embedded": true,
+              "fields": {
+                "n": "int!",
+                "twice": {
+                  "type": "int",
+                  "compute": "n * 2"
+                }
+              }
+            },
+            "Line": {
+              "embedded": true,
+              "fields": {
+                "qty": "int!",
+                "price": "int!",
+                "parts": "list(Part)",
+                "sub": {
+                  "type": "int",
+                  "compute": "qty * price"
+                },
+                "doubled": {
+                  "type": "int",
+                  "compute": "sum(parts, twice)"
+                }
+              },
+              "rules": [
+                {
+                  "id": "qty",
+                  "message": "A line needs a quantity",
+                  "field": "qty",
+                  "check": "qty > 0"
+                }
+              ]
+            },
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "lines": "list(Line)",
+                "total": {
+                  "type": "int",
+                  "compute": "sum(lines, sub)"
+                },
+                "parts": {
+                  "type": "int",
+                  "compute": "sum(lines, doubled)"
+                },
+                "note": "string"
+              },
+              "actions": {
+                "touch": {
+                  "do": [
+                    {
+                      "set": {
+                        "note": "'seen'"
+                      }
+                    }
+                  ]
+                },
+                "add": {
+                  "input": {
+                    "qty": "int!"
+                  },
+                  "do": [
+                    {
+                      "append": {
+                        "lines": {
+                          "qty": "input.qty",
+                          "price": 5
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "add",
+        "now": "2026-03-01T00:00:00.000Z",
+        "record": {
+          "id": "o-1",
+          "lines": []
+        },
+        "input": {
+          "qty": 2
+        }
+      },
+      "expect": {
+        "ok": true,
+        "record": {
+          "total": 10,
+          "lines": [
+            {
+              "qty": 2,
+              "price": 5,
+              "sub": 10,
+              "doubled": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "op-append-bad-row",
+      "description": "A row that breaks a rule of its entity is not appended",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "operations-test",
+          "entities": {
+            "Part": {
+              "embedded": true,
+              "fields": {
+                "n": "int!",
+                "twice": {
+                  "type": "int",
+                  "compute": "n * 2"
+                }
+              }
+            },
+            "Line": {
+              "embedded": true,
+              "fields": {
+                "qty": "int!",
+                "price": "int!",
+                "parts": "list(Part)",
+                "sub": {
+                  "type": "int",
+                  "compute": "qty * price"
+                },
+                "doubled": {
+                  "type": "int",
+                  "compute": "sum(parts, twice)"
+                }
+              },
+              "rules": [
+                {
+                  "id": "qty",
+                  "message": "A line needs a quantity",
+                  "field": "qty",
+                  "check": "qty > 0"
+                }
+              ]
+            },
+            "Order": {
+              "fields": {
+                "id": "string!",
+                "lines": "list(Line)",
+                "total": {
+                  "type": "int",
+                  "compute": "sum(lines, sub)"
+                },
+                "parts": {
+                  "type": "int",
+                  "compute": "sum(lines, doubled)"
+                },
+                "note": "string"
+              },
+              "actions": {
+                "touch": {
+                  "do": [
+                    {
+                      "set": {
+                        "note": "'seen'"
+                      }
+                    }
+                  ]
+                },
+                "add": {
+                  "input": {
+                    "qty": "int!"
+                  },
+                  "do": [
+                    {
+                      "append": {
+                        "lines": {
+                          "qty": "input.qty",
+                          "price": 5
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "entity": "Order",
+        "operation": "add",
+        "now": "2026-03-01T00:00:00.000Z",
+        "record": {
+          "id": "o-1",
+          "lines": []
+        },
+        "input": {
+          "qty": 0
+        }
+      },
+      "expect": {
+        "ok": false,
+        "error": "RULE_FAILED"
+      }
     }
   ]
 }

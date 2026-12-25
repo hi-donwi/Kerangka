@@ -14,7 +14,7 @@ import re
 
 from .decimals import add, exact, held, is_numeric, multiply, plain, read_decimal, written
 from .cells import Cells, Clock, Refused, Unknown, apply, default_of, emitted
-from .value_types import Values, object_type
+from .value_types import Values, named, object_type
 from .eval import eval_list_condition, eval_node, guard_allows, parse_condition, with_known_names, _truthy
 
 DECIMAL_WIRE = re.compile(r"^-?\d+(\.\d+)?$")
@@ -106,7 +106,7 @@ class ReferenceEngine:
     def __init__(self, kir_document: Dict[str, Any]):
         self.doc = kir_document
         self.entities = kir_document.get("entities", {})
-        self.values = Values(kir_document, self._broken_type_checks)
+        self.values = Values(kir_document, self._broken_type_checks, self._broken_row_checks)
 
     def can_operate(
         self,
@@ -550,6 +550,10 @@ class ReferenceEngine:
         result = dict(record)
         clock = self._clock()
 
+        # The rows of a record are computed first, so that its own fields read what they hold now.
+        for field_name, value in record.items():
+            result[field_name] = self._compute_rows(fields.get(field_name), value, 0)
+
         for field_name, raw_def in fields.items():
             field_def = raw_def if isinstance(raw_def, dict) else {}
 
@@ -560,50 +564,73 @@ class ReferenceEngine:
                 except Unknown:
                     pass  # `validate` reports it.
 
-            # Compute
-            compute_expr = field_def.get("compute") if isinstance(field_def, dict) else None
-            if compute_expr:
-                if isinstance(compute_expr, str) and "(" in compute_expr and compute_expr.endswith(")"):
-                    open_idx = compute_expr.index("(")
-                    func_name = compute_expr[:open_idx].strip()
-                    args_str = compute_expr[open_idx + 1 : -1].strip()
-                    arg_names = [p.strip() for p in args_str.split(",") if p.strip()] if args_str else []
-                    input_map = {arg_name: result.get(arg_name) for arg_name in arg_names}
-                    res = self.evaluate_decision(func_name, input_map)
-                    if res.get("matched"):
-                        out_val = res.get("outputs")
-                        if isinstance(out_val, dict) and len(out_val) == 1:
-                            result[field_name] = next(iter(out_val.values()))
-                        else:
-                            result[field_name] = out_val
-
-                elif isinstance(compute_expr, dict):
-                    if compute_expr.get("type") == "call" and compute_expr.get("func") == "sum":
-                        args = compute_expr.get("args", [])
-                        if len(args) >= 1 and args[0].get("type") == "ref":
-                            collection_key = args[0].get("name")
-                            lines = result.get(collection_key, [])
-                            if isinstance(lines, list):
-                                total = Decimal(0)
-                                for item in lines:
-                                    if isinstance(item, dict):
-                                        total = add(total, multiply(_amount(item, "qty"), _amount(item, "unitPrice")))
-                                result[field_name] = held(total)
-                    elif compute_expr.get("type") == "call":
-                        func_name = compute_expr.get("func")
-                        if func_name:
-                            input_map = {}
-                            for i, arg in enumerate(compute_expr.get("args", [])):
-                                if isinstance(arg, dict) and arg.get("type") == "ref":
-                                    ref_name = arg.get("name")
-                                    input_map[ref_name] = result.get(ref_name)
-                                else:
-                                    input_map[f"arg{i}"] = arg
-                            res = self.evaluate_decision(func_name, input_map)
-                            if res.get("matched"):
-                                result[field_name] = res.get("outputs")
+            self._compute_field(field_name, field_def, result)
 
         return plain(result)
+
+    def _compute_rows(self, field: Any, value: Any, depth: int) -> Any:
+        """The value with the rows of embedded entities that it holds computed, at every depth."""
+        if depth > 16 or not isinstance(field, dict):
+            return value
+        if field.get("type") == "list":
+            if not isinstance(value, list):
+                return value
+            return [self._compute_rows(field.get("element"), item, depth + 1) for item in value]
+        name = named(field)
+        holder = self.entities.get(name) if name else None
+        if not (holder and holder.get("embedded")):
+            holder = object_type(self.doc, name)
+        if holder is None or not isinstance(value, dict):
+            return value
+        fields = holder.get("fields", {})
+        row = {key: self._compute_rows(fields.get(key), inner, depth + 1) for key, inner in value.items()}
+        for key, inner in fields.items():
+            self._compute_field(key, inner if isinstance(inner, dict) else {}, row)
+        return row
+
+    def _compute_field(self, field_name: str, field_def: Dict[str, Any], result: Dict[str, Any]) -> None:
+        """Gives a computed field its value, where this engine can evaluate its compute."""
+        compute_expr = field_def.get("compute")
+        if compute_expr:
+            if isinstance(compute_expr, str) and "(" in compute_expr and compute_expr.endswith(")"):
+                open_idx = compute_expr.index("(")
+                func_name = compute_expr[:open_idx].strip()
+                args_str = compute_expr[open_idx + 1 : -1].strip()
+                arg_names = [p.strip() for p in args_str.split(",") if p.strip()] if args_str else []
+                input_map = {arg_name: result.get(arg_name) for arg_name in arg_names}
+                res = self.evaluate_decision(func_name, input_map)
+                if res.get("matched"):
+                    out_val = res.get("outputs")
+                    if isinstance(out_val, dict) and len(out_val) == 1:
+                        result[field_name] = next(iter(out_val.values()))
+                    else:
+                        result[field_name] = out_val
+
+            elif isinstance(compute_expr, dict):
+                if compute_expr.get("type") == "call" and compute_expr.get("func") == "sum":
+                    args = compute_expr.get("args", [])
+                    if len(args) >= 1 and args[0].get("type") == "ref":
+                        collection_key = args[0].get("name")
+                        lines = result.get(collection_key, [])
+                        if isinstance(lines, list):
+                            total = Decimal(0)
+                            for item in lines:
+                                if isinstance(item, dict):
+                                    total = add(total, multiply(_amount(item, "qty"), _amount(item, "unitPrice")))
+                            result[field_name] = held(total)
+                elif compute_expr.get("type") == "call":
+                    func_name = compute_expr.get("func")
+                    if func_name:
+                        input_map = {}
+                        for i, arg in enumerate(compute_expr.get("args", [])):
+                            if isinstance(arg, dict) and arg.get("type") == "ref":
+                                ref_name = arg.get("name")
+                                input_map[ref_name] = result.get(ref_name)
+                            else:
+                                input_map[f"arg{i}"] = arg
+                        res = self.evaluate_decision(func_name, input_map)
+                        if res.get("matched"):
+                            result[field_name] = res.get("outputs")
 
     def validate(self, entity_name: str, record: Dict[str, Any]) -> ValidationResult:
         """Validates fields, requiredness, types, and enum values."""
@@ -761,7 +788,8 @@ class ReferenceEngine:
             )
 
         final_record = self.compute(entity_name, next_record)
-        broken = self._broken_checks(entity_name, final_record, "invariants", "assert", "INVARIANT")
+        broken = self._row_invariants(entity_name, final_record)
+        broken += self._broken_checks(entity_name, final_record, "invariants", "assert", "INVARIANT")
         if broken:
             return ExecutionResult(ok=False, error=broken[0].code, message=broken[0].message)
         return ExecutionResult(ok=True, record=final_record, events=events)
@@ -815,6 +843,26 @@ class ReferenceEngine:
         broken = self._unheld(of.get("rules") or [], value, known, "check", "RULE")
         broken += self._unheld(of.get("invariants") or [], value, known, "assert", "INVARIANT")
         return [(item.field, item.code, item.message) for item in broken]
+
+    def _broken_row_checks(self, entity_name: str, row: Dict[str, Any]) -> list:
+        """What the rules and invariants of an embedded entity say of a row of it."""
+        broken = self._broken_checks(entity_name, row, "rules", "check", "RULE")
+        broken += self._broken_checks(entity_name, row, "invariants", "assert", "INVARIANT")
+        return [(item.field, item.code, item.message) for item in broken]
+
+    def _row_invariants(self, entity_name: str, record: Dict[str, Any]) -> List[ValidationErrorItem]:
+        """The invariants that the rows of the record break, or that this engine cannot evaluate."""
+        broken = []
+        for name, field_def in self.entities.get(entity_name, {}).get("fields", {}).items():
+            held_def = field_def.get("element") if field_def.get("type") == "list" else field_def
+            if not self.entities.get(named(held_def) or "", {}).get("embedded"):
+                continue
+            broken += [
+                ValidationErrorItem(field=path, code=code, message=message)
+                for path, code, message in self.values.find(field_def, record.get(name), name)
+                if code.startswith("INVARIANT_")
+            ]
+        return broken
 
     def _unheld(
         self, declared: list, record: Dict[str, Any], known: Any, check: str, code: str

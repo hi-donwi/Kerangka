@@ -95,5 +95,11 @@ literal defaults of the fields are filled in.
 Entities that have no independent identity or lifecycle and live completely inside their aggregate root.
 Embedded entities hydrate and persist atomically with the parent aggregate.
 
+A row of an embedded entity is held to what its entity says, wherever it is held. Its computed fields
+are computed from the row, before the fields of what holds it. When the fields of the row hold, its
+rules and invariants are applied to it and reported at its path (`lines.0`), or at the field that a
+rule names (`lines.0.qty`). An action or a transition asks the rules of the rows in a field that it
+changes, and the invariants of every row.
+
 ### 3.4 Collections (`list<T>`)
 Ordered sequence of items. Bounded in memory to prevent exhaustion attacks. Default maximum size is 1,000 items unless explicitly configured.

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/hi-donwi/kerangka/sdk/go/pkg/kir"
@@ -63,7 +64,14 @@ func (e *ReferenceEngine) validateTyped(name string, of kir.Entity, value map[st
 	if len(errs) > 0 {
 		return errs
 	}
-	check := checker{engine: e, entity: of, record: value}
+	return e.checkHeld("", of, value, path)
+}
+
+// checkHeld is what the rules and invariants of what a record holds, a row or a value, say of it,
+// under its path. A row has the name of its entity.
+func (e *ReferenceEngine) checkHeld(entityName string, of kir.Entity, value map[string]any, path string) []ValidationError {
+	check := checker{engine: e, entityName: entityName, entity: of, record: value}
+	var errs []ValidationError
 	for _, broken := range append(check.rules(time.Now()), check.invariants()...) {
 		if broken.Field == "" {
 			broken.Field = path
@@ -71,6 +79,28 @@ func (e *ReferenceEngine) validateTyped(name string, of kir.Entity, value map[st
 			broken.Field = path + "." + broken.Field
 		}
 		errs = append(errs, broken)
+	}
+	return errs
+}
+
+// rowInvariants are the invariants that the rows of a record break, or that this engine cannot
+// evaluate. What else is wrong with a row is not asked here.
+func (e *ReferenceEngine) rowInvariants(entity kir.Entity, record map[string]any) []ValidationError {
+	var errs []ValidationError
+	for _, name := range sortedNames(entity.Fields) {
+		def := entity.Fields[name]
+		held := def
+		if element := elementOf(def); element != nil {
+			held = element
+		}
+		if !e.doc.Entities[e.embeddedIn(held)].Embedded {
+			continue
+		}
+		for _, broken := range e.validateValue(def, record[name], name, 0) {
+			if strings.HasPrefix(broken.Code, "INVARIANT_") {
+				errs = append(errs, broken)
+			}
+		}
 	}
 	return errs
 }

@@ -299,6 +299,10 @@ func (e *ReferenceEngine) Compute(entityName string, record map[string]any) map[
 		return result
 	}
 
+	for fieldName, value := range result {
+		result[fieldName] = e.computeRows(entity.Fields[fieldName], value, 0)
+	}
+
 	for fieldName, rawDef := range entity.Fields {
 		var fieldDef map[string]any
 		switch d := rawDef.(type) {
@@ -317,73 +321,116 @@ func (e *ReferenceEngine) Compute(entityName string, record map[string]any) map[
 			}
 		}
 
-		// Check compute
-		if computeVal, hasCompute := fieldDef["compute"]; hasCompute && computeVal != nil {
-			switch c := computeVal.(type) {
-			case string:
-				// E.g. "approverRouting(days)" or "grade(score)"
-				if openIdx := strings.Index(c, "("); openIdx != -1 && strings.HasSuffix(c, ")") {
-					funcName := strings.TrimSpace(c[:openIdx])
-					argsStr := c[openIdx+1 : len(c)-1]
-					var argNames []string
-					if strings.TrimSpace(argsStr) != "" {
-						for _, p := range strings.Split(argsStr, ",") {
-							argNames = append(argNames, strings.TrimSpace(p))
+		e.computeField(fieldName, fieldDef, result)
+	}
+
+	return result
+}
+
+// computeRows computes the rows of embedded entities that a value holds, at every depth, before the
+// record that holds them reads them. The value it was given is left as it is.
+func (e *ReferenceEngine) computeRows(def, value any, depth int) any {
+	if depth > maxDepth {
+		return value
+	}
+	switch held := value.(type) {
+	case []any:
+		element := elementOf(def)
+		if e.typeOf(def) != "list" || element == nil {
+			return value
+		}
+		items := make([]any, len(held))
+		for i, item := range held {
+			items[i] = e.computeRows(element, item, depth+1)
+		}
+		return items
+	case map[string]any:
+		target := e.embeddedIn(def)
+		fields := e.doc.Entities[target].Fields
+		if of, typed := e.valueType(target); typed {
+			fields = of.Fields
+		}
+		if fields == nil {
+			return value
+		}
+		row := make(map[string]any, len(held))
+		for name, inner := range held {
+			row[name] = e.computeRows(fields[name], inner, depth+1)
+		}
+		for name, raw := range fields {
+			fieldDef, _ := raw.(map[string]any)
+			e.computeField(name, fieldDef, row)
+		}
+		return row
+	}
+	return value
+}
+
+// computeField gives a computed field its value, where this engine can evaluate its compute.
+func (e *ReferenceEngine) computeField(fieldName string, fieldDef, result map[string]any) {
+	if computeVal, hasCompute := fieldDef["compute"]; hasCompute && computeVal != nil {
+		switch c := computeVal.(type) {
+		case string:
+			// E.g. "approverRouting(days)" or "grade(score)"
+			if openIdx := strings.Index(c, "("); openIdx != -1 && strings.HasSuffix(c, ")") {
+				funcName := strings.TrimSpace(c[:openIdx])
+				argsStr := c[openIdx+1 : len(c)-1]
+				var argNames []string
+				if strings.TrimSpace(argsStr) != "" {
+					for _, p := range strings.Split(argsStr, ",") {
+						argNames = append(argNames, strings.TrimSpace(p))
+					}
+				}
+				inputMap := make(map[string]any)
+				for _, argName := range argNames {
+					inputMap[argName] = result[argName]
+				}
+				res := e.Decide(funcName, inputMap)
+				if res.Matched {
+					result[fieldName] = decided(res.Outputs)
+				}
+			}
+		case map[string]any:
+			if c["type"] == "call" && c["func"] == "sum" {
+				if args, ok := c["args"].([]any); ok && len(args) >= 1 {
+					if refArg, ok := args[0].(map[string]any); ok && refArg["type"] == "ref" {
+						collectionKey, _ := refArg["name"].(string)
+						if lines, ok := result[collectionKey].([]any); ok {
+							total := new(big.Rat)
+							for _, line := range lines {
+								if lineMap, ok := line.(map[string]any); ok {
+									qty, okQty := toRat(lineMap["qty"])
+									price, okPrice := toRat(lineMap["unitPrice"])
+									if okQty && okPrice {
+										total.Add(total, new(big.Rat).Mul(qty, price))
+									}
+								}
+							}
+							result[fieldName] = fromRat(total)
 						}
 					}
+				}
+			} else if c["type"] == "call" {
+				if funcName, ok := c["func"].(string); ok {
 					inputMap := make(map[string]any)
-					for _, argName := range argNames {
-						inputMap[argName] = result[argName]
+					if args, ok := c["args"].([]any); ok {
+						for i, arg := range args {
+							if ref, ok := arg.(map[string]any); ok && ref["type"] == "ref" {
+								refName, _ := ref["name"].(string)
+								inputMap[refName] = result[refName]
+							} else {
+								inputMap[fmt.Sprintf("arg%d", i)] = arg
+							}
+						}
 					}
 					res := e.Decide(funcName, inputMap)
 					if res.Matched {
 						result[fieldName] = decided(res.Outputs)
 					}
 				}
-			case map[string]any:
-				if c["type"] == "call" && c["func"] == "sum" {
-					if args, ok := c["args"].([]any); ok && len(args) >= 1 {
-						if refArg, ok := args[0].(map[string]any); ok && refArg["type"] == "ref" {
-							collectionKey, _ := refArg["name"].(string)
-							if lines, ok := result[collectionKey].([]any); ok {
-								total := new(big.Rat)
-								for _, line := range lines {
-									if lineMap, ok := line.(map[string]any); ok {
-										qty, okQty := toRat(lineMap["qty"])
-										price, okPrice := toRat(lineMap["unitPrice"])
-										if okQty && okPrice {
-											total.Add(total, new(big.Rat).Mul(qty, price))
-										}
-									}
-								}
-								result[fieldName] = fromRat(total)
-							}
-						}
-					}
-				} else if c["type"] == "call" {
-					if funcName, ok := c["func"].(string); ok {
-						inputMap := make(map[string]any)
-						if args, ok := c["args"].([]any); ok {
-							for i, arg := range args {
-								if ref, ok := arg.(map[string]any); ok && ref["type"] == "ref" {
-									refName, _ := ref["name"].(string)
-									inputMap[refName] = result[refName]
-								} else {
-									inputMap[fmt.Sprintf("arg%d", i)] = arg
-								}
-							}
-						}
-						res := e.Decide(funcName, inputMap)
-						if res.Matched {
-							result[fieldName] = decided(res.Outputs)
-						}
-					}
-				}
 			}
 		}
 	}
-
-	return result
 }
 
 // Validate validates fields, rules, and invariants, and reports every one that fails: a field against
@@ -830,7 +877,8 @@ func (e *ReferenceEngine) TransitionAs(
 	finalRecord := e.Compute(entityName, nextRecord)
 
 	// The state a transition leads to holds to the invariants, or the record stays where it is.
-	broken := ValidationResult{Errors: checker{engine: e, entityName: entityName, entity: entity, record: finalRecord}.invariants()}
+	broken := ValidationResult{Errors: append(e.rowInvariants(entity, finalRecord),
+		checker{engine: e, entityName: entityName, entity: entity, record: finalRecord}.invariants()...)}
 	if len(broken.Errors) > 0 {
 		refusal := broken.Errors[0]
 		for _, err := range broken.Errors {

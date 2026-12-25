@@ -2,7 +2,8 @@
 
 A value of one is an object with no key besides the fields of its type, each held to what its field
 says, and the whole to the rules of the type. It is found wherever a field holds it: itself, as an
-entry of a list, or in a row of an embedded entity.
+entry of a list, or in a row of an embedded entity. A row is held to the rules of its entity on the
+way.
 """
 
 import datetime
@@ -47,8 +48,15 @@ def named(field: Any) -> Optional[str]:
 
 
 class Values:
-    def __init__(self, doc: Dict[str, Any], rules: Callable[[Dict[str, Any], Dict[str, Any]], List[Found]]):
+    def __init__(
+        self,
+        doc: Dict[str, Any],
+        rules: Callable[[Dict[str, Any], Dict[str, Any]], List[Found]],
+        row_rules: Callable[[str, Dict[str, Any]], List[Found]],
+    ):
         self.doc = doc
+        # What the rules and invariants of an embedded entity say of one of its rows.
+        self.row_rules = row_rules
         # What the rules and invariants of a type say of one of its values.
         self.rules = rules
 
@@ -71,12 +79,17 @@ class Values:
             return self._typed(name, of, value, path, depth)
         entity = self.doc.get("entities", {}).get(name) if name else None
         if entity and entity.get("embedded") and isinstance(value, dict):
-            return [
+            broken = [
                 found
                 for key, inner in entity.get("fields", {}).items()
                 for found in self.find(inner, value.get(key), f"{path}.{key}", depth + 1)
             ]
+            # As for a value of a type: a rule is only asked about a row whose fields hold.
+            return broken or self._placed(self.row_rules(name, value), path)
         return []
+
+    def _placed(self, broken: List[Found], path: str) -> List[Found]:
+        return [(path if field is None else f"{path}.{field}", code, message) for field, code, message in broken]
 
     def _typed(self, name: str, of: Dict[str, Any], value: Any, path: str, depth: int) -> List[Found]:
         if not isinstance(value, dict):
@@ -94,10 +107,7 @@ class Values:
         # A rule is only asked about a value whose fields hold, so that it cannot fail for them.
         if found:
             return found
-        return [
-            (path if field is None else f"{path}.{field}", code, message)
-            for field, code, message in self.rules(of, value)
-        ]
+        return self._placed(self.rules(of, value), path)
 
     def _field(self, field: Dict[str, Any], value: Any, path: str, depth: int) -> List[Found]:
         if value is None or value == "":
@@ -144,8 +154,11 @@ class Values:
             if of is not None:
                 found += self._typed(name, of, value, path, depth)
             elif entity and entity.get("embedded"):
+                before = len(found)
                 for key, inner in entity.get("fields", {}).items():
                     found += self._field(inner, value.get(key), f"{path}.{key}", depth + 1)
+                if len(found) == before:
+                    found += self._placed(self.row_rules(name, value), path)
         return found
 
     def _mismatch(self, field: Dict[str, Any], kind: Any, value: Any) -> Optional[Tuple[str, str]]:
