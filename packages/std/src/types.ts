@@ -73,7 +73,21 @@ export interface StdEntityTemplate extends StdTemplateMeta {
   [key: string]: unknown;
 }
 
-export type StdTemplate = StdWorkflowTemplate | StdActionTemplate | StdViewTemplate | StdEntityTemplate;
+/**
+ * Expands at one entry of `policies`, under the name the model gives it. A package's policies
+ * are templates so that none reacts to an event before a model takes it (ADR-0078).
+ */
+export interface StdPolicyTemplate extends StdTemplateMeta {
+  type: "policy";
+  [key: string]: unknown;
+}
+
+export type StdTemplate =
+  | StdWorkflowTemplate
+  | StdActionTemplate
+  | StdViewTemplate
+  | StdEntityTemplate
+  | StdPolicyTemplate;
 
 export interface StdLintPreset {
   budgets: {
@@ -112,5 +126,7 @@ export interface StdPackageManifest {
   templates?: Record<string, StdTemplate>;
   /** Named expressions, in the forms a model writes them (`defs`). */
   defs?: Record<string, unknown>;
+  /** Decision tables, in the form a model writes them (`decisions`). */
+  decisions?: Record<string, unknown>;
   presets?: Record<string, StdLintPreset>;
 }

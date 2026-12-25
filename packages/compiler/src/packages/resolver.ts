@@ -8,6 +8,7 @@
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import {
   OFFICIAL_PACKS,
   STD_PACKAGE,
@@ -20,6 +21,9 @@ import {
 import { parse as parseYaml } from "yaml";
 import { pointer } from "../diagnostics.js";
 import { CompilerDiagnostic, RawKerangkaDocument } from "../types.js";
+import { findInstalledPackage, isLocalPackage } from "./installed.js";
+import { checkManifest } from "./manifest.js";
+import { satisfiesRange } from "./semver.js";
 
 export interface ResolvedPackage {
   name: string;
@@ -40,6 +44,8 @@ export interface PackageResolutionResult {
   traits: Record<string, StdTraitDefinition>;
   templates: Record<string, StdTemplate>;
   presets: Record<string, StdLintPreset>;
+  /** The bare names of templates that more than one package offers, with those packages. */
+  ambiguousTemplates: Record<string, string[]>;
 }
 
 /** A hash of everything a package holds. The order in which its keys are written does not count. */
@@ -53,13 +59,14 @@ export function computePackageIntegrity(manifest: StdPackageManifest): string {
   return `sha256-${hash}`;
 }
 
-function parseManifestFile(filePath: string): StdPackageManifest {
+function parseManifestFile(filePath: string): unknown {
   const content = fs.readFileSync(filePath, "utf8");
-  return (content.trim().startsWith("{") ? JSON.parse(content) : parseYaml(content)) as StdPackageManifest;
+  return content.trim().startsWith("{") ? JSON.parse(content) : parseYaml(content);
 }
 
 export class PackageResolver {
   private readonly diagnostics: CompilerDiagnostic[] = [];
+  private readonly bareTemplates = new Map<string, string[]>();
 
   constructor(
     private readonly rootDoc: RawKerangkaDocument,
@@ -74,17 +81,8 @@ export class PackageResolver {
     const presets: Record<string, StdLintPreset> = {};
 
     // 1. Always make standard library (@kerangka/std) available
-    const stdResolved: ResolvedPackage = {
-      name: STD_PACKAGE.package,
-      version: STD_PACKAGE.version,
-      source: `builtin:${STD_PACKAGE.package}@${STD_PACKAGE.version}`,
-      integrity: computePackageIntegrity(STD_PACKAGE),
-      manifest: STD_PACKAGE,
-      types: STD_PACKAGE.types ?? {},
-      traits: STD_PACKAGE.traits ?? {},
-      templates: STD_PACKAGE.templates ?? {},
-      presets: STD_PACKAGE.presets ?? {},
-    };
+    const builtin = `builtin:${STD_PACKAGE.package}@${STD_PACKAGE.version}`;
+    const stdResolved = resolved(STD_PACKAGE, STD_PACKAGE.package, STD_PACKAGE.version, builtin);
     packages[STD_PACKAGE.package] = stdResolved;
 
     this.registerPackageExports(stdResolved, "std", types, traits, templates, presets);
@@ -97,11 +95,11 @@ export class PackageResolver {
         continue;
       }
 
-      const resolved = this.resolvePackage(pkgName, versionRange);
-      if (resolved) {
-        packages[pkgName] = resolved;
+      const found = this.resolvePackage(pkgName, versionRange);
+      if (found) {
+        packages[pkgName] = found;
         const prefix = pkgName.startsWith("@") ? pkgName.split("/")[1]! : pkgName;
-        this.registerPackageExports(resolved, prefix, types, traits, templates, presets);
+        this.registerPackageExports(found, prefix, types, traits, templates, presets);
       }
     }
 
@@ -112,6 +110,7 @@ export class PackageResolver {
       traits,
       templates,
       presets,
+      ambiguousTemplates: Object.fromEntries([...this.bareTemplates].filter(([, owners]) => owners.length > 1)),
     };
   }
 
@@ -120,23 +119,13 @@ export class PackageResolver {
 
     // Official packs ship with the compiler, versioned in lockstep with it (ADR-0006,
     // ADR-0043), so naming one is enough: there is nothing to install.
-    const official = OFFICIAL_PACKS[pkgName];
-    if (official) {
-      return {
-        name: official.package,
-        version: official.version,
-        source: `builtin:${official.package}@${official.version}`,
-        integrity: computePackageIntegrity(official),
-        manifest: official,
-        types: official.types ?? {},
-        traits: official.traits ?? {},
-        templates: official.templates ?? {},
-        presets: official.presets ?? {},
-      };
+    if (Object.hasOwn(OFFICIAL_PACKS, pkgName)) {
+      const official = OFFICIAL_PACKS[pkgName]!;
+      return resolved(official, official.package, official.version, `builtin:${official.package}@${official.version}`);
     }
 
     // Check if local file / folder path
-    if (pkgName.startsWith(".") || pkgName.startsWith("/") || versionRange.startsWith("file:")) {
+    if (isLocalPackage(pkgName, versionRange)) {
       const targetDir = versionRange.startsWith("file:")
         ? path.resolve(base, versionRange.replace(/^file:/, ""))
         : path.resolve(base, pkgName);
@@ -148,31 +137,11 @@ export class PackageResolver {
       ];
 
       for (const cand of candidateFiles) {
-        if (fs.existsSync(cand)) {
-          try {
-            const manifest = parseManifestFile(cand);
-            return {
-              name: manifest.package ?? pkgName,
-              version: manifest.version ?? "0.1.0",
-              source: `file:${path.relative(base, targetDir)}`,
-              integrity: computePackageIntegrity(manifest),
-              manifest,
-              types: manifest.types ?? {},
-              traits: manifest.traits ?? {},
-              templates: manifest.templates ?? {},
-              presets: manifest.presets ?? {},
-            };
-          } catch (err) {
-            this.diagnostics.push({
-              severity: "error",
-              code: "PACKAGE_PARSE_ERROR",
-              message: `Failed to parse package manifest at '${cand}': ${(err as Error).message}`,
-              path: pointer("packages", pkgName),
-              hint: "Ensure the package manifest is valid JSON or YAML.",
-            });
-            return undefined;
-          }
-        }
+        if (!fs.existsSync(cand)) continue;
+        const manifest = this.readManifest(cand, pkgName);
+        if (!manifest) return undefined;
+        const source = `file:${path.relative(base, targetDir)}`;
+        return resolved(manifest, manifest.package ?? pkgName, manifest.version ?? "0.1.0", source);
       }
 
       this.diagnostics.push({
@@ -185,32 +154,23 @@ export class PackageResolver {
       return undefined;
     }
 
-    // Check node_modules
-    const nodeModulesCandidate = path.resolve(base, "node_modules", pkgName, "kerangka.json");
-    if (fs.existsSync(nodeModulesCandidate)) {
-      try {
-        const manifest = parseManifestFile(nodeModulesCandidate);
-        return {
-          name: pkgName,
-          version: manifest.version ?? versionRange,
-          source: `npm:${pkgName}@${manifest.version ?? versionRange}`,
-          integrity: computePackageIntegrity(manifest),
-          manifest,
-          types: manifest.types ?? {},
-          traits: manifest.traits ?? {},
-          templates: manifest.templates ?? {},
-          presets: manifest.presets ?? {},
-        };
-      } catch (err) {
+    const installed = findInstalledPackage(pkgName, base);
+    const candidate = installed && path.join(installed.dir, "kerangka.json");
+    if (installed && candidate && fs.existsSync(candidate)) {
+      const manifest = this.readManifest(candidate, pkgName);
+      if (!manifest) return undefined;
+      const found = installed.version ?? manifest.version;
+      if (found !== undefined && satisfiesRange(found, versionRange) === false) {
         this.diagnostics.push({
           severity: "error",
-          code: "PACKAGE_PARSE_ERROR",
-          message: `Failed to parse package manifest for '${pkgName}': ${(err as Error).message}`,
+          code: "PACKAGE_VERSION_MISMATCH",
+          message: `Package '${pkgName}' is installed in version ${found}, which '${versionRange}' does not accept.`,
           path: pointer("packages", pkgName),
-          hint: "Check package manifest syntax.",
+          hint: "Run 'kerangka pkg install', or change the range.",
         });
-        return undefined;
       }
+      const version = manifest.version ?? versionRange;
+      return resolved(manifest, pkgName, version, `npm:${pkgName}@${version}`);
     }
 
     this.diagnostics.push({
@@ -218,9 +178,36 @@ export class PackageResolver {
       code: "PACKAGE_NOT_FOUND",
       message: `Cannot resolve package '${pkgName}' with range '${versionRange}'`,
       path: pointer("packages", pkgName),
-      hint: `Install '${pkgName}' or verify package name and version range.`,
+      hint: `Run 'kerangka pkg install', or verify the package name and version range.`,
     });
     return undefined;
+  }
+
+  private readManifest(filePath: string, pkgName: string): StdPackageManifest | undefined {
+    let parsed: unknown;
+    try {
+      parsed = parseManifestFile(filePath);
+    } catch (err) {
+      this.diagnostics.push({
+        severity: "error",
+        code: "PACKAGE_PARSE_ERROR",
+        message: `Failed to parse package manifest at '${filePath}': ${(err as Error).message}`,
+        path: pointer("packages", pkgName),
+        hint: "Ensure the package manifest is valid JSON or YAML.",
+      });
+      return undefined;
+    }
+    const { manifest, problems } = checkManifest(parsed);
+    for (const problem of problems) {
+      this.diagnostics.push({
+        severity: "error",
+        code: problem.code,
+        message: `${problem.message} (in package '${pkgName}', at '${problem.at}')`,
+        path: pointer("packages", pkgName),
+        hint: problem.hint,
+      });
+    }
+    return manifest;
   }
 
   private registerPackageExports(
@@ -231,32 +218,9 @@ export class PackageResolver {
     templates: Record<string, StdTemplate>,
     presets: Record<string, StdLintPreset>
   ): void {
-    // Types
-    for (const [name, def] of Object.entries(pkg.types)) {
-      types[`${prefix}:${name}`] = def;
-      types[`${pkg.name}:${name}`] = def;
-      if (!types[name]) {
-        types[name] = def;
-      }
-    }
-
-    // Traits
-    for (const [name, def] of Object.entries(pkg.traits)) {
-      traits[`${prefix}:${name}`] = def;
-      traits[`${pkg.name}:${name}`] = def;
-      if (!traits[name]) {
-        traits[name] = def;
-      }
-    }
-
-    // Templates
-    for (const [name, def] of Object.entries(pkg.templates)) {
-      templates[`${prefix}:${name}`] = def;
-      templates[`${pkg.name}:${name}`] = def;
-      if (!templates[name]) {
-        templates[name] = def;
-      }
-    }
+    this.registerNames(pkg.name, prefix, "type", pkg.types, types);
+    this.registerNames(pkg.name, prefix, "trait", pkg.traits, traits);
+    this.registerNames(pkg.name, prefix, "template", pkg.templates, templates);
 
     // Presets
     for (const [name, def] of Object.entries(pkg.presets)) {
@@ -264,4 +228,48 @@ export class PackageResolver {
       presets[`${prefix}:${name}`] = def;
     }
   }
+
+  /**
+   * Each name stands under the prefix of its package, under the package's whole name, and bare.
+   * A prefixed name is never taken over by a later package; a bare one stays with the first.
+   */
+  private registerNames<T>(
+    pkgName: string,
+    prefix: string,
+    kind: "type" | "trait" | "template",
+    declared: Record<string, T>,
+    into: Record<string, T>
+  ): void {
+    for (const [name, def] of Object.entries(declared)) {
+      for (const key of new Set([`${prefix}:${name}`, `${pkgName}:${name}`])) {
+        if (!Object.hasOwn(into, key)) {
+          into[key] = def;
+        } else if (!isDeepStrictEqual(into[key], def)) {
+          this.diagnostics.push({
+            severity: "error",
+            code: "PACKAGE_NAME_CONFLICT",
+            message: `The ${kind} '${key}' is declared by two packages, and '${pkgName}' would replace the first.`,
+            path: pointer("packages", pkgName),
+            hint: "A name is never overridden silently. Rename the package or the declaration.",
+          });
+        }
+      }
+      if (kind === "template") this.bareTemplates.set(name, [...(this.bareTemplates.get(name) ?? []), pkgName]);
+      if (!Object.hasOwn(into, name)) into[name] = def;
+    }
+  }
+}
+
+function resolved(manifest: StdPackageManifest, name: string, version: string, source: string): ResolvedPackage {
+  return {
+    name,
+    version,
+    source,
+    integrity: computePackageIntegrity(manifest),
+    manifest,
+    types: manifest.types ?? {},
+    traits: manifest.traits ?? {},
+    templates: manifest.templates ?? {},
+    presets: manifest.presets ?? {},
+  };
 }

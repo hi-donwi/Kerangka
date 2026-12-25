@@ -8,8 +8,8 @@
  *
  *     "workflow": { "use": "std:approval", "with": { "submitter": "employee", "approver": "manager" } }
  *
- * at an entity's `workflow`, at one entry of an entity's `actions`, at one entry of `views`, or
- * as a whole entry of `entities`.
+ * at an entity's `workflow`, at one entry of an entity's `actions`, at one entry of `views` or
+ * `policies`, or as a whole entry of `entities`.
  * The compiler replaces each instance with its expansion before anything reads the document,
  * so the IR never holds a template (ADR-0011) and every later stage sees an ordinary model.
  *
@@ -56,18 +56,23 @@ const KIND_POSITIONS: Record<TemplateKind, string> = {
   action: "an entry of an entity's 'actions'",
   view: "an entry of 'views'",
   entity: "an entry of 'entities'",
+  policy: "an entry of 'policies'",
 };
+
+/** The bare names that more than one package offers. */
+type Ambiguous = Readonly<Record<string, string[]>>;
 
 /** Replace every template instance in the document with its expansion. */
 export function expandDocumentTemplates(
   doc: RawKerangkaDocument,
-  templates: Record<string, StdTemplate>
+  templates: Record<string, StdTemplate>,
+  ambiguous: Ambiguous = {}
 ): DocumentExpansion {
   const diagnostics: TemplateDiagnostic[] = [];
   const instances: ExpandedInstance[] = [];
 
   const expand = (instance: Record<string, unknown>, kind: TemplateKind, at: string) => {
-    const result = expandInstance(instance, kind, at, templates, diagnostics);
+    const result = expandInstance(instance, kind, at, templates, ambiguous, diagnostics);
     if (result) instances.push({ path: at, template: String(instance.use) });
     return result;
   };
@@ -108,15 +113,48 @@ export function expandDocumentTemplates(
     views = copy as RawKerangkaDocument["views"];
   }
 
+  let policies = doc.policies;
+  if (isPlainObject(doc.policies)) {
+    const taken = expandPolicies(doc.policies, pointer("policies"), templates, ambiguous);
+    policies = taken.policies;
+    instances.push(...taken.instances);
+    diagnostics.push(...taken.diagnostics);
+  }
+
   return {
     document: {
       ...doc,
+      ...(policies !== undefined ? { policies } : {}),
       ...(entities !== undefined ? { entities } : {}),
       ...(views !== undefined ? { views } : {}),
     },
     instances,
     diagnostics,
   };
+}
+
+/** Replace the policy instances of one `policies` map, of the document or of a context. */
+export function expandPolicies(
+  policies: Record<string, unknown>,
+  at: string,
+  templates: Record<string, StdTemplate>,
+  ambiguous: Ambiguous = {}
+): { policies: Record<string, unknown>; instances: ExpandedInstance[]; diagnostics: TemplateDiagnostic[] } {
+  const out: Record<string, unknown> = {};
+  const instances: ExpandedInstance[] = [];
+  const diagnostics: TemplateDiagnostic[] = [];
+  for (const [name, policy] of Object.entries(policies)) {
+    if (!isTemplateInstance(policy)) {
+      out[name] = policy;
+      continue;
+    }
+    const path = `${at}${pointer(name)}`;
+    const expanded = expandInstance(policy, "policy", path, templates, ambiguous, diagnostics);
+    if (!expanded) continue;
+    out[name] = expanded;
+    instances.push({ path, template: String(policy.use) });
+  }
+  return { policies: out, instances, diagnostics };
 }
 
 function expandEntity(
@@ -157,6 +195,7 @@ function expandInstance(
   kind: TemplateKind,
   at: string,
   templates: Record<string, StdTemplate>,
+  ambiguous: Ambiguous,
   diagnostics: TemplateDiagnostic[]
 ): Record<string, unknown> | undefined {
   const name = instance.use;
@@ -177,6 +216,18 @@ function expandInstance(
       message: `'with' must be an object of template arguments, not ${JSON.stringify(args)?.slice(0, 40)}.`,
       path: `${at}/with`,
       hint: 'Write "with": { "parameter": "value" }.',
+    });
+    return undefined;
+  }
+
+  // A policy acts on its own, so which one is meant is never left to the order of `packages`.
+  if (kind === "policy" && Object.hasOwn(ambiguous, name)) {
+    const owners = ambiguous[name]!;
+    diagnostics.push({
+      code: "TEMPLATE_AMBIGUOUS",
+      message: `Template '${name}' is offered by more than one package: ${owners.join(", ")}.`,
+      path: `${at}/use`,
+      hint: `Name its package, such as "${owners[0]}:${name}".`,
     });
     return undefined;
   }

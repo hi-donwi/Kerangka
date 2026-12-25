@@ -7,3 +7,5 @@
 
 export * from "./resolver.js";
 export * from "./lockfile.js";
+export * from "./installed.js";
+export { isVersionRange, satisfiesRange } from "./semver.js";

@@ -93,6 +93,8 @@ OPTIONS:
   --check-breaking        Exit with error code if breaking changes are detected in 'diff'
   --check-destructive     Exit with error code if unapproved destructive steps are detected in 'db diff'
   --allow-destructive     Approve the destructive steps listed by 'db diff' (use after review)
+  --dry-run               Print what 'pkg install' would run and write, and do neither
+  --frozen                'pkg': write nothing, and fail unless kerangka.lock matches (for CI)
   --phase <name>          Restrict 'db diff' to a migration phase (all | expand | contract, default: all)
   --format <text|json>    Diagnostics format for 'check', 'lint', and 'db diff' (default: text);
                           'access' takes markdown too
@@ -186,6 +188,8 @@ async function main(): Promise<void> {
         id: { type: "string" },
         session: { type: "string" },
         "check-destructive": { type: "boolean" },
+        "dry-run": { type: "boolean" },
+        frozen: { type: "boolean" },
         "allow-destructive": { type: "boolean" },
         phase: { type: "string" },
         format: { type: "string" },
@@ -518,6 +522,8 @@ async function main(): Promise<void> {
         const targetDoc = positionals[2];
         success = pkgCommand(sub, targetDoc, {
           output: values.output,
+          dryRun: values["dry-run"] === true,
+          frozen: values.frozen === true,
         });
         break;
       }
