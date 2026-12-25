@@ -12,10 +12,25 @@ All notable changes to this project are documented here. The format follows
   every engine let everyone, with or without a role: TypeScript, Go, Rust, Python and Dart, up to 0.9.0. Look for
   `"roles": []` in your models. Without `roles`, everyone may still run it.
 
+### Added
+
+- `kerangka serve` and `kerangka dev` serve named queries, `GET /api/{entity}/queries/{name}`, with the answers of the
+  Hono adapter.
+- `PATCH /api/{entity}/{id}` on the Node server, the Hono adapter and the Go server. It takes a JSON Merge Patch
+  (RFC 7396): a field that is left out keeps its value, `null` removes it, an object is merged member by member and a
+  list is replaced. Everything else is as for `PUT`, which does not change (ADR-0070).
+
 ### Changed
 
 - `kerangka diff` reports an action that everyone could run and that now asks for a role as breaking. It said that the
   role gained access. It reports who may run a transition as well.
+- **The Hono adapter writes a decimal as the Node server does: a string at its declared scale,** `"12.50"`, where it
+  was the number `12.5`. This holds for lists, single records, creates, updates, actions, transitions, named queries,
+  record screens and MCP results. A client that reads such a value as a number has to parse it.
+- **MCP results of the Node server write decimals as its REST routes do.**
+- **The Go engine writes a decimal inside a named type, such as `Money`, as a string,** as the TypeScript engine does.
+- A method that a route of an entity does not have is answered 405 with an `Allow` header. The Node server and the Hono
+  adapter answered 404.
 
 ### Fixed
 

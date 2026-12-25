@@ -242,6 +242,9 @@ func (e *ReferenceEngine) encodeValue(def any, val any, depth int) any {
 			if targetEntity, exists := e.doc.Entities[target]; exists && targetEntity.Embedded {
 				return e.encodeFields(targetEntity.Fields, valMap, depth)
 			}
+			if of, typed := e.valueType(target); typed {
+				return e.encodeFields(of.Fields, valMap, depth)
+			}
 		}
 	}
 

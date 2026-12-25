@@ -39,6 +39,7 @@ import {
 } from "@kerangka/ports";
 import { CloudEvent, DecisionError, Effect, Engine, type ActorContext, type ExecutionResult, type NewRecordDecision } from "@kerangka/engine-ts";
 import {
+  answerNamedQuery,
   assertQueryFields,
   BadRequestError,
   beginIdempotent,
@@ -50,6 +51,7 @@ import {
   fieldTypeLookup,
   listMatching,
   MemoryIdempotencyStore,
+  mergePatchWrite,
   pageNumber,
   payloadTooLarge,
   scopedIdempotencyKey,
@@ -290,6 +292,15 @@ function isRefusal(err: unknown): err is Error {
     UnknownFieldError,
     VersionConflictError,
   ].some((type) => err instanceof type);
+}
+
+/** What the route of an entity path answers, `parts` being what follows `/api/`. */
+function allowedMethods(parts: string[]): string[] | undefined {
+  if (parts.length === 1) return ["GET", "POST"];
+  if (parts.length === 2) return ["GET", "PUT", "PATCH", "DELETE"];
+  if (parts.length === 3 && parts[1] === "queries") return ["GET"];
+  if (parts.length === 4 && parts[2] === "actions") return ["POST"];
+  return undefined;
 }
 
 /** What a guard says when it is not the time for an operation. For a timer that is an answer, not a fault. */
@@ -534,7 +545,7 @@ export class KerangkaServer {
 
     // Set CORS headers
     res.setHeader("Access-Control-Allow-Origin", "*");
-    res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
     res.setHeader(
       "Access-Control-Allow-Headers",
       "Content-Type, Authorization, Idempotency-Key, X-Tenant-Id, X-Actor-Id, X-Actor-Roles, X-Expected-Version, If-Match"
@@ -615,7 +626,7 @@ export class KerangkaServer {
 
     const serve = () => this.serveEntity(req, res, url, method, { entityName, parts, tenantId, actor });
     const givenKey = req.headers["idempotency-key"];
-    if (typeof givenKey !== "string" || !givenKey || !["POST", "PUT", "DELETE"].includes(method)) {
+    if (typeof givenKey !== "string" || !givenKey || !["POST", "PUT", "PATCH", "DELETE"].includes(method)) {
       const answer = await serve();
       if (answer) this.sendAnswer(res, answer);
       return;
@@ -728,6 +739,7 @@ export class KerangkaServer {
     // `Accept: text/event-stream`) gets the live stream.
     if (parts.length === 2 && parts[1] === "events" && wantsEventStream(req)) {
       if (method !== "GET") {
+        res.setHeader("Allow", "GET");
         this.sendProblem(
           res,
           405,
@@ -748,6 +760,29 @@ export class KerangkaServer {
       return;
     }
 
+    // Named query: /api/{entity}/queries/{queryName}. A record whose id is `queries` has a path one
+    // part shorter, so it stays reachable.
+    if (parts.length === 3 && parts[1] === "queries" && method === "GET") {
+      const params: Record<string, string> = {};
+      for (const [name, value] of url.searchParams) params[name] ??= value;
+      const answer = await answerNamedQuery({
+        kir: this.kir,
+        engine: this.engine,
+        store: this.store,
+        entityName,
+        queryName: parts[2] || "",
+        params,
+        actor,
+        tenantId,
+      });
+      if (answer.ok) this.sendJson(res, 200, answer.body);
+      else {
+        const title = answer.status === 404 ? "Not Found" : answer.status === 403 ? "Forbidden" : "Unprocessable Entity";
+        this.sendProblem(res, answer.status, title, answer.detail ?? title, answer.code);
+      }
+      return;
+    }
+
     // Item endpoint: /api/{entity}/{id}
     if (parts.length === 2) {
       const id = parts[1] || "";
@@ -763,7 +798,8 @@ export class KerangkaServer {
         return;
       }
 
-      if (method === "PUT") {
+      // A PATCH is a PUT of what it makes of the stored record (ADR-0070).
+      if (method === "PUT" || method === "PATCH") {
         const body = await this.readJsonObject(req);
         const rawExpectedVersion = (req.headers["if-match"] as string) || (req.headers["x-expected-version"] as string);
         const parsedVersion = rawExpectedVersion ? parseInt(rawExpectedVersion.replace(/"/g, ""), 10) : NaN;
@@ -777,9 +813,10 @@ export class KerangkaServer {
           }
           // Decided against the record as stored, before the change, so a body cannot grant itself.
           if (!this.authorize(res, entityName, "update", actor, existing)) return;
-          if (!this.guard(res, entityName, "update", actor, existing, body)) return;
+          const sent = method === "PATCH" ? mergePatchWrite(existing, body) : body;
+          if (!this.guard(res, entityName, "update", actor, existing, sent)) return;
 
-          const accepted = this.engine.acceptWrite(entityName, body, { existing, tenantId });
+          const accepted = this.engine.acceptWrite(entityName, sent, { existing, tenantId });
           if (!accepted.ok) {
             this.sendWriteRefusal(res, accepted);
             return;
@@ -924,6 +961,14 @@ export class KerangkaServer {
       }
     }
 
+    const allowed = allowedMethods(parts);
+    if (allowed && !allowed.includes(method)) {
+      res.setHeader("Allow", allowed.join(", "));
+      const detail = `${url.pathname} answers ${allowed.join(", ")}, not ${method}.`;
+      this.sendProblem(res, 405, "Method Not Allowed", detail, "METHOD_NOT_ALLOWED");
+      return;
+    }
+
     this.sendProblem(res, 404, "Not Found", `No matching route for ${url.pathname}`, "NOT_FOUND");
     return;
   }
@@ -1066,6 +1111,12 @@ export class KerangkaServer {
     return this.devActor;
   }
 
+  /** A record, or a list of them, as a tool result shows it: in its wire form, as REST answers it. */
+  private recordText(entityName: string, value: unknown): string {
+    const wire = (record: unknown) => this.engine.encodeRecord(entityName, record as Record<string, unknown>);
+    return JSON.stringify(Array.isArray(value) ? value.map(wire) : wire(value), null, 2);
+  }
+
   /** Throws the refusal for an MCP tool, which reports it as `isError`. */
   private mcpRequire(decision: { allowed: true } | { allowed: false; code: string; reason: string }): void {
     if (!decision.allowed) throw new RefusedError(`${decision.code}: ${decision.reason}`);
@@ -1189,7 +1240,7 @@ export class KerangkaServer {
           offset,
         });
         return {
-          content: [{ type: "text", text: JSON.stringify(items, null, 2) }],
+          content: [{ type: "text", text: this.recordText(entityName, items) }],
         };
       }
 
@@ -1198,7 +1249,7 @@ export class KerangkaServer {
         if (!item) throw new RefusedError(`${entityName} with id '${args.id}' not found.`);
         this.mcpRequire(this.canReadRecord(entityName, actor, item));
         return {
-          content: [{ type: "text", text: JSON.stringify(item, null, 2) }],
+          content: [{ type: "text", text: this.recordText(entityName, item) }],
         };
       }
 
@@ -1215,7 +1266,7 @@ export class KerangkaServer {
           content: [
             {
               type: "text",
-              text: `Created ${entityName} with ID '${id}':\n${JSON.stringify(created, null, 2)}` + notDelivered(undelivered),
+              text: `Created ${entityName} with ID '${id}':\n${this.recordText(entityName, created)}` + notDelivered(undelivered),
             },
           ],
         };
@@ -1247,7 +1298,7 @@ export class KerangkaServer {
           content: [
             {
               type: "text",
-              text: `Updated ${entityName} '${id}':\n${JSON.stringify(updated, null, 2)}`,
+              text: `Updated ${entityName} '${id}':\n${this.recordText(entityName, updated)}`,
             },
           ],
         };
@@ -1290,7 +1341,7 @@ export class KerangkaServer {
               text:
                 (this.engine.deletesRecord(entityName, actionName)
                   ? `Deleted ${entityName} '${args.id}'.`
-                  : `Action '${actionName}' executed successfully on ${entityName} ${args.id}.\nNew State:\n${JSON.stringify(record, null, 2)}`) +
+                  : `Action '${actionName}' executed successfully on ${entityName} ${args.id}.\nNew State:\n${this.recordText(entityName, record!)}`) +
                 notDelivered(undelivered),
             },
           ],
@@ -1318,11 +1369,8 @@ export class KerangkaServer {
           {
             type: "text",
             text:
-              `Transition '${actionName}' executed successfully on ${entityName} ${args.id}.\nNew State:\n${JSON.stringify(
-                record,
-                null,
-                2
-              )}` + notDelivered(undelivered),
+              `Transition '${actionName}' executed successfully on ${entityName} ${args.id}.\nNew State:\n${this.recordText(entityName, record!)}` +
+              notDelivered(undelivered),
           },
         ],
       };

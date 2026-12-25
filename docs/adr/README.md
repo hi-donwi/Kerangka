@@ -72,3 +72,4 @@ This directory records all significant architectural, semantic, and structural d
 | [0066](0066-a-named-type-is-enforced-where-its-value-is.md) | A Named Type Is Enforced Where Its Value Is | Accepted | 2026-12-25 |
 | [0067](0067-defs-are-written-out-by-the-compiler.md) | Defs Are Written Out by the Compiler | Accepted | 2026-12-25 |
 | [0068](0068-a-model-with-roles-says-who-may-do-what.md) | A Model With Roles Says Who May Do What | Accepted | 2026-12-25 |
+| [0070](0070-patch-is-a-json-merge-patch.md) | `PATCH` Is a JSON Merge Patch | Accepted | 2026-12-25 |

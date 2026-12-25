@@ -11,4 +11,6 @@ export * from "./idempotency.js";
 export * from "./cursor.js";
 export * from "./query-eval.js";
 export * from "./query-params.js";
+export * from "./named-query.js";
+export * from "./merge-patch.js";
 export * from "./hono-app.js";

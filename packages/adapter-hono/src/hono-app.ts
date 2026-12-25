@@ -39,7 +39,6 @@ import {
 } from "@kerangka/ports";
 import { createProblemDetails, ProblemDetails } from "./problem.js";
 import {
-  applySelect,
   bothOf,
   evaluateWhereInMemory,
   fieldTypeLookup,
@@ -55,6 +54,8 @@ import {
   scopedIdempotencyKey,
 } from "./idempotency.js";
 import { buildNextCursor, decodeCursor, parseSortParam } from "./cursor.js";
+import { mergePatchWrite } from "./merge-patch.js";
+import { answerNamedQuery, listDenial } from "./named-query.js";
 import { assertQueryFields, BadRequestError, DEFAULT_MAX_BODY_BYTES, pageNumber, payloadTooLarge } from "./query-params.js";
 
 function parseWhereParam(value: string | undefined): unknown {
@@ -110,14 +111,13 @@ type KerangkaHonoEnv = { Variables: { actor: ActorContext } };
 /** `canOperate` asks for the record when only a condition on it could grant (PLAN.md §5.1). */
 const NEEDS_RECORD = "PERMISSION_NEEDS_RECORD";
 
-/**
- * A list cannot decide a per-record read grant without reading rows the actor may not see, and
- * filtering them after the fact would make totals and pages lie. Row-level reads are a
- * readFilter's job (ADR-0040), so a conditional read on a list is refused with that advice.
- */
-function listDenial(result: { code?: string; reason?: string }): string | undefined {
-  if (result.code !== NEEDS_RECORD) return result.reason;
-  return `${result.reason ?? "This read is conditional"}; a list cannot apply a per-record read condition, so declare it as the entity's readFilter instead`;
+/** What the routes of an entity answer, `rest` being the path after the entity. */
+function allowedMethods(rest: string[]): string[] | undefined {
+  if (rest.length === 0) return ["GET", "POST"];
+  if (rest.length === 1) return ["GET", "PUT", "PATCH", "DELETE"];
+  if (rest.length === 2 && rest[0] === "queries") return ["GET"];
+  if (rest.length === 3 && (rest[1] === "actions" || rest[1] === "transitions")) return ["POST"];
+  return undefined;
 }
 
 export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOptions = {}): Hono<KerangkaHonoEnv> {
@@ -396,17 +396,6 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     return parsed as Record<string, unknown>;
   }
 
-  function toQueryOptionsSort(
-    orderBy: Array<{ field: string; direction: "asc" | "desc" }> | undefined
-  ): Record<string, "asc" | "desc"> | undefined {
-    if (!orderBy || orderBy.length === 0) return undefined;
-    const sort: Record<string, "asc" | "desc"> = {};
-    for (const { field, direction } of orderBy) {
-      sort[field] = direction;
-    }
-    return sort;
-  }
-
   /**
    * Idempotency gate for mutating endpoints (PLAN.md §8.4: `Idempotency-Key` support).
    * Replays the original response (with its original status) for identical retries,
@@ -539,7 +528,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     if (result.record) {
       const scoped = scopeRecord(c, entityName, result.record);
       if (scoped instanceof Response) return scoped;
-      result.record = scoped;
+      result.record = engine.encodeRecord(entityName, scoped);
     }
     return c.json(result);
   }
@@ -579,7 +568,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
         limit: pageNumber(args.limit, "limit", 50),
         offset: pageNumber(args.offset, "offset", 0),
       });
-      return text(items);
+      return text(items.map((item) => engine.encodeRecord(entityName, item)));
     }
 
     if (target.operation === "create") {
@@ -729,7 +718,8 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
         return sendProblem(c, 403, readCheck.code ?? "PERMISSION_DENIED", readCheck.reason);
       }
       const version = typeof record.version === "number" ? record.version : 1;
-      return c.json(screens.form(viewId, { id, data: record, version }, viewerOf(actor)));
+      const data = engine.encodeRecord(view.entity!, record);
+      return c.json(screens.form(viewId, { id, data, version }, viewerOf(actor)));
     });
   }
 
@@ -829,7 +819,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     });
 
     return c.json({
-      items: records,
+      items: records.map((record) => engine.encodeRecord(entityName, record)),
       total,
       limit,
       offset,
@@ -879,7 +869,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     if (created instanceof Response) return created;
     await dispatchEvents(made.events as EngineEvent[], tenantId);
     await dispatchEffects(made.effects as EngineEffect[], String(created.id), tenantId);
-    return created;
+    return engine.encodeRecord(entityName, created);
   }
 
   // ---------------------------------------------------------------------------
@@ -890,98 +880,21 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
 
   app.get("/api/:entity/queries/:queryName", async (c) => {
     const entityParam = c.req.param("entity");
-    const queryName = c.req.param("queryName");
     const entityName = resolveEntityName(entityParam);
     if (!entityName) {
       return sendProblem(c, 404, "UNKNOWN_ENTITY", `Entity '${entityParam}' does not exist`);
     }
-
-    // Query must be explicitly declared for this entity (no entity-name fallback).
-    const queryDef = kir.queries?.[queryName];
-    if (!queryDef || queryDef.from !== entityName) {
-      return sendProblem(
-        c,
-        404,
-        "NOT_FOUND",
-        `Query '${queryName}' is not defined for entity '${entityName}'`
-      );
-    }
-
-    const actor = getActorContext(c);
-    const tenantId = getTenantId(c);
-
-    const canRead = engine.canOperate(entityName, "read", actor);
-    if (!canRead.allowed) {
-      return sendProblem(c, 403, canRead.code ?? "PERMISSION_DENIED", listDenial(canRead));
-    }
-
-    try {
-      const queryParams: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(c.req.query())) {
-        if (["limit", "offset", "sort", "cursor", "tenantId"].includes(k)) continue;
-        queryParams[k] = v;
-      }
-
-      const plan = engine.queryPlan(queryName, queryParams, actor);
-      if (plan.entity !== entityName) {
-        return sendProblem(
-          c,
-          404,
-          "NOT_FOUND",
-          `Query '${queryName}' reads entity '${plan.entity}', not '${entityName}'`
-        );
-      }
-
-      // Plan paging: client limit/offset/cursor override the plan defaults.
-      const limit = pageNumber(c.req.query("limit"), "limit", plan.limit ?? 20);
-      const cursor = decodeCursor(c.req.query("cursor"));
-      const offset = pageNumber(cursor ? cursor.offset : c.req.query("offset"), "offset", plan.offset ?? 0);
-      const effectiveSort = cursor?.sort ?? parseSortParam(c.req.query("sort")) ?? toQueryOptionsSort(plan.orderBy);
-
-      // The order of the query's definition goes before the one a caller asks for.
-      assertQueryFields(engine, entityName, undefined, effectiveSort);
-      const page = await listMatching(store, kir, entityName, {
-        where: plan.where,
-        actor,
-        sort: effectiveSort,
-        orderBy: plan.orderBy,
-        tenantId,
-        limit,
-        offset,
-      });
-      const { total } = page;
-      const records = applySelect(page.items, plan.select);
-
-      const links = buildNextCursor({
-        items: records,
-        limit,
-        total,
-        offset,
-        sort: effectiveSort,
-        makeUrl: (cursorValue: string) => cursorValue,
-      });
-
-      return c.json({
-        query: queryName,
-        items: records,
-        total,
-        limit,
-        offset,
-        ...(links.next ? { nextCursor: links.next } : {}),
-      });
-    } catch (err: unknown) {
-      // Only a predicate the evaluator refused is the caller's fault. Everything else reaching
-      // this catch is an internal fault, and answering 422 sent it to the client along with
-      // `err.message` — a connection string, a path, a fragment of SQL. A dangling import in
-      // this file was reported as a bad query until `QueryEvaluationError` gave the two apart.
-      if (err instanceof QueryEvaluationError) {
-        return sendProblem(c, 422, "QUERY_INVALID", err.message);
-      }
-      if (err instanceof Error && err.name === "ReadScopeError") {
-        return sendProblem(c, 403, "PERMISSION_DENIED", err.message);
-      }
-      throw err;
-    }
+    const answer = await answerNamedQuery({
+      kir,
+      engine,
+      store,
+      entityName,
+      queryName: c.req.param("queryName"),
+      params: c.req.query(),
+      actor: getActorContext(c),
+      tenantId: getTenantId(c),
+    });
+    return answer.ok ? c.json(answer.body) : sendProblem(c, answer.status, answer.code, answer.detail);
   });
 
   // ---------------------------------------------------------------------------
@@ -1045,34 +958,40 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
       }
     }
 
-    return item;
+    return engine.encodeRecord(entityName, item);
   }
 
-  app.put("/api/:entity/:id", async (c) => {
+  app.on(["PUT", "PATCH"], "/api/:entity/:id", async (c) => {
     const entityParam = c.req.param("entity");
     const id = c.req.param("id");
+    const method = c.req.method;
     const entityName = resolveEntityName(entityParam);
     if (!entityName) {
       return sendProblem(c, 404, "UNKNOWN_ENTITY", `Entity '${entityParam}' does not exist`);
     }
     const refused = refuseWrite(c, entityName, "update");
     if (refused) return refused;
-    return onceForKey(c, "PUT", async () => {
-      const sent = await readJsonBody(c);
+    return onceForKey(c, method, async () => {
+      const body = await readJsonBody(c);
       // Optimistic Concurrency version parsing
       const rawExpectedVersion = c.req.header("If-Match") || c.req.header("X-Expected-Version");
       const parsedVersion = rawExpectedVersion ? parseInt(rawExpectedVersion.replace(/"/g, ""), 10) : NaN;
+      // A PATCH is a PUT of what it makes of the stored record (ADR-0070).
+      const sent = method === "PATCH" ? (existing: Record<string, unknown>) => mergePatchWrite(existing, body) : body;
       const updated = await updateRecord(c, entityName, id, sent, Number.isNaN(parsedVersion) ? undefined : parsedVersion);
       return updated instanceof Response ? updated : { status: 200, body: updated };
     });
   });
 
-  /** Stores what `sent` changes on the record as it is, or as it was at `expectedVersion`. */
+  /**
+   * Stores what `write` changes on the record as it is, or as it was at `expectedVersion`. A function
+   * is given the stored record, once the caller may update it.
+   */
   async function updateRecord(
     c: Context<KerangkaHonoEnv>,
     entityName: string,
     id: string,
-    sent: Record<string, unknown>,
+    write: Record<string, unknown> | ((existing: Record<string, unknown>) => Record<string, unknown>),
     expectedVersion?: number
   ): Promise<Record<string, unknown> | Response> {
     const tenantId = getTenantId(c);
@@ -1086,6 +1005,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
       const decided = engine.canOperate(entityName, "update", actor, existing);
       if (!decided.allowed) return sendProblem(c, 403, decided.code ?? "PERMISSION_DENIED", decided.reason);
 
+      const sent = typeof write === "function" ? write(existing) : write;
       const change = engine.canChange(entityName, "update", existing, sent, actor);
       if (!change.allowed) return sendRefusal(c, change);
 
@@ -1100,10 +1020,11 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
       if (computed instanceof Response) return computed;
 
       try {
-        return await store.update<Record<string, unknown>>(entityName, id, computed, {
+        const updated = await store.update<Record<string, unknown>>(entityName, id, computed, {
           ...writtenBy(c),
           expectedVersion: expectedVersion ?? versionRead(existing),
         });
+        return engine.encodeRecord(entityName, updated);
       } catch (err: unknown) {
         // The version the caller named is not the record's, and reading it again changes nothing.
         if (err instanceof VersionConflictError && expectedVersion !== undefined) {
@@ -1328,7 +1249,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
 
     await dispatchEvents(change.result.events as EngineEvent[] | undefined, tenantId);
     await dispatchEffects(change.result.effects as EngineEffect[] | undefined, id, tenantId);
-    return change;
+    return { result: change.result, record: engine.encodeRecord(entityName, change.record) };
   }
 
   /** Answers a request for an action or a transition, once for each `Idempotency-Key`. */
@@ -1393,6 +1314,16 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
       );
     }
     return answerChange(c, entityName, c.req.param("id"), "transition", transitionName);
+  });
+
+  // An entity path answers 405 to a method it has no route for. Said where nothing else matched, so
+  // that a route a host adds to this app still comes first.
+  app.notFound((c) => {
+    const [, root, entityParam = "", ...rest] = c.req.path.split("/");
+    const allowed = root === "api" && resolveEntityName(entityParam) ? allowedMethods(rest) : undefined;
+    if (!allowed || allowed.includes(c.req.method)) return c.text("404 Not Found", 404);
+    c.header("Allow", allowed.join(", "));
+    return sendProblem(c, 405, "METHOD_NOT_ALLOWED", `${c.req.path} answers ${allowed.join(", ")}, not ${c.req.method}.`);
   });
 
   const rawRequest = app.request.bind(app);
