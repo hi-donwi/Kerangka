@@ -53,14 +53,13 @@ import {
   completeIdempotent,
   computeRequestFingerprint,
   DEFAULT_MAX_BODY_BYTES,
-  evaluateWhereInMemory,
-  fieldTypeLookup,
   listDenial,
   listMatching,
   MemoryIdempotencyStore,
   mergePatchWrite,
   pageNumber,
   payloadTooLarge,
+  RecordAccess,
   scopedIdempotencyKey,
   type IdempotencyStore,
   createApiPage,
@@ -336,6 +335,7 @@ export class KerangkaServer {
   readonly session: SessionStoreLike | null;
   readonly runner: SchedulerRunner;
   readonly engine: Engine;
+  private readonly access: RecordAccess;
   openApiSpec: Record<string, unknown>;
   readonly graphqlSchema: string;
   readonly mcpTools: McpToolDefinition[];
@@ -404,6 +404,7 @@ export class KerangkaServer {
     this.studioHost = options.studioHost;
     this.apiPageEnabled = options.apiPage !== false;
     this.engine = new Engine(kir);
+    this.access = new RecordAccess(kir, this.engine);
 
     this.schedules = new ModelSchedules(kir, this.engine, this.store, this.scheduler, (message) => this.warn(message));
     this.policies = new ModelPolicies(kir, this.engine, this.scheduler, (message) => this.warn(message));
@@ -751,7 +752,7 @@ export class KerangkaServer {
           return;
         }
         const { created } = await this.storeNew(entityName, made, { ...actor, tenantId });
-        return { status: 201, body: this.engine.encodeRecord(entityName, created) };
+        return { status: 201, body: this.access.changed(entityName, actor, created) };
       }
     }
 
@@ -865,10 +866,8 @@ export class KerangkaServer {
               actor: actor?.id ? { id: actor.id } : undefined,
               expectedVersion: expectedVersion ?? versionRead(existing),
             });
-            const updatedWire = this.engine.encodeRecord(entityName, updated);
-
             this.broadcastChange(entityName, { operation: "update", id, version: versionRead(updated), tenantId }, [existing, updated]);
-            return { status: 200, body: updatedWire };
+            return { status: 200, body: this.access.changed(entityName, actor, updated as Record<string, unknown>) };
           } catch (err: unknown) {
             // The version the caller named is not the record's, and reading it again changes nothing.
             if (err instanceof VersionConflictError && expectedVersion !== undefined) {
@@ -974,8 +973,8 @@ export class KerangkaServer {
         } = {
           ok: true,
           action: actionName,
-          record: this.engine.encodeRecord(entityName, stored),
-          events: result.events,
+          record: this.access.changed(entityName, actor, stored),
+          events: this.access.emitted(entityName, actor, stored, result.events),
         };
         if (effectsFailed.length > 0) resPayload.effectsFailed = effectsFailed;
 
@@ -1087,40 +1086,27 @@ export class KerangkaServer {
     return { allowed: false, code: decision.code ?? "PERMISSION_DENIED", reason: reason ?? "Permission denied." };
   }
 
-  /** Whether `actor` may read this one record: its read permission, then its read filter. */
-  private canReadRecord(
-    entityName: string,
-    actor: ActorContext | undefined,
-    record: Record<string, unknown>
-  ): { allowed: true } | { allowed: false; code: string; reason: string } {
-    const permitted = this.permit(entityName, "read", actor, record);
-    if (!permitted.allowed) return permitted;
-    const scope = this.engine.authorizeRead(entityName, actor);
-    if (!scope.allowed) {
-      return { allowed: false, code: scope.code ?? "PERMISSION_DENIED", reason: scope.reason ?? "Read denied." };
-    }
-    if (scope.where && evaluateWhereInMemory([record], scope.where, actor, fieldTypeLookup(this.kir, entityName)).length === 0) {
-      return { allowed: false, code: "PERMISSION_DENIED", reason: `Access to '${entityName}' is denied by its read filter.` };
-    }
-    return { allowed: true };
-  }
-
   private authorizeRecordRead(
     res: http.ServerResponse,
     entityName: string,
     actor: ActorContext | undefined,
     record: Record<string, unknown>
   ): boolean {
-    const decision = this.canReadRecord(entityName, actor, record);
+    const decision = this.access.mayRead(entityName, actor, record);
     if (decision.allowed) return true;
     this.sendProblem(res, 403, "Forbidden", decision.reason, decision.code);
     return false;
   }
 
-  /** A record, or a list of them, as a tool result shows it: in its wire form, as REST answers it. */
-  private recordText(entityName: string, value: unknown): string {
-    const wire = (record: unknown) => this.engine.encodeRecord(entityName, record as Record<string, unknown>);
+  /** Records that a tool was asked for, in their wire form, as REST answers them. */
+  private recordText(entityName: string, value: Record<string, unknown> | Record<string, unknown>[]): string {
+    const wire = (record: Record<string, unknown>) => this.engine.encodeRecord(entityName, record);
     return JSON.stringify(Array.isArray(value) ? value.map(wire) : wire(value), null, 2);
+  }
+
+  /** The record that a tool changed, as far as its caller may read it. */
+  private changedText(entityName: string, actor: ActorContext | undefined, record: Record<string, unknown>): string {
+    return JSON.stringify(this.access.changed(entityName, actor, record), null, 2);
   }
 
   /** Throws the refusal for an MCP tool, which reports it as `isError`. */
@@ -1255,7 +1241,7 @@ export class KerangkaServer {
       if (target.operation === "get") {
         const item = await this.store.get<Record<string, unknown>>(entityName, args.id, { tenantId: actor?.tenantId });
         if (!item) throw new RefusedError(`${entityName} with id '${args.id}' not found.`);
-        this.mcpRequire(this.canReadRecord(entityName, actor, item));
+        this.mcpRequire(this.access.mayRead(entityName, actor, item));
         return {
           content: [{ type: "text", text: this.recordText(entityName, item) }],
         };
@@ -1274,7 +1260,7 @@ export class KerangkaServer {
           content: [
             {
               type: "text",
-              text: `Created ${entityName} with ID '${id}':\n${this.recordText(entityName, created)}` + notDelivered(undelivered),
+              text: `Created ${entityName} with ID '${id}':\n${this.changedText(entityName, actor, created)}` + notDelivered(undelivered),
             },
           ],
         };
@@ -1306,7 +1292,7 @@ export class KerangkaServer {
           content: [
             {
               type: "text",
-              text: `Updated ${entityName} '${id}':\n${this.recordText(entityName, updated)}`,
+              text: `Updated ${entityName} '${id}':\n${this.changedText(entityName, actor, updated)}`,
             },
           ],
         };
@@ -1350,7 +1336,7 @@ export class KerangkaServer {
               text:
                 (this.engine.deletesRecord(entityName, actionName)
                   ? `Deleted ${entityName} '${args.id}'.`
-                  : `Action '${actionName}' executed successfully on ${entityName} ${args.id}.\nNew State:\n${this.recordText(entityName, record!)}`) +
+                  : `Action '${actionName}' executed successfully on ${entityName} ${args.id}.\nNew State:\n${this.changedText(entityName, actor, record!)}`) +
                 notDelivered(undelivered),
             },
           ],
@@ -1378,7 +1364,7 @@ export class KerangkaServer {
           {
             type: "text",
             text:
-              `Transition '${actionName}' executed successfully on ${entityName} ${args.id}.\nNew State:\n${this.recordText(entityName, record!)}` +
+              `Transition '${actionName}' executed successfully on ${entityName} ${args.id}.\nNew State:\n${this.changedText(entityName, actor, record!)}` +
               notDelivered(undelivered),
           },
         ],
@@ -1562,7 +1548,7 @@ export class KerangkaServer {
     if (!decision.allowed && decision.code !== "PERMISSION_NEEDS_RECORD") return undefined;
     if (!this.engine.authorizeRead(entityName, actor).allowed) return undefined;
     const found = await this.store.find(entityName, undefined, { tenantId });
-    return (found.items as Record<string, unknown>[]).filter((record) => this.canReadRecord(entityName, actor, record).allowed);
+    return (found.items as Record<string, unknown>[]).filter((record) => this.access.mayRead(entityName, actor, record).allowed);
   }
 
   /** One record's edit form, with its data and version, for an actor who may read that record. */
@@ -1773,7 +1759,7 @@ export class KerangkaServer {
       if (subscriber.tenantId !== undefined && subscriber.tenantId !== change.tenantId) continue;
       if (subscriber.res.writableEnded) continue;
       const readable = records.some(
-        (record) => this.canReadRecord(entityName, subscriber.actor, record as Record<string, unknown>).allowed
+        (record) => this.access.mayRead(entityName, subscriber.actor, record as Record<string, unknown>).allowed
       );
       if (!readable) continue;
       subscriber.res.write(frame);

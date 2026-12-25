@@ -13,5 +13,6 @@ export * from "./query-eval.js";
 export * from "./query-params.js";
 export * from "./named-query.js";
 export * from "./merge-patch.js";
+export * from "./record-access.js";
 export * from "./hono-app.js";
 export * from "./api-page.js";

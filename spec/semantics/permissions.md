@@ -6,7 +6,7 @@
 ## 1. Overview
 
 A model says who may do what. The engine decides it, and a server asks the engine before it answers. This document gathers
-what ADR-0040, ADR-0044, ADR-0056, ADR-0064, ADR-0068, ADR-0069 and ADR-0072 decide.
+what ADR-0040, ADR-0044, ADR-0056, ADR-0064, ADR-0068, ADR-0069, ADR-0072 and ADR-0073 decide.
 
 Every check fails closed (ADR-0008): a condition that is `false`, `null` or no truth value, or that cannot be evaluated,
 grants nothing.
@@ -54,6 +54,9 @@ conditions: that is what `when` is for.
 
 An action called `create`, `update` or `delete` is that operation (ADR-0064). Where both the action and `permissions` say
 who may, an actor needs both.
+
+An actor may be allowed to change a record that they may not read. A server then does it, and answers with the key of the
+record and nothing else of it, also in the events of the answer. What counts is the record after the change.
 
 ## 5. Conditions
 

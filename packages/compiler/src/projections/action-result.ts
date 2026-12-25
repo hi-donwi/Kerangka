@@ -12,12 +12,12 @@
  * emitted document, so the two cannot drift apart again.
  */
 
-/** The CloudEvents 1.0 envelope a run's events arrive in (ADR-0023). */
-export function cloudEventSchema(): Record<string, unknown> {
+/** The CloudEvents 1.0 envelope a run's events arrive in (ADR-0023), or one that may lack its `data` (ADR-0073). */
+export function cloudEventSchema(bare = false): Record<string, unknown> {
   return {
     type: "object",
     description: "A CloudEvent 1.0 envelope; unknown members are extension attributes.",
-    required: ["specversion", "id", "source", "type", "time", "datacontenttype", "data"],
+    required: ["specversion", "id", "source", "type", "time", "datacontenttype", ...(bare ? [] : ["data"])],
     properties: {
       specversion: { type: "string", const: "1.0" },
       id: { type: "string" },
@@ -36,27 +36,33 @@ export function cloudEventSchema(): Record<string, unknown> {
   };
 }
 
+/** The record that a run answers with, or the key alone where `keyOnly` is its schema. */
+export function recordAfterSchema(entityName: string, keyOnly?: Record<string, unknown>): Record<string, unknown> {
+  const $ref = `#/components/schemas/${entityName}`;
+  const description = `The ${entityName} as stored after the run.`;
+  return keyOnly ? { anyOf: [{ $ref }, keyOnly], description } : { $ref, description };
+}
+
 /**
  * The result of running an action or a workflow transition on a record.
  *
  * `record` is the aggregate after the run, not the request body: an action may compute
  * fields, so echoing the input would be a lie about what was stored.
+ *
+ * `keyOnly` is the schema of the key alone, where the caller may be one who may not read the record.
  */
-export function actionResultSchema(entityName: string): Record<string, unknown> {
+export function actionResultSchema(entityName: string, keyOnly?: Record<string, unknown>): Record<string, unknown> {
   return {
     type: "object",
     required: ["ok", "action", "record", "events"],
     properties: {
       ok: { type: "boolean", description: "True when the run succeeded and the record was written." },
       action: { type: "string", description: "The action or transition that ran." },
-      record: {
-        $ref: `#/components/schemas/${entityName}`,
-        description: `The ${entityName} as stored after the run.`
-      },
+      record: recordAfterSchema(entityName, keyOnly),
       events: {
         type: "array",
         description: "The events the run emitted, in order.",
-        items: cloudEventSchema()
+        items: cloudEventSchema(keyOnly !== undefined)
       },
       // Absent when everything was delivered, so a clean run's body is unchanged. Present
       // means the aggregate was written and at least one host effect was not performed:

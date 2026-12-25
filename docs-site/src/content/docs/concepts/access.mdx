@@ -56,6 +56,10 @@ A list evaluates simple conditions: comparisons of fields, literals, `now()`, an
 joined with `&&`, `||`, and `!`. If one is more than that, such as `len(note) > 3`, its roles read one record
 at a time and cannot list. `kerangka verify` tells you.
 
+Someone may change a record that they may not read, such as a visitor who sends in a report. The answer then
+has the key of the record and nothing else. The same goes for whoever hands a record over to someone else, and
+may not read it afterwards.
+
 ## Read filters
 
 `readFilter` narrows down what everyone reads, whatever their role:

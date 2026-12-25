@@ -17,6 +17,12 @@ All notable changes to this project are documented here. The format follows
   arguments have no effect. In a deployment, check that your proxy or host sets `X-Actor-Id`, `X-Actor-Roles` and
   `X-Tenant-Id` for this path as for the others, and removes what a client sent. A client that named itself in the
   arguments is now refused. In logs, look for calls whose arguments claim roles they should not have.
+- **The answer to a change holds only what its caller may read.** A create, an update, an action and a transition
+  answered with the whole stored record, also a caller whom `permissions.read`, its condition or the read filter keeps
+  from reading it. Such a caller now gets the key of the record, and the events of the answer without their `data`: from
+  the REST routes and MCP tools of the Node server, the Hono adapter, and the Go server (ADR-0073). The change itself is
+  allowed as before. Look at models where a role may change an entity and not read all of it. An update that moves a
+  record out of the read filter, such as one that archives it, is answered with the key too.
 
 ### Added
 
