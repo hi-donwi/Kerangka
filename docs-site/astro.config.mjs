@@ -31,6 +31,7 @@ export default defineConfig({
             { label: 'Kerangka Model', link: '/concepts/kerangka-model/' },
             { label: 'Field, Expression, and Validation', link: '/concepts/validation/' },
             { label: 'Actions, Workflows, and Decisions', link: '/concepts/workflow/' },
+            { label: 'Reuse', link: '/concepts/reuse/' },
             { label: 'Generated Contracts and UIDL', link: '/concepts/contracts/' }
           ]
         },
