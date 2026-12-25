@@ -87,8 +87,9 @@ export class ModelSchedules {
     };
     if (operation === "create") {
       // The key follows from the run, so a run that is tried again does not make a second record.
-      const key = schedule.input?.[this.keyOf(entityName)];
-      await enqueue(String(key ?? `${entityName.toLowerCase()}_${idOf(job.id)}`));
+      const key = schedule.input?.[this.keyOf(entityName)] ?? this.engine.madeKey(entityName, idOf(job.id));
+      if (key !== undefined) return enqueue(String(key));
+      this.warn(`The schedule '${rule.schedule}' does not run: the key of ${entityName} is a number, and its \`input\` gives none.`);
       return;
     }
     for (const [key, tenantId] of await this.picked(rule.schedule, entityName, schedule.for ?? "true", now)) {

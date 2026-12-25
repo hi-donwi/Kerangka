@@ -62,11 +62,14 @@ export class ModelPolicies {
         // The key follows from the event, so a job that is tried again does not make a second record.
         const target =
           operation === "create"
-            ? String(input[entity.key ?? "id"] ?? (targetId || `${entityName.toLowerCase()}_${id}`))
+            ? (input[entity.key ?? "id"] ?? (targetId || this.engine.madeKey(entityName, id)))
             : targetId;
+        if (operation === "create" && target === undefined) {
+          return refuse(`the key of ${entityName} is a number, and its \`with\` gives none.`);
+        }
         if (!target) return refuse(`its \`target\` names no ${entityName} to run '${action}' on.`);
 
-        return [{ id: `${JOB}:${id}`, tenantId, reaction: { policy, event: event.type, action, target, input, depth: depth + 1 } }];
+        return [{ id: `${JOB}:${id}`, tenantId, reaction: { policy, event: event.type, action, target: String(target), input, depth: depth + 1 } }];
       })
     );
   }

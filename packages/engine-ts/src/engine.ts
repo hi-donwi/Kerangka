@@ -129,6 +129,9 @@ const BLANK_IS_ABSENT = new Set([
   "date", "datetime", "instant", "time", "email", "url", "uuid", "enum", "ref",
 ]);
 
+/** The types of a field that hold a number. */
+const NUMBER_TYPES = new Set(["int", "integer", "float", "number", "double", "decimal"]);
+
 /** A decision cell that names a range, such as `[0..100)` or `[-5 .. 5]`. */
 const DECISION_RANGE = /^([[(])\s*(-?[0-9.]+)\s*\.\.\s*(-?[0-9.]+)\s*([\])])$/;
 
@@ -209,6 +212,12 @@ function temporalProblem(type: string, value: unknown): string | undefined {
 const INT_WIRE = /^-?\d+$/;
 const EMAIL_SIMPLE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** A hash of 32 hex digits or more as a UUID of version 8, the one for values of one's own (RFC 9562). */
+function uuidOf(hash: string): string {
+  const variant = ((parseInt(hash[16]!, 16) & 0x3) | 0x8).toString(16);
+  return [hash.slice(0, 8), hash.slice(8, 12), `8${hash.slice(13, 16)}`, variant + hash.slice(17, 20), hash.slice(20, 32)].join("-");
+}
 
 /** The length of a string as spec/semantics/strings.md counts it: Unicode code points, not UTF-16 units. */
 function codePointLength(text: string): number {
@@ -2242,6 +2251,21 @@ export class Engine {
       return { ok: false, code: "INPUT_INVALID", reason, errors: validation.errors };
     }
     return { ok: true, record: this.compute(entityName, record, now), events, effects };
+  }
+
+  /**
+   * A key for a new record that came without one, of the type the model gives the key.
+   *
+   * @param unique What no other record has: a random UUID, or a hash that a job which is tried again
+   *   arrives at again.
+   * @returns Nothing where the key is a number, which only a store can count.
+   */
+  madeKey(entityName: string, unique: string): string | undefined {
+    const { key = "id", fields } = this.ir.entities?.[entityName] ?? {};
+    const type = fields?.[key]?.type;
+    if (type && NUMBER_TYPES.has(type)) return undefined;
+    if (type !== "uuid") return `${entityName.toLowerCase()}_${unique}`;
+    return UUID_SHAPE.test(unique) ? unique : uuidOf(unique);
   }
 
   /**
