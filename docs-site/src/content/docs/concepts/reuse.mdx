@@ -1,0 +1,120 @@
+---
+title: Reuse
+description: Write a type, an expression, or a set of fields once and use it across a model
+---
+
+A model has five ways to write something once. The compiler writes each of them out, so an engine
+runs an ordinary model. `kerangka expand <file>` prints the result.
+
+| Use | To share |
+|---|---|
+| `types` | What a value looks like, with its own rules |
+| `defs` | An expression, or a function |
+| `traits` | Fields, rules, defaults, permissions, and a read filter |
+| Templates | A workflow, an action, a view, or an entity with parameters |
+| Packages | All of the above, between models |
+
+Types, defs, and the permissions of a trait need version 0.9.0.
+
+## Types
+
+A type gives a name to a value. Use the name where you would write the type of a field:
+
+```json
+"types": {
+  "Score": "int >= 0 <= 100",
+  "Slot": {
+    "fields": { "start": "datetime!", "end": "datetime!" },
+    "rules": ["start <= end"]
+  }
+},
+"entities": {
+  "Review": {
+    "fields": {
+      "id": "uuid",
+      "score": "Score!",
+      "slot": "Slot",
+      "breaks": "list(Slot)"
+    }
+  }
+}
+```
+
+`Score` has a base type and limits. A field may make the limits narrower. `Slot` is an object: its
+fields are checked wherever a `Slot` stands, and then its rules. A key it does not declare is
+refused. The error names the place, such as `breaks.0`.
+
+`@kerangka/std` has `Money`, `Address`, and `Period`. A type of your own takes the place of one with
+the same name.
+
+## Defs
+
+A def is an expression with a name, or a function with parameters:
+
+```json
+"defs": {
+  "isOverdue": "status == 'sent' && dueDate < today()",
+  "withTax": { "params": ["amount", "rate"], "expr": "round(amount * (1 + rate), 2)" }
+}
+```
+
+Use one wherever an expression stands, such as in a rule, a guard, a computed field, a query, or a
+permission:
+
+```json
+"total": { "type": "decimal(12,2)", "compute": "withTax(subtotal, 0.11)" }
+```
+
+A name in a def means what it means where you use the def. `isOverdue` therefore works on every
+entity with a `status` and a `dueDate`. A def may use other defs, but not itself.
+
+## Traits
+
+A trait adds a set of members to every entity that lists it:
+
+```json
+"traits": {
+  "owned": {
+    "fields": { "owner": "string!" },
+    "permissions": {
+      "read": ["clerk", "manager"],
+      "update": { "clerk": "owner == actor.id", "manager": true }
+    }
+  }
+},
+"entities": {
+  "Quote": { "traits": ["owned"], "fields": { "id": "uuid", "title": "string!" } },
+  "Note": {
+    "traits": [{ "trait": "owned", "exclude": ["permissions.update"] }],
+    "fields": { "id": "uuid" }
+  }
+}
+```
+
+A trait may hold `fields`, `defaults`, `rules`, `invariants`, `permissions`, and a `readFilter`. It
+never overrides: two definitions of one field, or two answers to who may do an operation, are an
+error. Leave a member out with `exclude`.
+
+## Templates
+
+A template is a fragment with parameters. This gives an entity the approval workflow of
+`@kerangka/std`:
+
+```json
+"workflow": {
+  "use": "std:approval",
+  "with": { "submitter": "employee", "approver": "manager" }
+}
+```
+
+## Packages
+
+A package is a folder or an npm package with a `kerangka.json` that declares `types`, `defs`, `traits`,
+and `templates`. A model names the packages it uses:
+
+```json
+"packages": { "@acme/standards": "file:./standards" }
+```
+
+`kerangka pkg lock` records the contents of each package in `kerangka.lock`. When a package changes
+without a new lock, the model does not compile.
