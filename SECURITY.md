@@ -6,8 +6,8 @@ Kerangka takes security seriously across its specification, compiler, and langua
 
 | Version | Supported |
 |---|---|
-| 0.3.x | Yes |
-| < 0.3 | No |
+| 0.8.x | Yes |
+| < 0.8 | No |
 
 ## Reporting a Vulnerability
 

@@ -33,6 +33,7 @@ development dependencies and fails on high/critical findings or scanner errors.
 | `astro.config.mjs` | Sidebar, base path, edit links |
 | `release.json` | Version, channel, base path, output directory |
 | `scripts/check-links.mjs` | Internal link check over the built site |
+| `scripts/write-licenses.mjs` | License texts of the packages whose code is in the built site |
 | `e2e/` | Production-build browser smoke tests |
 | `dist/` | Build output (gitignored) |
 
@@ -78,7 +79,8 @@ shadow a released version. See
 | `uidl-runtime` | 0.4.2 | MIT |
 | Playwright | 1.64.1 | Apache-2.0 |
 
-Kerangka itself is Apache-2.0. Content is authored in this repository; no third-party
+Kerangka itself is Apache-2.0. The built site holds the license texts of the packages whose code it carries, in
+`licenses.txt`. Content is authored in this repository; no third-party
 prose or branding is copied into the site.
 
 ## Dependency maintenance
@@ -87,7 +89,7 @@ Astro 7.4 and Starlight 0.42 replace the vulnerable Astro 5 toolchain. The conte
 configuration now uses the documented `docsLoader()` API rather than legacy collection
 compatibility. The Markdown processor peer is declared explicitly.
 
-As of 2026-12-23, npm audit --include=dev reports no finding. SVGO still
+As of 2026-12-25, npm audit --include=dev reports no finding. SVGO still
 asks for css-select 6, which has no patched domutils, so `package.json` overrides it with
 css-select 7. Remove the override once SVGO asks for that version itself.
 

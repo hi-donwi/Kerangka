@@ -6,12 +6,12 @@
   "scripts": {
     "dev": "astro dev",
     "start": "astro dev",
-    "build": "astro build",
+    "build": "astro build && node scripts/write-licenses.mjs",
     "preview": "astro preview",
     "check": "astro check",
     "check:links": "node scripts/check-links.mjs",
     "audit:security": "npm audit --include=dev --audit-level=high",
-    "verify": "astro build && node scripts/check-links.mjs",
+    "verify": "npm run build && node scripts/check-links.mjs",
     "test:e2e": "playwright test"
   },
   "dependencies": {
