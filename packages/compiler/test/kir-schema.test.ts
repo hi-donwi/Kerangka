@@ -18,7 +18,7 @@ const everything = {
   meta: { title: "Everything", description: "Each part of a model", version: "1.2.0", timezone: "Asia/Jakarta" },
   roles: ["admin", "clerk"],
   multitenancy: { strategy: "discriminator", field: "orgId", header: "X-Org", claim: "org" },
-  types: { Money: "decimal(12,2)", Address: { street: "string!", city: "string" } },
+  types: { Money: "decimal(12,2)", Address: { fields: { street: "string!", city: "string" }, rules: ["len(street) > 0"] } },
   traits: { owned: { fields: { ownerId: { type: "string!", system: true, immutable: true } }, readFilter: "ownerId == actor.id" } },
   entities: {
     Line: { embedded: true, fields: { name: "string!", price: "decimal(12,2)! >= 0" } },
@@ -36,6 +36,7 @@ const everything = {
         tags: "list(string)",
         parent: "ref(Order)",
         price: "Money",
+        ship: "Address",
         archived: "bool = false",
       },
       rules: [

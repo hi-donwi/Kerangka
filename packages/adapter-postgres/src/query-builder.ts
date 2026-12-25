@@ -5,7 +5,7 @@
  * License: Apache-2.0
  */
 
-import { columnOf, KIRDocument, sqlColumnType, sqlIdentifier, tenantColumn, toSnakeCase } from "@kerangka/compiler";
+import { columnOf, holdsValue, KIRDocument, sqlColumnType, sqlIdentifier, tenantColumn, toSnakeCase } from "@kerangka/compiler";
 import { calendarDate } from "./calendar-date.js";
 import {
   OutboxMessage,
@@ -425,6 +425,7 @@ export class PostgresQueryBuilder {
     const definition = this.kir?.entities[entityName]?.fields[field];
     if (!this.kir || !definition) return true;
     if (definition.type === "ref" && this.kir.entities[definition.target ?? ""]?.embedded) return false;
+    if (holdsValue(this.kir, definition)) return false;
     return /^(TEXT|VARCHAR)/.test(sqlColumnType(this.kir, definition, "postgres"));
   }
 

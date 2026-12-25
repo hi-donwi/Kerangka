@@ -16,7 +16,7 @@
 
 import { normalizeField } from "../shorthand.js";
 import { FieldDefinition, KIRDocument } from "../types.js";
-import { embeddedTargetsOf, toJsonSchemaField } from "./json-schema-field.js";
+import { embeddedTargetsOf, toJsonSchemaField, valueTypeSchemas } from "./json-schema-field.js";
 
 export const JSON_SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema";
 
@@ -35,10 +35,10 @@ export class JSONSchemaGenerator {
   static generate(kir: KIRDocument, options: JSONSchemaOptions = {}): Record<string, unknown> {
     const entities = (kir.entities ?? {}) as Record<string, { fields?: Record<string, unknown>; embedded?: boolean }>;
     const events = (kir.events ?? {}) as Record<string, Record<string, unknown>>;
-    const embedded = embeddedTargetsOf(entities);
+    const embedded = embeddedTargetsOf(kir);
     const fieldOptions = { refBase: "#/$defs", embeddedTargets: embedded };
 
-    const defs: Record<string, unknown> = {};
+    const defs: Record<string, unknown> = valueTypeSchemas(kir, fieldOptions);
 
     for (const [entityName, entity] of Object.entries(entities)) {
       defs[entityName] = this.objectSchema(

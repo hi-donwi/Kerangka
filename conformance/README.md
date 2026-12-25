@@ -48,7 +48,7 @@ compiler, of which there is one (ADR-0002).
 | Suite | Cases | TypeScript | Rust | Go | Python |
 |---|---|---|---|---|---|
 | `k1-expressions` | 108 | yes | yes | no | no |
-| `validation-rules` | 68 | yes | yes | no | no |
+| `validation-rules` | 76 | yes | yes | no | no |
 | `workflow-transitions` | 31 | yes | yes | no | no |
 | `operations` | 46 | yes | yes | no | no |
 | `decision-tables` | 24 | yes | yes | yes | yes |

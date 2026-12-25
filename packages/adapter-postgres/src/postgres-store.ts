@@ -571,12 +571,16 @@ export class PostgresStore implements StorePort {
   private async numbersInText(entityName: string): Promise<ReadonlySet<string>> {
     const known = this.textNumbers.get(entityName);
     if (known) return known;
+    // So is one of a field that had a named scalar type up to 0.8.1 (ADR-0066).
     const floats = Object.entries(this.kir?.entities[entityName]?.fields ?? {})
-      .filter(([, field]) => field.type === "float")
+      .filter(([, field]) => ["float", "int", "integer"].includes(field.type))
       .map(([property]) => toSnakeCase(property));
-    const { fields } = floats.length > 0
-      ? await this.send(`SELECT * FROM ${sqlIdentifier(toSnakeCase(entityName))} LIMIT 0`)
+    // A table that cannot be looked at is left to the statement that follows, which says why.
+    const looked = floats.length > 0
+      ? await this.send(`SELECT * FROM ${sqlIdentifier(toSnakeCase(entityName))} LIMIT 0`).catch(() => undefined)
       : { fields: undefined };
+    if (!looked) return new Set();
+    const { fields } = looked;
     const found = new Set(floats.filter((column) => isTextColumn(fields, column)));
     this.textNumbers.set(entityName, found);
     return found;
@@ -686,9 +690,11 @@ function documentIn(text: string): unknown {
  */
 function decodeColumn(type: string | undefined, value: unknown): unknown {
   if (value instanceof Date) return type === "date" ? calendarDate(value) : value.toISOString();
-  if (type === "float" && typeof value === "string") {
+  // A column of a named scalar type was TEXT up to 0.8.1 (ADR-0066).
+  if ((type === "float" || type === "int" || type === "integer") && typeof value === "string") {
     if (value.trim() === "") return null;
     if (Number.isFinite(Number(value))) return Number(value);
   }
+  if (type === "boolean" && (value === "true" || value === "false")) return value === "true";
   return value;
 }

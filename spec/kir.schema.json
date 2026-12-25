@@ -60,8 +60,8 @@
     },
     "types": {
       "type": "object",
-      "description": "Value types, by the name a field gives as its type.",
-      "additionalProperties": { "type": ["string", "object"] }
+      "description": "The object types, by the name a field gives as its type. A scalar type is not here: its fields have the base type.",
+      "additionalProperties": { "$ref": "#/$defs/valueType" }
     },
     "entities": {
       "type": "object",
@@ -261,6 +261,20 @@
           "$ref": "#/$defs/expression",
           "description": "Deterministic computation expression."
         }
+      }
+    },
+    "valueType": {
+      "type": "object",
+      "required": ["fields"],
+      "additionalProperties": false,
+      "properties": {
+        "description": { "type": "string" },
+        "fields": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/field" }
+        },
+        "rules": { "type": "array", "items": { "$ref": "#/$defs/rule" } },
+        "invariants": { "type": "array", "items": { "$ref": "#/$defs/invariant" } }
       }
     },
     "rule": {

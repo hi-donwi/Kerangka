@@ -685,7 +685,7 @@ export class Engine {
     if (value instanceof Decimal) return heldBy(def, value);
     // A form sends "" for a field it left empty. No value of these types is blank, a SQL column
     // of most of them refuses an empty string, and two blanks in a unique one would collide.
-    if (value === "" && BLANK_IS_ABSENT.has(type ?? "")) return null;
+    if (value === "" && (BLANK_IS_ABSENT.has(type ?? "") || this.valueTypeOf(def))) return null;
     if (type === "decimal") {
       return typeof value === "string" ? (exactDecimal(value.trim()) ?? value) : value;
     }
@@ -714,7 +714,13 @@ export class Engine {
       return entity.embedded ? this.decodeFields(entity.fields ?? {}, value, depth) : value;
     }
     const valueType = this.ir.types?.[target];
-    return valueType?.fields ? this.decodeFields(valueType.fields, value, depth) : value;
+    if (!valueType?.fields) return value;
+    // The defaults of a type are filled in as a value is read, so that what is stored has them.
+    const filled: Record<string, unknown> = { ...value };
+    for (const [name, field] of Object.entries(valueType.fields as Record<string, { default?: unknown }>)) {
+      if (filled[name] === undefined && field.default !== undefined) filled[name] = structuredClone(field.default);
+    }
+    return this.decodeFields(valueType.fields, filled, depth);
   }
 
   /**
@@ -871,7 +877,7 @@ export class Engine {
           }
         }
       }
-      result[fieldName] = defaultValue;
+      result[fieldName] = this.valueTypeOf(fieldDef) ? this.decodeValue(fieldDef, structuredClone(defaultValue), 0) : defaultValue;
     }
     return withoutDecimals(result);
   }
@@ -934,7 +940,8 @@ export class Engine {
     record: Record<string, unknown>,
     prefix: string,
     errors: ValidationErrorItem[],
-    depth: number
+    depth: number,
+    now?: string | Date
   ): void {
     for (const [fieldName, fieldDef] of Object.entries(defs)) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -951,7 +958,7 @@ export class Engine {
         continue;
       }
 
-      if (val !== undefined && val !== null) this.validateValue(f, val, path, errors, depth);
+      if (val !== undefined && val !== null) this.validateValue(f, val, path, errors, depth, now);
     }
   }
 
@@ -962,7 +969,8 @@ export class Engine {
     val: unknown,
     path: string,
     errors: ValidationErrorItem[],
-    depth: number
+    depth: number,
+    now?: string | Date
   ): void {
     // Decoded above, so a decimal that is still not numeric was never one. Its min and
     // max below compare numbers only, so letting it through would skip them silently.
@@ -1034,7 +1042,7 @@ export class Engine {
         code: "INVALID_ENUM_VALUE",
       });
     }
-    this.validateEmbedded(f, val, path, errors, depth);
+    this.validateEmbedded(f, val, path, errors, depth, now);
   }
 
   /**
@@ -1089,13 +1097,100 @@ export class Engine {
     }
   }
 
+  /** The object type of `types` that a field, or an entry of a list, holds, if it holds one. */
+  private valueTypeOf(def: unknown) {
+    const type = fieldTypeName(def);
+    const target = type === "ref" ? (def as { target?: string }).target : type;
+    if (!target || this.ir.entities?.[target]) return undefined;
+    const valueType = this.ir.types?.[target];
+    return valueType?.fields ? { name: target, ...valueType } : undefined;
+  }
+
+  /**
+   * A value of an object type (ADR-0066): nothing but its fields, each as declared, and then its
+   * rules. A rule is only asked about a value whose fields hold, so that it cannot fail for them.
+   */
+  private validateTyped(
+    type: NonNullable<ReturnType<Engine["valueTypeOf"]>>,
+    value: Record<string, unknown>,
+    path: string,
+    errors: ValidationErrorItem[],
+    depth: number,
+    now?: string | Date
+  ): void {
+    const before = errors.length;
+    // An IR of an older compiler has the fields as it was written, which nothing here reads.
+    if (Object.values(type.fields).some((field) => typeof field === "string")) {
+      errors.push({ field: path, message: `The type ${type.name} is not compiled; compile the model again`, code: "TYPE_UNSUPPORTED" });
+      return;
+    }
+    for (const key of Object.keys(value)) {
+      if (Object.hasOwn(type.fields, key) || value[key] === undefined) continue;
+      errors.push({
+        field: `${path}.${key}`,
+        message: `Field '${path}.${key}' is not a field of ${type.name}`,
+        code: "UNKNOWN_FIELD",
+      });
+    }
+    this.validateFields(type.fields, value, `${path}.`, errors, depth + 1, now);
+    if (errors.length > before) return;
+
+    const holds = (check: unknown): boolean | undefined => {
+      try {
+        return Boolean(evaluate(check as ExprNode, this.evalContext({ record: value, data: value, now })));
+      } catch {
+        return undefined;
+      }
+    };
+    for (const rule of type.rules ?? []) {
+      const passed = holds(rule.check);
+      if (passed) continue;
+      errors.push({
+        id: rule.id,
+        field: rule.field === undefined ? path : `${path}.${rule.field}`,
+        message: rule.message,
+        code: passed === false ? "RULE_FAILED" : "RULE_EVALUATION_ERROR",
+      });
+    }
+    for (const invariant of type.invariants ?? []) {
+      const passed = holds(invariant.assert);
+      if (passed) continue;
+      errors.push({
+        id: invariant.id,
+        field: path,
+        message: invariant.message,
+        code: passed === false ? "INVARIANT_FAILED" : "INVARIANT_EVALUATION_ERROR",
+      });
+    }
+  }
+
+  /**
+   * The first input of an action that is no value of the type it declares. An input that was not
+   * sent is not asked for here.
+   */
+  private inputError(
+    entityName: string,
+    opName: string,
+    input: Record<string, unknown>,
+    now: string,
+  ): ValidationErrorItem | undefined {
+    const defs = this.ir.entities?.[entityName]?.actions?.[opName]?.input as Record<string, unknown> | undefined;
+    const errors: ValidationErrorItem[] = [];
+    for (const [name, def] of Object.entries(defs ?? {})) {
+      const value = input?.[name];
+      if (value !== undefined && value !== null) this.validateValue(def, value, name, errors, 0, now);
+    }
+    return errors[0];
+  }
+
   /** Walks into a list of embedded rows, or one embedded row, and checks each against its entity. */
   private validateEmbedded(
     def: unknown,
     value: unknown,
     path: string,
     errors: ValidationErrorItem[],
-    depth: number
+    depth: number,
+    now?: string | Date
   ): void {
     if (depth > MAX_DECODE_DEPTH) return;
     const type = fieldTypeName(def);
@@ -1104,7 +1199,7 @@ export class Engine {
       if (Array.isArray(value) && element !== undefined) {
         value.forEach((entry, index) => {
           if (entry === undefined || entry === null || entry === "") return;
-          this.validateValue(element, entry, `${path}.${index}`, errors, depth + 1);
+          this.validateValue(element, entry, `${path}.${index}`, errors, depth + 1, now);
         });
       }
       return;
@@ -1112,7 +1207,9 @@ export class Engine {
     const target = type === "ref" ? (def as { target?: string }).target : type;
     if (!target || !isPlainRecord(value)) return;
     const entity = this.ir.entities?.[target];
-    if (entity?.embedded) this.validateFields(entity.fields ?? {}, value, `${path}.`, errors, depth + 1);
+    if (entity?.embedded) this.validateFields(entity.fields ?? {}, value, `${path}.`, errors, depth + 1, now);
+    const valueType = this.valueTypeOf(def);
+    if (valueType) this.validateTyped(valueType, value, path, errors, depth, now);
   }
 
   validate(
@@ -1132,7 +1229,7 @@ export class Engine {
     record = this.exactRecord(entityName, record);
 
     // 1. Field-level validation, and the rows of an embedded entity the record holds
-    this.validateFields(entity.fields ?? {}, record, "", errors, 0);
+    this.validateFields(entity.fields ?? {}, record, "", errors, 0, now);
 
     // 2. Business Rules validation
     if (Array.isArray(entity.rules)) {
@@ -1397,6 +1494,10 @@ export class Engine {
     const nowIso = options.now
       ? (typeof options.now === "string" ? options.now : options.now.toISOString())
       : new Date().toISOString();
+    const inputRefused = isTransition ? undefined : this.inputError(entityName, opName, input as Record<string, unknown>, nowIso);
+    if (inputRefused) {
+      return { ok: false, error: inputRefused.message, code: inputRefused.code };
+    }
     const workingRecord = this.exactlyComputed(entityName, record, nowIso);
     const nextRecord: Record<string, unknown> = { ...workingRecord };
     const events: CloudEvent[] = [];
@@ -1545,7 +1646,7 @@ export class Engine {
     }
 
     const projectedRecord = this.exactlyComputed(entityName, nextRecord, nowIso);
-    const fieldErr = this.changedFieldError(entityName, record, projectedRecord);
+    const fieldErr = this.changedFieldError(entityName, record, projectedRecord, nowIso);
     if (fieldErr) {
       return { ok: false, error: fieldErr.message, code: fieldErr.code };
     }
@@ -1587,6 +1688,7 @@ export class Engine {
     entityName: string,
     before: Record<string, unknown>,
     after: Record<string, unknown>,
+    now: string,
   ): ValidationErrorItem | undefined {
     const stored = this.decodeRecord(entityName, before);
     const next = withoutDecimals(after);
@@ -1594,7 +1696,7 @@ export class Engine {
       ([name]) => !sameValue(stored[name], next[name]),
     );
     const errors: ValidationErrorItem[] = [];
-    this.validateFields(Object.fromEntries(changed), this.exactRecord(entityName, after), "", errors, 0);
+    this.validateFields(Object.fromEntries(changed), this.exactRecord(entityName, after), "", errors, 0, now);
     return errors[0];
   }
 

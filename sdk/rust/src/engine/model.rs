@@ -22,8 +22,9 @@ pub(crate) struct Model {
     /// The time zone of the application, a name of the IANA database.
     pub(crate) timezone: String,
     pub(crate) entities: IndexMap<String, Entity>,
-    /// Value types such as `Money`, which are held inside a record.
-    pub(crate) types: IndexMap<String, Fields>,
+    /// Value types such as `Money`, which are held inside a record. Of each, the fields, the rules
+    /// and the invariants are read.
+    pub(crate) types: IndexMap<String, Entity>,
     pub(crate) decisions: IndexMap<String, Decision>,
     /// The field that holds the tenant, for a model of which every entity has one.
     pub(crate) tenant_field: Option<String>,
@@ -103,6 +104,8 @@ pub(crate) struct Field {
     pub(crate) default: Option<Default>,
     pub(crate) compute: Option<Expr>,
     pub(crate) element: Option<Box<Field>>,
+    /// A field that is still its shorthand, so nothing but its type and scale is known.
+    pub(crate) uncompiled: bool,
 }
 
 /// The value of a field a record is created without.
@@ -390,7 +393,7 @@ impl Model {
             }
             .unwrap_or_else(|| "UTC".into()),
             entities: root.each("entities", Entity::read)?,
-            types: root.each("types", |part| part.each("fields", Field::read))?,
+            types: root.each("types", Entity::read)?,
             decisions: root.each("decisions", |part| Decision::read(&part))?,
             tenant_field: match tenancy {
                 Some(part) => Some(part.text_of("field")?.unwrap_or_else(|| "tenantId".into())),
@@ -455,7 +458,7 @@ impl Entity {
 
 impl Field {
     /// A compiled field, or the shorthand of one (`"decimal(12,2)!"`), of which only the type and the
-    /// scale are read: that is how a value type holds its fields.
+    /// scale are read: that is how an older compiler wrote the fields of a value type.
     fn read(part: Part<'_>) -> Read<Self> {
         if let Some(text) = part.value.as_str() {
             let text = text.trim_start();
@@ -467,7 +470,9 @@ impl Field {
                 let scale = &rest[..rest.find(')')?];
                 precision.parse::<usize>().ok().and(scale.parse().ok())
             });
-            return Ok(Field::of(Kind::named(name, None), scale));
+            let mut field = Field::of(Kind::named(name, None), scale);
+            field.uncompiled = true;
+            return Ok(field);
         }
         part.map()?;
         let name = part
@@ -526,6 +531,7 @@ impl Field {
             default: None,
             compute: None,
             element: None,
+            uncompiled: false,
         }
     }
 }

@@ -91,6 +91,8 @@ export function formatSqlDefault(field: FieldDefinition, dialect: SQLDialect): s
  */
 export function sqlColumnType(kir: KIRDocument, field: FieldDefinition, dialect: SQLDialect): string {
   const isPg = dialect === "postgres";
+  // A value of an object type is one JSON document (ADR-0066).
+  if (holdsValue(kir, field)) return isPg ? "JSONB" : "TEXT";
   const key = keyOfReference(kir, field);
   switch (key?.type ?? field.type) {
     case "int":
@@ -124,6 +126,11 @@ export function sqlColumnType(kir: KIRDocument, field: FieldDefinition, dialect:
     default:
       return "TEXT";
   }
+}
+
+/** Whether a field holds a value of an object type of `types`. */
+export function holdsValue(kir: KIRDocument, field: FieldDefinition): boolean {
+  return !kir.entities[field.type] && typeof kir.types?.[field.type]?.fields === "object";
 }
 
 /** The key field a reference points at. A key can be a reference itself, as in a one-to-one relation. */

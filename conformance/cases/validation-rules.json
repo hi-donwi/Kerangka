@@ -1798,6 +1798,421 @@
       "expect": {
         "valid": true
       }
+    },
+    {
+      "id": "val-value-type-scalar-accepted",
+      "description": "A scalar type is its base type",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-value-types",
+          "types": {
+            "Score": {
+              "type": "integer",
+              "min": 0,
+              "max": 100
+            },
+            "Money": {
+              "fields": {
+                "amount": "decimal(12,2)!",
+                "currency": "string! = 'USD'"
+              },
+              "rules": [
+                "len(currency) == 3"
+              ]
+            },
+            "Price": {
+              "fields": {
+                "label": "string!",
+                "cost": "Money!"
+              }
+            }
+          },
+          "entities": {
+            "Item": {
+              "fields": {
+                "score": "Score",
+                "price": "Price",
+                "history": "list(Money)"
+              }
+            }
+          }
+        },
+        "record": {
+          "score": 50
+        }
+      },
+      "expect": {
+        "valid": true
+      }
+    },
+    {
+      "id": "val-value-type-scalar-bound",
+      "description": "A scalar type keeps its bounds",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-value-types",
+          "types": {
+            "Score": {
+              "type": "integer",
+              "min": 0,
+              "max": 100
+            },
+            "Money": {
+              "fields": {
+                "amount": "decimal(12,2)!",
+                "currency": "string! = 'USD'"
+              },
+              "rules": [
+                "len(currency) == 3"
+              ]
+            },
+            "Price": {
+              "fields": {
+                "label": "string!",
+                "cost": "Money!"
+              }
+            }
+          },
+          "entities": {
+            "Item": {
+              "fields": {
+                "score": "Score",
+                "price": "Price",
+                "history": "list(Money)"
+              }
+            }
+          }
+        },
+        "record": {
+          "score": 101
+        }
+      },
+      "expect": {
+        "valid": false,
+        "errorCode": "MAX_CONSTRAINT",
+        "errorField": "score"
+      }
+    },
+    {
+      "id": "val-value-type-object-accepted",
+      "description": "A nested object type is accepted, with the defaults of its fields",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-value-types",
+          "types": {
+            "Score": {
+              "type": "integer",
+              "min": 0,
+              "max": 100
+            },
+            "Money": {
+              "fields": {
+                "amount": "decimal(12,2)!",
+                "currency": "string! = 'USD'"
+              },
+              "rules": [
+                "len(currency) == 3"
+              ]
+            },
+            "Price": {
+              "fields": {
+                "label": "string!",
+                "cost": "Money!"
+              }
+            }
+          },
+          "entities": {
+            "Item": {
+              "fields": {
+                "score": "Score",
+                "price": "Price",
+                "history": "list(Money)"
+              }
+            }
+          }
+        },
+        "record": {
+          "price": {
+            "label": "a",
+            "cost": {
+              "amount": "1.00"
+            }
+          }
+        }
+      },
+      "expect": {
+        "valid": true
+      }
+    },
+    {
+      "id": "val-value-type-not-an-object",
+      "description": "A value of an object type is an object",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-value-types",
+          "types": {
+            "Score": {
+              "type": "integer",
+              "min": 0,
+              "max": 100
+            },
+            "Money": {
+              "fields": {
+                "amount": "decimal(12,2)!",
+                "currency": "string! = 'USD'"
+              },
+              "rules": [
+                "len(currency) == 3"
+              ]
+            },
+            "Price": {
+              "fields": {
+                "label": "string!",
+                "cost": "Money!"
+              }
+            }
+          },
+          "entities": {
+            "Item": {
+              "fields": {
+                "score": "Score",
+                "price": "Price",
+                "history": "list(Money)"
+              }
+            }
+          }
+        },
+        "record": {
+          "price": "1.00"
+        }
+      },
+      "expect": {
+        "valid": false,
+        "errorCode": "TYPE_MISMATCH",
+        "errorField": "price"
+      }
+    },
+    {
+      "id": "val-value-type-nested-required",
+      "description": "A field of a nested type is required as it declares",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-value-types",
+          "types": {
+            "Score": {
+              "type": "integer",
+              "min": 0,
+              "max": 100
+            },
+            "Money": {
+              "fields": {
+                "amount": "decimal(12,2)!",
+                "currency": "string! = 'USD'"
+              },
+              "rules": [
+                "len(currency) == 3"
+              ]
+            },
+            "Price": {
+              "fields": {
+                "label": "string!",
+                "cost": "Money!"
+              }
+            }
+          },
+          "entities": {
+            "Item": {
+              "fields": {
+                "score": "Score",
+                "price": "Price",
+                "history": "list(Money)"
+              }
+            }
+          }
+        },
+        "record": {
+          "price": {
+            "label": "a",
+            "cost": {}
+          }
+        }
+      },
+      "expect": {
+        "valid": false,
+        "errorCode": "REQUIRED_FIELD",
+        "errorField": "price.cost.amount"
+      }
+    },
+    {
+      "id": "val-value-type-list-entry",
+      "description": "Each entry of a list of an object type is checked",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-value-types",
+          "types": {
+            "Score": {
+              "type": "integer",
+              "min": 0,
+              "max": 100
+            },
+            "Money": {
+              "fields": {
+                "amount": "decimal(12,2)!",
+                "currency": "string! = 'USD'"
+              },
+              "rules": [
+                "len(currency) == 3"
+              ]
+            },
+            "Price": {
+              "fields": {
+                "label": "string!",
+                "cost": "Money!"
+              }
+            }
+          },
+          "entities": {
+            "Item": {
+              "fields": {
+                "score": "Score",
+                "price": "Price",
+                "history": "list(Money)"
+              }
+            }
+          }
+        },
+        "record": {
+          "history": [
+            {
+              "amount": "1.00"
+            },
+            {
+              "amount": "x"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "valid": false,
+        "errorCode": "INVALID_DECIMAL",
+        "errorField": "history.1.amount"
+      }
+    },
+    {
+      "id": "val-value-type-rule",
+      "description": "The rules of an object type hold for its values",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-value-types",
+          "types": {
+            "Score": {
+              "type": "integer",
+              "min": 0,
+              "max": 100
+            },
+            "Money": {
+              "fields": {
+                "amount": "decimal(12,2)!",
+                "currency": "string! = 'USD'"
+              },
+              "rules": [
+                "len(currency) == 3"
+              ]
+            },
+            "Price": {
+              "fields": {
+                "label": "string!",
+                "cost": "Money!"
+              }
+            }
+          },
+          "entities": {
+            "Item": {
+              "fields": {
+                "score": "Score",
+                "price": "Price",
+                "history": "list(Money)"
+              }
+            }
+          }
+        },
+        "record": {
+          "price": {
+            "label": "a",
+            "cost": {
+              "amount": "1.00",
+              "currency": "TOOLONG"
+            }
+          }
+        }
+      },
+      "expect": {
+        "valid": false,
+        "errorCode": "RULE_FAILED",
+        "errorField": "price.cost"
+      }
+    },
+    {
+      "id": "val-value-type-unknown-key",
+      "description": "A value of an object type has no key besides its fields",
+      "input": {
+        "model": {
+          "kerangka": "0.1",
+          "app": "val-value-types",
+          "types": {
+            "Score": {
+              "type": "integer",
+              "min": 0,
+              "max": 100
+            },
+            "Money": {
+              "fields": {
+                "amount": "decimal(12,2)!",
+                "currency": "string! = 'USD'"
+              },
+              "rules": [
+                "len(currency) == 3"
+              ]
+            },
+            "Price": {
+              "fields": {
+                "label": "string!",
+                "cost": "Money!"
+              }
+            }
+          },
+          "entities": {
+            "Item": {
+              "fields": {
+                "score": "Score",
+                "price": "Price",
+                "history": "list(Money)"
+              }
+            }
+          }
+        },
+        "record": {
+          "price": {
+            "label": "a",
+            "cost": {
+              "amount": "1.00"
+            },
+            "extra": 1
+          }
+        }
+      },
+      "expect": {
+        "valid": false,
+        "errorCode": "UNKNOWN_FIELD",
+        "errorField": "price.extra"
+      }
     }
   ]
 }

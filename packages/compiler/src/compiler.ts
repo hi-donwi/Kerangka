@@ -13,6 +13,7 @@ import { validateModelStructure, validateTraitStructure } from "./meta-schema.js
 import { KerangkaLockfile, LOCKFILE_NAME, PackageResolver, readLockfile, verifyLockfile } from "./packages/index.js";
 import { normalizeField } from "./shorthand.js";
 import { expandDocumentTemplates } from "./templates.js";
+import { ValueTypes } from "./value-types.js";
 import { conditionProblem, lowerReadFilter } from "./read-filter.js";
 import {
   CompilerDiagnostic,
@@ -226,11 +227,13 @@ export class Compiler {
       ...((doc.traits as Record<string, any>) ?? {}),
     };
 
-    // Merge types: package types + document types
-    const allTypes: Record<string, any> = {
-      ...pkgResolution.types,
-      ...((doc.types as Record<string, any>) ?? {}),
-    };
+    // Named types, of packages and of the document (ADR-0066).
+    const types = new ValueTypes(
+      (doc.types as Record<string, unknown>) ?? {},
+      pkgResolution.types,
+      Object.keys(doc.entities ?? {}),
+      (diagnostic) => this.addError(diagnostic.code, diagnostic.message, diagnostic.path, diagnostic.hint)
+    );
 
     // Process Entities
     const compiledEntities: KIRDocument["entities"] = {};
@@ -241,9 +244,10 @@ export class Compiler {
     // 1. Inlining traits
     for (const [entityName, rawEntity] of Object.entries(rawEntities)) {
       const inlined = this.inlineTraits(entityName, rawEntity, allTraits);
-      inlinedEntities[entityName] = inlined.entity;
+      const entity = types.expandEntity(entityName, inlined.entity, inlined.origins.fields);
+      inlinedEntities[entityName] = entity;
       origins[entityName] = inlined.origins;
-      compiledEntities[entityName] = this.compileEntity(entityName, inlined.entity, inlined.origins);
+      compiledEntities[entityName] = this.compileEntity(entityName, entity, inlined.origins);
     }
 
     const policies = this.compilePolicies(doc.policies);
@@ -253,13 +257,16 @@ export class Compiler {
       queries[queryName] = this.normalizeQuery(query as QueryDefinition, pointer("queries", queryName));
     }
 
+    const events = doc.events && types.expandEvents(doc.events as Record<string, unknown>);
+
     // 2. Resolve every name: types, references, fields, functions, states
     new ModelValidator(
       {
         entities: compiledEntities,
         rawEntities: inlinedEntities,
         origins,
-        valueTypes: Object.keys(allTypes),
+        valueTypes: types.names(),
+        objectTypes: types.objects,
         decisions: doc.decisions ?? {},
         policies: policies ?? {},
         queries,
@@ -296,10 +303,10 @@ export class Compiler {
       ...(doc.roles ? { roles: doc.roles } : {}),
       ...(doc.multitenancy ? { multitenancy: doc.multitenancy } : {}),
       ...(doc.packages ? { packages: doc.packages } : {}),
-      ...(Object.keys(allTypes).length > 0 ? { types: allTypes } : {}),
+      ...(Object.keys(types.objects).length > 0 ? { types: types.objects } : {}),
       entities: compiledEntities,
       ...(Object.keys(queries).length > 0 ? { queries } : {}),
-      ...(doc.events ? { events: doc.events } : {}),
+      ...(events ? { events: events as KIRDocument["events"] } : {}),
       ...(policies ? { policies } : {}),
       ...(doc.decisions ? { decisions: doc.decisions } : {}),
       ...(doc.schedules ? { schedules: doc.schedules } : {}),

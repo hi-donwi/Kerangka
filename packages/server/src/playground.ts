@@ -164,12 +164,13 @@ function isFieldDefinition(value: unknown): value is FieldDefinition {
 }
 
 /** The fields a caller must send: required, not computed, and with no default to fall back on. */
-function requiredBody(fields: Record<string, unknown> | undefined): Record<string, unknown> {
+function requiredBody(fields: Record<string, unknown> | undefined, types: KIRDocument["types"]): Record<string, unknown> {
   const body: Record<string, unknown> = {};
   for (const [name, field] of Object.entries(fields ?? {})) {
     if (!isFieldDefinition(field)) continue;
     if (!field.required || field.default !== undefined || field.compute !== undefined) continue;
-    body[name] = sampleValue(field);
+    const valueType = types?.[field.type];
+    body[name] = valueType ? requiredBody(valueType.fields, types) : sampleValue(field);
   }
   return body;
 }
@@ -182,7 +183,7 @@ export function describePlayground(kir: KIRDocument, context: PlaygroundContext)
       name,
       path: `/api/${name.toLowerCase()}`,
       fieldCount: Object.keys(entity.fields ?? {}).length,
-      sampleBody: requiredBody(entity.fields),
+      sampleBody: requiredBody(entity.fields, kir.types),
       actions: Object.entries(entity.actions ?? {}).map(([actionName, action]) => ({
         name: actionName,
         roles: action.roles ?? [],
@@ -190,7 +191,7 @@ export function describePlayground(kir: KIRDocument, context: PlaygroundContext)
           name: inputName,
           required: isFieldDefinition(input) && input.required === true,
         })),
-        sampleBody: requiredBody(action.input),
+        sampleBody: requiredBody(action.input, kir.types),
       })),
     }));
 

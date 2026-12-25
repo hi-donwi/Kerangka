@@ -81,6 +81,17 @@ export interface FieldDefinition {
 }
 
 /**
+ * An object type of `types` (ADR-0066), compiled to what the rows of an embedded entity have, so
+ * that a value of it is checked in the same way.
+ */
+export interface ValueTypeDefinition {
+  description?: string;
+  fields: Record<string, FieldDefinition>;
+  rules?: RuleDefinition[];
+  invariants?: InvariantDefinition[];
+}
+
+/**
  * One period of a rule (PLAN.md §5.12). A record keeps the check that was valid when
  * it happened, so a rate change does not rewrite history.
  */
@@ -292,7 +303,7 @@ export interface KIRDocument {
     }>;
   }>;
   packages?: Record<string, string>;
-  types?: Record<string, unknown>;
+  types?: Record<string, ValueTypeDefinition>;
   events?: Record<string, unknown>;
   policies?: Record<string, unknown>;
   decisions?: Record<string, unknown>;

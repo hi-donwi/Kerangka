@@ -139,7 +139,7 @@ describe.each(Object.keys(stores))("the MCP tools of the Hono adapter over %s", 
     expect(await call("transition_ticket_send_back", { id: "t-1" })).toMatchObject({ isError: true, text: expect.stringContaining("INVALID_STATE_TRANSITION") });
 
     const wrong = await call("action_ticket_add_some", { id: "t-1", input: { by: "x" } });
-    expect(wrong).toMatchObject({ isError: true, text: expect.stringContaining("visits") });
+    expect(wrong).toMatchObject({ isError: true, text: expect.stringContaining("Field 'by' must be a whole number") });
     expect(await store.get("Ticket", "t-1")).toMatchObject({ visits: 5 });
   });
 

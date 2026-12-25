@@ -14,6 +14,7 @@ import re
 
 from .decimals import add, exact, held, is_numeric, multiply, plain, read_decimal, written
 from .cells import Cells, Clock, Refused, Unknown, apply, default_of, emitted
+from .value_types import Values, object_type
 from .eval import eval_list_condition, eval_node, guard_allows, parse_condition, with_known_names, _truthy
 
 DECIMAL_WIRE = re.compile(r"^-?\d+(\.\d+)?$")
@@ -105,6 +106,7 @@ class ReferenceEngine:
     def __init__(self, kir_document: Dict[str, Any]):
         self.doc = kir_document
         self.entities = kir_document.get("entities", {})
+        self.values = Values(kir_document, self._broken_type_checks)
 
     def can_operate(
         self,
@@ -309,6 +311,21 @@ class ReferenceEngine:
 
     def _decode_value(self, def_val: Any, val: Any, depth: int) -> Any:
         tname = _field_type_name(def_val)
+        # A type is named as it is written, where the name of a primitive is read in any case.
+        named = def_val.get("type") if isinstance(def_val, dict) else None
+        of = object_type(self.doc, named)
+        if of is not None:
+            # A form sends "" for a value it left empty.
+            if val == "":
+                return None
+            if not isinstance(val, dict) or depth > 16:
+                return val
+            defaults = {
+                name: inner["default"]
+                for name, inner in of["fields"].items()
+                if isinstance(inner, dict) and inner.get("default") is not None
+            }
+            return self._decode_fields(of["fields"], {**defaults, **val}, depth)
         if tname == "decimal":
             if isinstance(val, str) and DECIMAL_WIRE.match(val.strip()):
                 number = read_decimal(val.strip())
@@ -326,7 +343,8 @@ class ReferenceEngine:
             target = str(def_val["target"]).lower()
 
         if target and isinstance(val, dict):
-            target_entity = self.entities.get(target)
+            written_name = def_val.get("target") or named if isinstance(def_val, dict) else None
+            target_entity = self.entities.get(written_name) or self.entities.get(target)
             if target_entity and target_entity.get("embedded"):
                 return self._decode_fields(target_entity.get("fields", {}), val, depth)
 
@@ -649,6 +667,12 @@ class ReferenceEngine:
                             code="INVALID_ENUM"
                         ))
 
+        for field_name, field_def in fields.items():
+            errors += [
+                ValidationErrorItem(field=path, code=code, message=message)
+                for path, code, message in self.values.find(field_def, record.get(field_name), field_name)
+            ]
+
         errors += self._broken_checks(entity_name, record, "rules", "check", "RULE")
         errors += self._broken_checks(entity_name, record, "invariants", "assert", "INVARIANT")
         return ValidationResult(valid=len(errors) == 0, errors=errors)
@@ -778,6 +802,23 @@ class ReferenceEngine:
         cannot evaluate, which are refused rather than skipped."""
         declared = self.entities.get(entity_name, {}).get(kind) or []
         exact_record = self._exact_record(entity_name, record) or {}
+        return self._unheld(
+            declared, exact_record, lambda node: self._known(node, entity_name, exact_record), check, code
+        )
+
+    def _broken_type_checks(self, of: Dict[str, Any], value: Dict[str, Any]) -> list:
+        """What the rules and invariants of an object type say of a value of it."""
+
+        def known(node: Any) -> Any:
+            return with_known_names(node, set(of["fields"]))
+
+        broken = self._unheld(of.get("rules") or [], value, known, "check", "RULE")
+        broken += self._unheld(of.get("invariants") or [], value, known, "assert", "INVARIANT")
+        return [(item.field, item.code, item.message) for item in broken]
+
+    def _unheld(
+        self, declared: list, record: Dict[str, Any], known: Any, check: str, code: str
+    ) -> List[ValidationErrorItem]:
         broken = []
         for entry in declared:
             entry = entry if isinstance(entry, dict) else {}
@@ -785,7 +826,7 @@ class ReferenceEngine:
             supported, holds = False, None
             # A record is checked the same for every actor, and one of several versions is not chosen.
             if isinstance(node, (dict, list)) and not entry.get("versions") and entry.get("when") is None:
-                supported, holds = eval_node(self._known(node, entity_name, exact_record), exact_record)
+                supported, holds = eval_node(known(node), record)
             if not supported:
                 broken.append(ValidationErrorItem(
                     field=entry.get("field"),

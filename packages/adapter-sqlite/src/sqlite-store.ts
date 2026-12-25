@@ -76,7 +76,7 @@ interface TableColumn {
 /** How a column is read back: the property it is, and what its text may stand for. */
 interface ColumnReading {
   readonly property: string;
-  readonly as: "json" | "boolean" | "text" | "float" | "undeclared";
+  readonly as: "json" | "boolean" | "text" | "float" | "int" | "undeclared";
 }
 
 /** What a store knows of its database, for as long as the database's schema stays the same. */
@@ -979,6 +979,7 @@ export class SqliteStore implements StorePort {
           : field.type === "boolean" || field.type === "bool" ? "boolean"
           : TEXT_TYPES.has(field.type) ? "text"
           : field.type === "float" ? "float"
+          : field.type === "int" || field.type === "integer" ? "int"
           : "undeclared";
         const column = toSnakeCase(property);
         if (!known.has(column)) known.set(column, { property, as });
@@ -1139,10 +1140,11 @@ export class SqliteStore implements StorePort {
 
 function readColumnValue(as: ColumnReading["as"], value: unknown): unknown {
   if (value === null || value === undefined) return null;
-  if (as === "boolean") return Boolean(value);
+  // A column of a named scalar type was TEXT up to 0.8.1 (ADR-0066), and keeps numbers as text.
+  if (as === "boolean") return typeof value === "string" && Number(value) === 0 ? false : Boolean(value);
   // The column of a `float` was TEXT until 0.2.0, and SQLite cannot change the type of a column.
   // A blank was kept there as it came.
-  if (as === "float" && typeof value === "string") {
+  if ((as === "float" || as === "int") && typeof value === "string") {
     if (value.trim() === "") return null;
     return Number.isFinite(Number(value)) ? Number(value) : value;
   }

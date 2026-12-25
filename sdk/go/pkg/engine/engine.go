@@ -111,7 +111,7 @@ func fieldTypeName(def any) string {
 
 func (e *ReferenceEngine) decodeValue(def any, val any, depth int) any {
 	typeName := e.typeOf(def)
-	if val == "" && isBlankAbsent(typeName) {
+	if _, typed := e.valueType(targetName(def)); val == "" && (typed || isBlankAbsent(typeName)) {
 		return nil
 	}
 	if typeName == "decimal" || isWhole(typeName) || isFloat(typeName) {
@@ -143,6 +143,9 @@ func (e *ReferenceEngine) decodeValue(def any, val any, depth int) any {
 				if targetEntity.Embedded {
 					return e.decodeFields(targetEntity.Fields, valMap, depth)
 				}
+			}
+			if of, typed := e.valueType(target); typed {
+				return e.decodeTyped(of, valMap, depth)
 			}
 		}
 	}

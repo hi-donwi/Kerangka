@@ -21,7 +21,7 @@ describe("@kerangka/std", () => {
     expect(MoneyType.type).toBe("Money");
     expect(MoneyType.fields.amount).toBe("decimal(12,2)!");
     expect(MoneyType.fields.currency).toContain("USD");
-    expect(MoneyType.rules).toContain("length(currency) == 3");
+    expect(MoneyType.rules).toContain("len(currency) == 3");
 
     expect(AddressType.type).toBe("Address");
     expect(AddressType.fields.street).toBe("string!");

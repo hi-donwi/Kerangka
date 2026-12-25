@@ -81,7 +81,7 @@ export class McpGenerator {
 
       for (const [fieldName, field] of Object.entries(entity.fields)) {
         if (!field.compute) {
-          entityProps[fieldName] = this.mapFieldToJsonSchema(field);
+          entityProps[fieldName] = this.mapFieldToJsonSchema(kir, field);
           if (field.required && field.default === undefined && fieldName !== entity.key) {
             requiredProps.push(fieldName);
           }
@@ -122,7 +122,7 @@ export class McpGenerator {
 
       // 3. Create tool, which runs the `create` action of a model that declares one
       const inputProps = Object.fromEntries(
-        createInputs(entity).map(([name, field]) => [name, this.mapFieldToJsonSchema(field)])
+        createInputs(entity).map(([name, field]) => [name, this.mapFieldToJsonSchema(kir, field)])
       );
       tools.push({
         name: `create_${lower}`,
@@ -192,7 +192,7 @@ export class McpGenerator {
 
           if (action.input) {
             for (const [fieldName, field] of Object.entries(action.input)) {
-              actionInputProps[fieldName] = this.mapFieldToJsonSchema(field);
+              actionInputProps[fieldName] = this.mapFieldToJsonSchema(kir, field);
               if (field.required) actionRequired.push(fieldName);
             }
           }
@@ -221,8 +221,22 @@ export class McpGenerator {
     return tools;
   }
 
-  private static mapFieldToJsonSchema(field: FieldDefinition): Record<string, unknown> {
+  private static mapFieldToJsonSchema(kir: KIRDocument, field: FieldDefinition): Record<string, unknown> {
     const schema: Record<string, unknown> = {};
+
+    // A tool's schema stands alone, so an object type is written out where it is used.
+    const valueType = kir.entities[field.type] ? undefined : kir.types?.[field.type];
+    if (valueType) {
+      const fields = Object.entries(valueType.fields);
+      const required = fields.filter(([, inner]) => inner.required && inner.default === undefined).map(([name]) => name);
+      return {
+        type: "object",
+        ...((field.description ?? valueType.description) ? { description: field.description ?? valueType.description } : {}),
+        properties: Object.fromEntries(fields.map(([name, inner]) => [name, this.mapFieldToJsonSchema(kir, inner)])),
+        ...(required.length > 0 ? { required } : {}),
+        additionalProperties: false,
+      };
+    }
 
     switch (field.type) {
       case "string":
@@ -265,7 +279,7 @@ export class McpGenerator {
       case "list":
         schema.type = "array";
         if (field.element) {
-          schema.items = this.mapFieldToJsonSchema(field.element);
+          schema.items = this.mapFieldToJsonSchema(kir, field.element);
         } else {
           schema.items = {};
         }

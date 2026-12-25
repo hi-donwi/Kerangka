@@ -1556,7 +1556,8 @@ export function modelSchema(): Record<string, unknown> {
         additionalProperties: false
       },
       contexts: { type: "array", items: { type: "string" } },
-      types: mapOfObjects,
+      // A scalar type may be written as a shorthand.
+      types: { type: "object", additionalProperties: { anyOf: [{ type: "string" }, { type: "object" }] } },
       packages: { type: "object", additionalProperties: { type: "string" } },
       traits: {
         type: "object",

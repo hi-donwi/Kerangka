@@ -50,7 +50,62 @@ impl Engine {
     }
 
     pub(crate) fn decode(&self, fields: &Fields, map: &mut Map, depth: usize) {
+        self.fill_types(fields, map, depth);
         self.each_value(fields, map, depth, &decode_value);
+    }
+
+    /// Gives every value of a value type the literal defaults of that type, so that what is stored
+    /// has them.
+    fn fill_types(&self, fields: &Fields, map: &mut Map, depth: usize) {
+        for (name, field) in fields {
+            if let Some(value) = map.get_mut(name) {
+                self.fill_value(field, value, depth + 1);
+            }
+        }
+    }
+
+    fn fill_value(&self, field: &Field, value: &mut Value, depth: usize) {
+        if depth > MAX_DEPTH {
+            return;
+        }
+        match (value, &field.kind, &field.element) {
+            (Value::List(items), Kind::List, Some(element)) => {
+                for item in items {
+                    self.fill_value(element, item, depth + 1);
+                }
+            }
+            (value, Kind::Named(target), _) if value.as_str() == Some("") => {
+                // A form sends "" for a value it left empty.
+                if self.value_type(target).is_some() {
+                    *value = Value::Null;
+                }
+            }
+            (Value::Map(map), Kind::Ref(target) | Kind::Named(target), _) => {
+                if let Some(of) = self.value_type(target) {
+                    for (name, inner) in &of.fields {
+                        if let Some(Default::Literal(default)) = &inner.default {
+                            if !map.contains_key(name) {
+                                map.insert(name.clone(), default.clone());
+                            }
+                        }
+                    }
+                    self.fill_types(&of.fields, map, depth);
+                } else if let Some(entity) = self.model.entities.get(target) {
+                    if entity.embedded {
+                        self.fill_types(&entity.fields, map, depth);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The value type of a name. An entity of the same name comes first.
+    fn value_type(&self, name: &str) -> Option<&Entity> {
+        if self.model.entities.contains_key(name) {
+            return None;
+        }
+        self.model.types.get(name)
     }
 
     fn encode(&self, fields: &Fields, map: &mut Map, depth: usize) {
@@ -92,7 +147,7 @@ impl Engine {
             (Value::Map(map), Kind::Ref(target) | Kind::Named(target), _) => {
                 let fields = match self.model.entities.get(target) {
                     Some(entity) => entity.embedded.then_some(&entity.fields),
-                    None => self.model.types.get(target),
+                    None => self.model.types.get(target).map(|of| &of.fields),
                 };
                 if let Some(fields) = fields {
                     self.each_value(fields, map, depth, change);
@@ -219,6 +274,18 @@ impl Engine {
     ) -> Vec<Violation> {
         let mut found = Vec::new();
         self.check_fields(&entity.fields, record, "", &mut found, 0);
+        self.check_rules(entity, record, now, &mut found);
+        self.check_invariants(entity, record, now, &mut found);
+        found
+    }
+
+    fn check_rules(
+        &self,
+        entity: &Entity,
+        record: &Value,
+        now: Option<&str>,
+        found: &mut Vec<Violation>,
+    ) {
         for rule in &entity.rules {
             let mut add = |code: std::borrow::Cow<'static, str>, message: &str| {
                 let violation = Violation::new(code, rule.field.as_deref(), message);
@@ -241,8 +308,6 @@ impl Engine {
                 Err(_) => add("RULE_EVALUATION_ERROR".into(), message),
             }
         }
-        self.check_invariants(entity, record, now, &mut found);
-        found
     }
 
     pub(crate) fn check_invariants(
@@ -378,8 +443,10 @@ impl Engine {
                     self.check_field(element, item, &format!("{path}.{index}"), found, depth + 1);
                 }
             }
-            (Kind::Ref(target) | Kind::Named(target), _, Value::Map(_)) => {
-                if let Some(entity) = self
+            (Kind::Ref(target) | Kind::Named(target), _, Value::Map(map)) => {
+                if let Some(of) = self.value_type(target) {
+                    self.check_typed(target, of, value, map, path, found, depth);
+                } else if let Some(entity) = self
                     .model
                     .entities
                     .get(target)
@@ -389,6 +456,67 @@ impl Engine {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// A value of a value type: its keys, its fields and then the rules of the type (ADR-0066).
+    #[allow(clippy::too_many_arguments)]
+    fn check_typed(
+        &self,
+        name: &str,
+        of: &Entity,
+        value: &Value,
+        map: &Map,
+        path: &str,
+        found: &mut Vec<Violation>,
+        depth: usize,
+    ) {
+        if of.fields.values().any(|field| field.uncompiled) {
+            let message = format!("The type {name} is not compiled; compile the model again");
+            found.push(Violation::new("TYPE_UNSUPPORTED", Some(path), message));
+            return;
+        }
+        let before = found.len();
+        let mut unknown: Vec<&String> = map
+            .iter()
+            .map(|(key, _)| key)
+            .filter(|key| !of.fields.contains_key(*key))
+            .collect();
+        unknown.sort();
+        for key in unknown {
+            let at = format!("{path}.{key}");
+            let message = format!("Field '{at}' is not a field of {name}");
+            found.push(Violation::new("UNKNOWN_FIELD", Some(&at), message));
+        }
+        self.check_fields(&of.fields, value, &format!("{path}."), found, depth + 1);
+        // A rule is only asked about a value whose fields hold, so that it cannot fail for them.
+        if found.len() > before {
+            return;
+        }
+        // No period can be chosen by the moment of the call: a type has no versioned rules.
+        self.check_rules(of, value, None, found);
+        self.check_invariants(of, value, None, found);
+        for violation in &mut found[before..] {
+            violation.field = Some(match &violation.field {
+                Some(field) => format!("{path}.{field}"),
+                None => path.to_string(),
+            });
+        }
+    }
+
+    /// The first input of an action that is no value of the type it declares. An input that was not
+    /// sent is not asked for here.
+    pub(crate) fn check_input(&self, fields: &Fields, input: &Value) -> Result<(), Refusal> {
+        let mut found = Vec::new();
+        for (name, field) in fields {
+            let value = input.get(name);
+            if *value != Value::Null {
+                self.check_field(field, value, name, &mut found, 0);
+            }
+        }
+        match found.into_iter().next() {
+            Some(violation) => Err(Refusal::new(violation.code, violation.message)),
+            None => Ok(()),
         }
     }
 
