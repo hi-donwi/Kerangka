@@ -30,7 +30,10 @@ The implementation exposes `VIEW_KEYS`, `VIEW_KINDS`, `INVARIANT_KEYS`, and `TEM
 
 ## UIDL Runtime contract
 
-Studio pins `uidl-runtime@0.4.2` in its manifest and lockfile. The npm package version and the runtime's own `UIDL_RUNTIME_VERSION` value are distinct; do not compare them as if they were the same version.
+Studio pins `uidl-runtime@0.4.2` in its manifest and lockfile. The
+[upstream version test](https://github.com/hi-donwi/UIDL-Runtime/blob/54a7055/packages/core/src/__tests__/version.test.ts)
+checks that `UIDL_RUNTIME_VERSION` matches the package release. The document
+specification version and registry fingerprint are separate compatibility inputs.
 
 The public `DocumentSchema` currently exposes document fields:
 
@@ -57,6 +60,19 @@ The canvas is a projection of source-owned objects, not an executable graph. A p
 The schema permits optional `editor.positions`, keyed by editor reference, and documents those coordinates as editor-only state. Studio now persists that same map in a host-owned sidecar at a fixed path (`.kerangka-studio-editor.json`), with a separate editor revision and compare-and-swap. A layout write never advances `StudioBundle.revision`, never rewrites a source, and never appears in `bundle.sources`. See [editor-layout.md](editor-layout.md) for the contract, limits, and filesystem rules.
 
 The sidecar is host-local: source bundle export/import still carries authored sources only. Sharing layout across machines remains a future, separately reviewed bundle-contract change. Canvas coordinates must never be written into Kerangka or UIDL sources.
+
+## Proposed hosted editor checks
+
+The [hosted authoring plan](../host-integration-plan.md#studio-review) pairs
+Studio milestones with the public UIDL Runtime editor. Each row describes
+future evidence. Keep the existing local storage and preview limits until its
+replacement passes the applicable security review.
+
+| Studio review | Public input | Demonstration |
+|---|---|---|
+| K11a | Existing document schema and registry | Concurrent editors keep separate source and layout revisions. A stale write fails and an authorized recovery preserves the other revision. |
+| K11b | U-R02 site composition and U-R07a controlled document | Resolve a page to its source, edit one binding and compare two preview audiences with effects disabled. Round-trip an unsupported property unchanged. |
+| K11c | U-R07b node and document descriptors | Check the descriptor inventory against the installed package. Verify keyboard editing, undo, optimistic save and external revision conflict handling. Mark each unsupported capability source-only. |
 
 ## Evidence and gates
 

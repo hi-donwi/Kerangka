@@ -5,6 +5,11 @@
 - **Status:** Draft
 - **Target Specification Version:** 0.2 (KX-01–KX-04, KX-10), 0.3 (KX-07–KX-09), Horizon 2 (KX-05, KX-06)
 
+> **Review update · 29 December 2026.** The gap list reflects the proposal and subsequent Hono and compiler work.
+> See the [host integration plan](../docs/host-integration-plan.md) for the
+> 0.10.0 inventory, dependency order and proof required for each capability.
+> The RFC remains a draft. Target specification versions do not indicate published package support.
+
 ## Summary
 
 Kerangka models increasingly run inside a host platform that serves many tenants and composes each tenant's application from reusable packages. Later, the same model should become a standalone application that one tenant owns and runs without the platform, with UIDL frontends. This RFC lists ten upgrades (KX-01 to KX-10) that make both uses safe, in the order they should land.
@@ -15,10 +20,10 @@ A host platform needs to run Kerangka on behalf of many tenants, at the edge, fr
 
 | # | Gap | Evidence |
 |---|---|---|
-| 1 | The tenant and actor come from request headers or a query parameter, so a client chooses its own tenant | `packages/adapter-hono/src/hono-app.ts` (`getTenantId`, `X-Tenant-Id`, `X-Actor-Roles`) |
+| 1 | Hono now accepts a host-resolved actor. Verify protected discovery and audit other adapters separately. | [ADR-0047](../docs/adr/0047-hono-context-is-owned-by-the-host.md) and [host context tests](../packages/adapter-hono/test/host-context.test.ts) |
 | 2 | No store adapter for edge SQL databases whose atomic primitive is a statement batch, not an interactive transaction (for example Cloudflare D1) | `packages/adapter-sqlite` uses `node:sqlite`; `packages/adapter-postgres` needs a socket |
 | 3 | Some runtime packages import `node:` modules | `packages/adapter-hono/src/idempotency.ts`, `packages/ports/src/outbox-bus.ts`, `memory-scheduler.ts`, `store-scheduler.ts` |
-| 4 | Compilation reads files; a host compiles composed documents in memory | `packages/compiler`, `packages/cli` |
+| 4 | Text and parsed documents can already be compiled. Prove the whole import path and package resolver can run without filesystem access. | [Compiler entry](../packages/compiler/src/index.ts) |
 | 5 | Tenant overlays (ADR-0031, Horizon 2) are accepted but not implemented | No overlay code in `packages/*/src` |
 | 6 | ADR-0010 allows one aggregate per action; ledger-style posting writes a document, its entries and open items together and must not be partially visible | `docs/adr/0010-single-aggregate-transactions.md` |
 | 7 | Payroll-style component rules (fixed, percentage, capped bases, ceilings, rounding stage, effective dates) have no conformance coverage | `conformance/` |
@@ -36,13 +41,29 @@ The Hono slice is specified in [ADR-0047](../docs/adr/0047-hono-context-is-owned
 
 ### KX-02 — Edge SQL store adapter and store conformance kit
 
-`@kerangka/adapter-d1` implements the async store port over a minimal executor interface (`prepare(sql).bind(...values)`, `batch(statements)`). One run commits as one batch: the aggregate row with an optimistic-version compare-and-swap, child rows, outbox entries and effect queue entries. A guarded update that matches zero rows must abort the batch through a statement that fails on that condition; a silently skipped update is not acceptable. Predicate pushdown and `readFilter` follow ADR-0039 to ADR-0041. A shared store conformance kit runs against memory, SQLite, Postgres and D1 adapters.
+The candidate `@kerangka/adapter-d1` would use prepared statements and a single
+atomic batch for a bounded command. Check the aggregate version, child writes,
+derived creates, local effects and outbox together. An update matching zero
+rows must make the protected operation fail inside the batch. Retain the
+read checks required by ADR-0039 through ADR-0041 and ADR-0055.
+
+Run the [existing store kit](../packages/ports/src/test-kits/store-test-kit.ts).
+Verify isolation, nested rollback and transaction handle expiry under
+[ADR-0058](../docs/adr/0058-a-store-keeps-concurrent-work-apart-and-says-when-a-page-is-exact.md). Run the
+[comparison](../docs/host-integration-plan.md#transaction-decision) before
+claiming `StorePort` support. A precomputed batch cannot stand in for arbitrary
+callback behavior without evidence. If a narrower capability is needed, it
+requires its own review, version and conformance cases.
 
 ### KX-03 — Edge runtime portability
 
 `@kerangka/k1`, `@kerangka/engine-ts`, `@kerangka/ports` and `@kerangka/adapter-hono` run without `node:` modules: WebCrypto for hashing and ids, timer-free schedulers in the default entry, and Node-only pieces behind `/node` subpath exports. A CI job runs the engine, server and D1 adapter suites inside a Workers runtime.
 
 ### KX-04 — In-memory compile API
+
+The existing `compile(input, options)` API already accepts a string or parsed document.
+The following bundle shape is illustrative. Preserve existing callers and review the
+resolver and diagnostics before introducing any new public surface.
 
 ```ts
 compile({
@@ -128,7 +149,10 @@ KX-05 implements a concept already accepted in ADR-0031. KX-06 option A would ad
 
 ## Compatibility and Migration (Expand/Contract)
 
-KX-01 changes a default: header-derived context stops working unless `trustContextHeaders` is set. This is a security change, released with a CHANGELOG entry and the flag as the migration path. KX-07 keeps `scaffold` working as an alias. All other items are additive.
+Hono's context migration is documented in ADR-0047. Test the default, the explicit trusted-header
+mode and the authoritative resolver separately. Other adapters need their own migration plans.
+KX-07 proposes retaining `scaffold` as an alias. Review any change to transaction semantics,
+version preconditions or persisted formats before treating a package upgrade as additive.
 
 ## Alternatives Considered
 

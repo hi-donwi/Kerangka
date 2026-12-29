@@ -69,6 +69,7 @@ Known limits of this phase:
 | [Read-only guide](read-only.md) | Launch, implemented profile, verification, and unsupported/remaining gates |
 | [Console design](design.md) | Canvas structure, tokens, responsiveness, and accessible states |
 | [Editor layout](editor-layout.md) | Where canvas card positions are kept and how they are revised |
+| [Hosted authoring plan](../host-integration-plan.md#studio-review) | Proposed storage and revision checks, multi-page preview and the public UIDL editor dependency. Existing local permissions still apply. |
 | [ADR-0049](../adr/0049-studio-is-an-authoring-host-not-a-second-engine.md) | Ownership, source-backed reuse audit, app/service boundaries, and graph strategy |
 | [Source-bundle contract](source-bundle.md) | Version, raw sources, page ownership, routes, revisions, and validation stages |
 | [JSON Schema](../../spec/studio/source-bundle.schema.json) | Offline structural authoring envelope, distinct from runtime/authorization validation |

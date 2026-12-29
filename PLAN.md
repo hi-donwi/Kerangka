@@ -2108,6 +2108,15 @@ Two rules keep the Horizon 1 estimate honest:
 - **Stretch items never block a gate.** An item marked *(stretch)* moves to a 1.x release if
   its phase runs late.
 
+### Hosted applications and Studio
+
+The [integration plan](docs/host-integration-plan.md) maps the
+[host embedding draft](rfcs/20261016-host-embedding-and-application-export.md)
+to the 0.10.0 baseline and the UIDL Runtime 0.4.2 editor. Start with scoped
+screens, portable compilation and a transaction comparison. Host-managed
+drafts, site composition, optional packages and standalone export have separate
+acceptance criteria. The proposal leaves the horizon assignments unchanged.
+
 ### Phase 0 — Foundations (1–2 weeks)
 
 - Reserve the name on every registry; create the GitHub repository with a `main`
