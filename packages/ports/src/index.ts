@@ -15,6 +15,7 @@ export * from "./predicate-plan.js";
 export * from "./cache.js";
 export * from "./bus.js";
 export * from "./scheduler.js";
+export * from "./cron-jobs.js";
 export * from "./realtime.js";
 export * from "./files.js";
 export * from "./connectors.js";

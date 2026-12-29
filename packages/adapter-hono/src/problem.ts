@@ -19,6 +19,7 @@ export interface ProblemDetails {
 export function getDefaultTitle(status: number, code: string): string {
   switch (code) {
     case "INPUT_INVALID":
+    case "VALIDATION_FAILED":
     case "REQUIRED":
     case "OUT_OF_RANGE":
     case "PATTERN_MISMATCH":
@@ -26,6 +27,7 @@ export function getDefaultTitle(status: number, code: string): string {
       return "Validation Failed";
     case "FORBIDDEN":
     case "PERMISSION_DENIED":
+    case "TENANT_REQUIRED":
       return "Forbidden";
     case "NOT_FOUND":
     case "UNKNOWN_ENTITY":

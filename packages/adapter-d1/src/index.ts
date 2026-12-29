@@ -10,3 +10,4 @@
 export * from "./d1.js";
 export * from "./layout.js";
 export * from "./store.js";
+export * from "./cloudflare/index.js";

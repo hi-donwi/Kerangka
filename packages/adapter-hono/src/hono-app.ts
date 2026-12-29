@@ -25,6 +25,8 @@ import {
 } from "@kerangka/compiler";
 import { ActorContext, DecisionError, Effect, Engine, ExecutionResult, ValidationErrorItem } from "@kerangka/engine-ts";
 import {
+  ActorContextError,
+  type ActorValidationCode,
   BusPort,
   ConnectorsPort,
   MemoryStore,
@@ -132,6 +134,12 @@ export interface KerangkaHonoOptions {
 }
 
 type KerangkaHonoEnv = { Variables: { actor: ActorContext } };
+
+const ACTOR_ERROR_RESPONSES: Readonly<Record<ActorValidationCode, { status: 403 | 422; detail: string }>> = {
+  TENANT_REQUIRED: { status: 403, detail: "A verified tenant is required for this model." },
+  PERMISSION_DENIED: { status: 403, detail: "Actor is not permitted on this surface." },
+  VALIDATION_FAILED: { status: 422, detail: "Actor context is invalid." },
+};
 
 /** `canOperate` asks for the record when only a condition on it could grant (PLAN.md §5.1). */
 const NEEDS_RECORD = "PERMISSION_NEEDS_RECORD";
@@ -266,7 +274,11 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     if (options.resolveContext) {
       try {
         actor = await options.resolveContext(c.req.raw);
-      } catch {
+      } catch (err) {
+        if (err instanceof ActorContextError) {
+          const mapped = ACTOR_ERROR_RESPONSES[err.code] ?? { status: 403 as const, detail: "Actor context rejected." };
+          return sendProblem(c, mapped.status, err.code, mapped.detail);
+        }
         return sendProblem(c, 500, "INTERNAL_ERROR", "The request could not be completed.");
       }
     } else if (options.trustContextHeaders === true) {
