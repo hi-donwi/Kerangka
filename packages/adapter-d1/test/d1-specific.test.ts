@@ -192,6 +192,52 @@ describe("D1 adapter: guarded batches and transactions", () => {
     expect([3, 4]).toContain((await one.get<Record<string, unknown>>("Account", "a1"))?.balance);
   });
 
+  it.each(layouts)(
+    "rolls back follow-up writes and outbox when a guarded optimistic-lock update hits 0 rows ($name) (U36, U62)",
+    async ({ options }) => {
+      const raw = new FakeD1Database();
+      const kir = compile({
+        kerangka: "0.1",
+        app: "stale-guard-batch",
+        entities: {
+          Account: { fields: { id: "string!", balance: "int!" } },
+          AuditEntry: { fields: { id: "string!", accountId: "string!", note: "string!" } },
+        },
+      } as never);
+      const winner = new D1Store(options(raw, kir));
+      await winner.initSchema();
+      await winner.create("Account", { id: "a1", balance: 100 });
+
+      let raced = false;
+      const racingD1 = {
+        prepare: (sql: string) => raw.prepare(sql),
+        exec: (sql: string) => raw.exec(sql),
+        async batch<T = unknown>(statements: Parameters<typeof raw.batch>[0]) {
+          if (!raced) {
+            raced = true;
+            await winner.update("Account", "a1", { balance: 250 }, { expectedVersion: 1 });
+          }
+          return raw.batch<T>(statements);
+        },
+      };
+
+      const loser = new D1Store(options(racingD1 as unknown as FakeD1Database, kir));
+      await expect(
+        loser.transaction(async (tx) => {
+          await tx.update("Account", "a1", { balance: 10 }, { expectedVersion: 1 });
+          await tx.create("AuditEntry", { id: "audit-1", accountId: "a1", note: "should rollback" });
+          await tx.enqueueOutbox({ id: "outbox-1", eventType: "Debited", payload: { balance: 10 } });
+        })
+      ).rejects.toBeInstanceOf(VersionConflictError);
+
+      expect(raced).toBe(true);
+      expect(await winner.get<Record<string, unknown>>("Account", "a1")).toMatchObject({ balance: 250, version: 2 });
+      expect(await winner.get("AuditEntry", "audit-1")).toBeNull();
+      expect(await winner.fetchPendingOutbox()).toHaveLength(0);
+      raw.close();
+    }
+  );
+
   it("does not need initSchema for timers without a model", async () => {
     const store = new D1Store({ d1: new FakeD1Database() });
     await store.enqueueTimer({ id: "t1", target: "remind", triggerAt: "2020-01-01T00:00:00.000Z" });

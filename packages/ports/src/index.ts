@@ -7,6 +7,7 @@
  */
 
 export * from "./store.js";
+export * from "./actor-context.js";
 export * from "./transaction-gate.js";
 export * from "./commit-hooks.js";
 export * from "./record-writes.js";
