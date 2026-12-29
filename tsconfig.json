@@ -13,12 +13,14 @@
     // agree on what the workspace means.
     "baseUrl": ".",
     "paths": {
+      "@kerangka/adapter-d1": ["packages/adapter-d1/src/index.ts"],
       "@kerangka/adapter-hono": ["packages/adapter-hono/src/index.ts"],
       "@kerangka/adapter-postgres": ["packages/adapter-postgres/src/index.ts"],
       "@kerangka/adapter-sqlite": ["packages/adapter-sqlite/src/index.ts"],
       "@kerangka/cli": ["packages/cli/src/index.ts"],
       "@kerangka/client": ["packages/client/src/index.ts"],
       "@kerangka/compiler": ["packages/compiler/src/index.ts"],
+      "@kerangka/compiler/node": ["packages/compiler/src/node/index.ts"],
       "@kerangka/engine-ts": ["packages/engine-ts/src/index.ts"],
       "@kerangka/k1": ["packages/k1/src/index.ts"],
       "@kerangka/ports/test-kits": ["packages/ports/src/test-kits/index.ts"],

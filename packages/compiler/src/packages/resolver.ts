@@ -5,10 +5,6 @@
  * License: Apache-2.0
  */
 
-import { createHash } from "node:crypto";
-import * as fs from "node:fs";
-import * as path from "node:path";
-import { isDeepStrictEqual } from "node:util";
 import {
   OFFICIAL_PACKS,
   STD_PACKAGE,
@@ -20,6 +16,8 @@ import {
 } from "@kerangka/std";
 import { parse as parseYaml } from "yaml";
 import { pointer } from "../diagnostics.js";
+import { currentDirectory, fs, hasFilesystem, isDeepStrictEqual, path } from "../node-runtime.js";
+import { sha256Hex } from "../sha256.js";
 import { CompilerDiagnostic, RawKerangkaDocument } from "../types.js";
 import { findInstalledPackage, isLocalPackage } from "./installed.js";
 import { checkManifest } from "./manifest.js";
@@ -55,8 +53,7 @@ export function computePackageIntegrity(manifest: StdPackageManifest): string {
       ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)))
       : value
   );
-  const hash = createHash("sha256").update(serialized).digest("hex");
-  return `sha256-${hash}`;
+  return `sha256-${sha256Hex(serialized)}`;
 }
 
 function parseManifestFile(filePath: string): unknown {
@@ -115,7 +112,7 @@ export class PackageResolver {
   }
 
   private resolvePackage(pkgName: string, versionRange: string): ResolvedPackage | undefined {
-    const base = this.basePath ?? process.cwd();
+    const base = this.basePath ?? currentDirectory();
 
     // Official packs ship with the compiler, versioned in lockstep with it (ADR-0006,
     // ADR-0043), so naming one is enough: there is nothing to install.
@@ -126,6 +123,7 @@ export class PackageResolver {
 
     // Check if local file / folder path
     if (isLocalPackage(pkgName, versionRange)) {
+      if (!hasFilesystem() || !base) return this.unavailablePackage(pkgName);
       const targetDir = versionRange.startsWith("file:")
         ? path.resolve(base, versionRange.replace(/^file:/, ""))
         : path.resolve(base, pkgName);
@@ -154,6 +152,7 @@ export class PackageResolver {
       return undefined;
     }
 
+    if (!hasFilesystem() || !base) return this.unavailablePackage(pkgName);
     const installed = findInstalledPackage(pkgName, base);
     const candidate = installed && path.join(installed.dir, "kerangka.json");
     if (installed && candidate && fs.existsSync(candidate)) {
@@ -179,6 +178,17 @@ export class PackageResolver {
       message: `Cannot resolve package '${pkgName}' with range '${versionRange}'`,
       path: pointer("packages", pkgName),
       hint: `Run 'kerangka pkg install', or verify the package name and version range.`,
+    });
+    return undefined;
+  }
+
+  private unavailablePackage(pkgName: string): undefined {
+    this.diagnostics.push({
+      severity: "error",
+      code: "PACKAGE_NOT_FOUND",
+      message: `Package '${pkgName}' is not built in, and this runtime cannot read package files.`,
+      path: pointer("packages", pkgName),
+      hint: "Use a package that ships with the compiler, or compile with the Node entry point.",
     });
     return undefined;
   }

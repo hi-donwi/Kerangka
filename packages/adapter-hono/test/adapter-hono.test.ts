@@ -341,8 +341,8 @@ describe("Hono HTTP Adapter (@kerangka/adapter-hono)", () => {
     // while the first request is still executing.
     const { MemoryIdempotencyStore, computeRequestFingerprint } = await import("../src/index.js");
     const idem = new MemoryIdempotencyStore();
-    const fingerprint = computeRequestFingerprint("POST", "/api/todo", { id: "td-flight" });
-    const scope = computeRequestFingerprint("CONTEXT", kir.app, { roles: [] });
+    const fingerprint = await computeRequestFingerprint("POST", "/api/todo", { id: "td-flight" });
+    const scope = await computeRequestFingerprint("CONTEXT", kir.app, { roles: [] });
     expect(idem.begin(JSON.stringify([scope, "flight-1"]), fingerprint).kind).toBe("new");
 
     const app2 = createKerangkaHonoApp(kir, { store, idempotencyStore: idem });

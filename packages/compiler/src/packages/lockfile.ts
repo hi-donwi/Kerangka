@@ -5,7 +5,7 @@
  * License: Apache-2.0
  */
 
-import * as fs from "node:fs";
+import { fs, hasFilesystem } from "../node-runtime.js";
 import { CompilerDiagnostic } from "../types.js";
 import { PackageResolutionResult } from "./resolver.js";
 
@@ -54,13 +54,14 @@ export function generateLockfile(resolution: PackageResolutionResult): KerangkaL
 }
 
 export function writeLockfile(filePath: string, lockfile: KerangkaLockfile): void {
+  if (!hasFilesystem()) throw new Error("Writing 'kerangka.lock' needs a filesystem, which this runtime does not have.");
   const content = JSON.stringify(lockfile, null, 2) + "\n";
   fs.writeFileSync(filePath, content, "utf8");
 }
 
 /** The lockfile, or undefined when there is none. One that cannot be read is an error, as it guards nothing. */
 export function readLockfile(filePath: string): KerangkaLockfile | undefined {
-  if (!fs.existsSync(filePath)) {
+  if (!hasFilesystem() || !fs.existsSync(filePath)) {
     return undefined;
   }
   return JSON.parse(fs.readFileSync(filePath, "utf8")) as KerangkaLockfile;

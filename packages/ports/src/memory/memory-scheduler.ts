@@ -5,7 +5,6 @@
  * License: Apache-2.0
  */
 
-import { randomUUID } from "node:crypto";
 import { nextCronRun } from "../cron-jobs.js";
 import { ScheduledJob, SchedulerPort, ScheduleOptions } from "../scheduler.js";
 import type { WorkClaim, WorkFailure } from "../shared-work.js";
@@ -60,7 +59,7 @@ export class MemoryScheduler implements SchedulerPort {
     options: ScheduleOptions = {},
     rule: Pick<ScheduledJob, "cronExpr" | "timezone"> = {}
   ): string {
-    const id = options.id ?? randomUUID();
+    const id = options.id ?? crypto.randomUUID();
     if (this.jobs.some((job) => job.id === id)) return id;
     this.jobs.push({
       id,

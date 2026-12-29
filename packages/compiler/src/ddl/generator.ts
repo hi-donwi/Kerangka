@@ -5,8 +5,8 @@
  * License: Apache-2.0
  */
 
-import { createHash } from "node:crypto";
 import { compileExpression, K1_FUNCTIONS } from "@kerangka/k1";
+import { sha256Hex } from "../sha256.js";
 import { FieldDefinition, KIRDocument } from "../types.js";
 
 export type SQLDialect = "postgres" | "sqlite";
@@ -222,7 +222,7 @@ export function uniqueIndex(kir: KIRDocument, table: string, column: string): { 
   const on = `${quoteIdentifier(table)} (${referenceColumns(kir, column)})`;
   const full = `uq_${table}_${column}`;
   const name =
-    full.length <= 63 ? full : `${full.slice(0, 54)}_${createHash("sha256").update(on).digest("hex").slice(0, 8)}`;
+    full.length <= 63 ? full : `${full.slice(0, 54)}_${sha256Hex(on).slice(0, 8)}`;
   return { name, sql: `CREATE UNIQUE INDEX IF NOT EXISTS ${quoteIdentifier(name)} ON ${on};` };
 }
 
@@ -265,7 +265,7 @@ export function declaredIndexes(kir: KIRDocument, entityName: string): Map<strin
       const on = `${quoteIdentifier(table)} (${columns
         .map(({ column, direction }) => `${quoteIdentifier(column)}${direction === "desc" ? " DESC" : ""}`)
         .join(", ")})`;
-      const hash = createHash("sha256").update(on).digest("hex").slice(0, 8);
+      const hash = sha256Hex(on).slice(0, 8);
       const name = `idx_${[table, ...declared.map(({ column }) => column)].join("_").slice(0, 50)}_${hash}`;
       return [name, `CREATE INDEX IF NOT EXISTS ${quoteIdentifier(name)} ON ${on};`];
     })

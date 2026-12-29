@@ -13,9 +13,8 @@
  * machine — an agent included — can act on it without reading this file.
  */
 
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { ExprNode } from "@kerangka/k1";
+import { fs, hasFilesystem, path } from "../node-runtime.js";
 import { collectDefs, Def } from "../def-table.js";
 import { DefUsage, defUsage } from "../defs.js";
 import { SourceLocator, closest, pointer } from "../diagnostics.js";
@@ -667,11 +666,11 @@ export class KerangkaLinter {
 
   /** The manifest a loaded context was read from, when it is still on disk. */
   private contextFile(ctx: LoadedContext): string | undefined {
-    if (!ctx.dir) return undefined;
+    if (!ctx.dir || !hasFilesystem()) return undefined;
     for (const name of ["context.kerangka.json", "context.kerangka.yaml", "context.kerangka.yml"]) {
-      const candidate = join(ctx.dir, name);
+      const candidate = path.join(ctx.dir, name);
       try {
-        if (existsSync(candidate)) return candidate;
+        if (fs.existsSync(candidate)) return candidate;
       } catch {
         return undefined;
       }
@@ -682,9 +681,10 @@ export class KerangkaLinter {
   private attachPositions(): void {
     const locators = new Map<string, SourceLocator>();
     const locatorFor = (file: string): SourceLocator | undefined => {
+      if (!hasFilesystem()) return undefined;
       const cached = locators.get(file);
       if (cached) return cached;
-      const locator = SourceLocator.fromText(readFileSync(file, "utf8"));
+      const locator = SourceLocator.fromText(fs.readFileSync(file, "utf8"));
       if (locator) locators.set(file, locator);
       return locator;
     };

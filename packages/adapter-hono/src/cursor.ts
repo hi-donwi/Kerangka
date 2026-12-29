@@ -40,16 +40,36 @@ export interface CursorPayload {
   offset: number;
 }
 
+function encodeBase64Url(text: string): string {
+  let binary = "";
+  for (const byte of new TextEncoder().encode(text)) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function decodeBase64Url(text: string): string | null {
+  try {
+    const base64 = text.replace(/-/g, "+").replace(/_/g, "/");
+    const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
+    const binary = atob(padded);
+    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+    return new TextDecoder().decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
 /** Encodes a cursor payload as a URL-safe opaque string. */
 export function encodeCursor(payload: CursorPayload): string {
-  return Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+  return encodeBase64Url(JSON.stringify(payload));
 }
 
 /** Decodes an opaque cursor; returns null for malformed or foreign cursors. */
 export function decodeCursor(cursor: string | undefined): CursorPayload | null {
   if (!cursor) return null;
   try {
-    const parsed = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")) as CursorPayload;
+    const decoded = decodeBase64Url(cursor);
+    if (decoded === null) return null;
+    const parsed = JSON.parse(decoded) as CursorPayload;
     if (typeof parsed !== "object" || parsed === null || typeof parsed.offset !== "number") {
       return null;
     }

@@ -8,9 +8,8 @@
  * fetch (ADR-0013, ADR-0078). Nothing here downloads anything.
  */
 
-import * as fs from "node:fs";
-import * as path from "node:path";
 import { OFFICIAL_PACKS, STD_PACKAGE } from "@kerangka/std";
+import { fs, hasFilesystem, path } from "../node-runtime.js";
 import { pointer } from "../diagnostics.js";
 import type { CompilerDiagnostic, RawKerangkaDocument } from "../types.js";
 import { isVersionRange, satisfiesRange } from "./semver.js";
@@ -23,6 +22,7 @@ export interface InstalledPackage {
 
 /** The package as Node finds it: in `node_modules` of this folder or of one above. */
 export function findInstalledPackage(name: string, baseDir: string): InstalledPackage | undefined {
+  if (!hasFilesystem()) return undefined;
   for (let dir = path.resolve(baseDir); ; dir = path.dirname(dir)) {
     const candidate = path.join(dir, "node_modules", name);
     if (fs.existsSync(candidate)) {

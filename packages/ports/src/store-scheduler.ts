@@ -6,7 +6,6 @@
  * License: Apache-2.0
  */
 
-import { randomUUID } from "node:crypto";
 import { nextCronRun } from "./cron-jobs.js";
 import { ScheduledJob, SchedulerPort, ScheduleOptions } from "./scheduler.js";
 import type { WorkClaim, WorkFailure } from "./shared-work.js";
@@ -65,7 +64,7 @@ export class StoreScheduler implements SchedulerPort {
     options: ScheduleOptions = {},
     rule: Pick<ScheduledJob, "cronExpr" | "timezone"> = {}
   ): Promise<string> {
-    const { id = randomUUID(), target = jobName, action, tenantId } = options;
+    const { id = crypto.randomUUID(), target = jobName, action, tenantId } = options;
     const triggerAt = runAt.toISOString();
     await this.store.enqueueTimer({ id, target, triggerAt, payload: { jobName, action, tenantId, ...rule, payload } });
     return id;

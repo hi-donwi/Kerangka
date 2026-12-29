@@ -7,11 +7,9 @@
  * Discovers, loads, validates, and flattens multi-context workspaces (PLAN.md §7).
  */
 
-import * as fs from "node:fs";
-import * as path from "node:path";
 import { parse as parseYaml } from "yaml";
-import { isDeepStrictEqual } from "node:util";
 import { pointer } from "./diagnostics.js";
+import { currentDirectory, fs, hasFilesystem, isDeepStrictEqual, path } from "./node-runtime.js";
 import { validateContextStructure } from "./meta-schema.js";
 import { PackageResolver } from "./packages/resolver.js";
 import { expandPolicies, isTemplateInstance } from "./templates.js";
@@ -85,11 +83,24 @@ export class WorkspaceLoader {
 
   load(): WorkspaceLoadResult {
     const declaredContexts = this.rootDoc.contexts ?? [];
-    const baseDir = this.sourcePath ? path.dirname(path.resolve(this.sourcePath)) : process.cwd();
+    const baseDir =
+      this.sourcePath && hasFilesystem()
+        ? path.dirname(path.resolve(this.sourcePath))
+        : (currentDirectory() ?? "");
     const loadedContexts: Record<string, LoadedContext> = {};
 
     // 1. Discover and load each context
     declaredContexts.forEach((contextName, idx) => {
+      if (!hasFilesystem()) {
+        this.diagnostics.push({
+          severity: "error",
+          code: "CONTEXT_NOT_FOUND",
+          message: `Context '${contextName}' cannot be read because this runtime has no filesystem.`,
+          path: pointer("contexts", idx),
+          hint: "Use a model with inline entities, or compile with the Node entry point.",
+        });
+        return;
+      }
       const contextDir = path.resolve(baseDir, "contexts", contextName);
       if (!fs.existsSync(contextDir) || !fs.statSync(contextDir).isDirectory()) {
         this.diagnostics.push({

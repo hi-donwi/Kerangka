@@ -5,7 +5,6 @@
  * License: Apache-2.0
  */
 
-import { randomUUID } from "node:crypto";
 import { BusPort, EventMetadata } from "./bus.js";
 import { Worker, WorkSource } from "./shared-work.js";
 import { OutboxMessage, StorePort } from "./store.js";
@@ -61,7 +60,7 @@ export class DatabaseOutboxBus implements BusPort {
    * published in a transaction of the store is delivered once that is committed, or never.
    */
   async publish(event: string, payload: unknown, metadata?: EventMetadata): Promise<void> {
-    const id = metadata?.id ?? randomUUID();
+    const id = metadata?.id ?? crypto.randomUUID();
     const createdAt = metadata?.timestamp ?? new Date().toISOString();
 
     const message: OutboxMessage = {

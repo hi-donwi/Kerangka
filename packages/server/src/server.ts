@@ -656,12 +656,12 @@ export class KerangkaServer {
       return;
     }
 
-    const key = scopedIdempotencyKey(this.kir.app, actor, givenKey);
+    const key = await scopedIdempotencyKey(this.kir.app, actor, givenKey);
     const body = method === "DELETE" ? null : await this.readJsonObject(req);
     const claim = await beginIdempotent(
       this.idempotencyStore,
       key,
-      computeRequestFingerprint(method, `${url.pathname}${url.search}`, body)
+      await computeRequestFingerprint(method, `${url.pathname}${url.search}`, body)
     );
     if (claim.kind === "replay") {
       res.setHeader("X-Cache-Lookup", "HIT");

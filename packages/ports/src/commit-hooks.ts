@@ -3,7 +3,7 @@
  * License: Apache-2.0
  */
 
-import { AsyncLocalStorage } from "node:async_hooks";
+import { createAsyncContext } from "./async-context.js";
 
 interface OpenTransaction {
   readonly parent?: OpenTransaction;
@@ -15,7 +15,7 @@ const shared = new WeakMap<object, CommitHooks>();
 
 /** The transactions of one store, and what is to happen once they are committed. */
 export class CommitHooks {
-  private readonly context = new AsyncLocalStorage<OpenTransaction>();
+  private readonly context = createAsyncContext<OpenTransaction>();
 
   /** The hooks of one connection, because stores that share a connection share its transaction. */
   static of(connection: object): CommitHooks {
@@ -37,6 +37,9 @@ export class CommitHooks {
    */
   async transaction<R>(run: () => Promise<R>): Promise<R> {
     const parent = this.open();
+    if (parent && !this.context.native) {
+      throw new Error("Overlapping CommitHooks.transaction() calls require AsyncLocalStorage in this runtime.");
+    }
     const own: OpenTransaction = { parent, waiting: [], over: false };
     let result: R;
     try {

@@ -409,7 +409,7 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     return decision.ok ? scopeRecord(c, entityName, decision.values) : sendRefusal(c, decision);
   }
 
-  function idempotencyKey(c: Context<KerangkaHonoEnv>): string | undefined {
+  async function idempotencyKey(c: Context<KerangkaHonoEnv>): Promise<string | undefined> {
     const key = c.req.header("Idempotency-Key");
     return key ? scopedIdempotencyKey(kir.app, getActorContext(c), key) : undefined;
   }
@@ -452,10 +452,10 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     c: Context<KerangkaHonoEnv>,
     method: string
   ): Promise<Response | null> {
-    const key = idempotencyKey(c);
+    const key = await idempotencyKey(c);
     if (!key) return null;
 
-    const fingerprint = computeRequestFingerprint(method, c.req.path, await readJsonBody(c));
+    const fingerprint = await computeRequestFingerprint(method, c.req.path, await readJsonBody(c));
     const outcome = await beginIdempotent(idempotencyStore, key, fingerprint);
     switch (outcome.kind) {
       case "replay": {
@@ -487,12 +487,12 @@ export function createKerangkaHonoApp(kir: KIRDocument, options: KerangkaHonoOpt
     status: number,
     body: unknown
   ): Promise<void> {
-    const key = idempotencyKey(c);
+    const key = await idempotencyKey(c);
     if (key) await completeIdempotent(idempotencyStore, key, status, body);
   }
 
   async function failIdempotentRequest(c: Context<KerangkaHonoEnv>): Promise<void> {
-    const key = idempotencyKey(c);
+    const key = await idempotencyKey(c);
     if (key && idempotencyStore.fail) await idempotencyStore.fail(key);
   }
 

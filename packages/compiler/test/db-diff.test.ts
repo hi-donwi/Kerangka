@@ -7,12 +7,12 @@ import {
   DBMigrationDiffer,
   KIRDocument,
   loadSqlSchemaSource,
-  loadSqliteSchema,
   parseSqlSchema,
   sqlTypeToFieldType,
   toCamelCase,
   toPascalCase,
 } from "../src/index.js";
+import { loadSqliteSchema } from "../src/node/index.js";
 
 const examplesDir = resolve(__dirname, "../../../examples");
 const tmpDir = mkdtempSync(join(tmpdir(), "kerangka-db-diff-"));

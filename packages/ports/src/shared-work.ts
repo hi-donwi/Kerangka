@@ -4,8 +4,6 @@
  * License: Apache-2.0
  */
 
-import { randomUUID } from "node:crypto";
-
 /** Takes work out of a table that several servers read, so that one of them does it at a time. */
 export interface WorkClaim {
   /** Who takes the work. It names one worker, so two in the same process have two names. */
@@ -38,7 +36,7 @@ export class Worker {
 
   constructor(leaseMs = LEASE_MS) {
     if (!Number.isFinite(leaseMs) || leaseMs <= 0) throw new Error("leaseMs must be a positive finite number.");
-    this.claim = { owner: randomUUID(), leaseMs };
+    this.claim = { owner: crypto.randomUUID(), leaseMs };
   }
 
   /**

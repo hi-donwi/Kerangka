@@ -5,7 +5,7 @@
  * License: Apache-2.0
  */
 
-import { AsyncLocalStorage } from "node:async_hooks";
+import { createAsyncContext } from "./async-context.js";
 
 /** An open transaction, or one nested in another. */
 export interface TransactionScope {
@@ -28,7 +28,7 @@ export interface TransactionScope {
  * one did.
  */
 export class TransactionGate {
-  private readonly context = new AsyncLocalStorage<TransactionScope>();
+  private readonly context = createAsyncContext<TransactionScope>();
   private readonly endings = new WeakMap<TransactionScope, Promise<void>>();
   private innermost: TransactionScope | undefined;
 
@@ -68,6 +68,9 @@ export class TransactionGate {
   /** The open transaction the caller is in. Work left running after a transaction is in none. */
   private callersScope(bound: TransactionScope | undefined): TransactionScope | undefined {
     if (bound?.over) throw new Error("The transaction is over, and its store cannot be used any more.");
+    if (!bound && !this.context.native && this.innermost) {
+      throw new Error("Ambient TransactionGate calls require AsyncLocalStorage or an explicit transaction handle.");
+    }
     let scope = bound ?? this.context.getStore();
     while (scope?.over) scope = scope.parent;
     return scope;

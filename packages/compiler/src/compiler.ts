@@ -5,7 +5,6 @@
  * License: Apache-2.0
  */
 
-import * as path from "node:path";
 import { compileExpression, ExprNode } from "@kerangka/k1";
 import { parse as parseYaml } from "yaml";
 import { AccessRules, withKnownActor } from "./access.js";
@@ -13,6 +12,7 @@ import { offsetToPosition, pointer, SourceLocator, suggestion } from "./diagnost
 import { declaredDefs, nameDefs, resolveDefs } from "./defs.js";
 import { computeOrder } from "./computed.js";
 import { validateModelStructure, validateTraitStructure } from "./meta-schema.js";
+import { currentDirectory, hasFilesystem, path } from "./node-runtime.js";
 import { KerangkaLockfile, LOCKFILE_NAME, PackageResolver, readLockfile, verifyLockfile } from "./packages/index.js";
 import { normalizeField } from "./shorthand.js";
 import { mergeDecisions, nameTableOwners } from "./packages/tables.js";
@@ -140,9 +140,10 @@ export class Compiler {
     }
 
     // 0b. Resolve packages (@kerangka/std and any declared in doc.packages)
-    const basePath = this.options.sourcePath
-      ? path.dirname(path.resolve(this.options.sourcePath))
-      : process.cwd();
+    const basePath =
+      this.options.sourcePath && hasFilesystem()
+        ? path.dirname(path.resolve(this.options.sourcePath))
+        : (currentDirectory() ?? "");
     const pkgResolver = new PackageResolver(doc, basePath);
     const pkgResolution = pkgResolver.resolve();
     for (const diag of pkgResolution.diagnostics) {
@@ -164,26 +165,28 @@ export class Compiler {
     }
 
     // Verify kerangka.lock if present or requested
-    const lockfilePath = path.join(basePath, LOCKFILE_NAME);
     let lockfile: KerangkaLockfile | undefined;
     let unreadable = false;
-    try {
-      lockfile = readLockfile(lockfilePath);
-    } catch (error) {
-      unreadable = true;
-      this.addError(
-        "LOCKFILE_INVALID",
-        `'${LOCKFILE_NAME}' cannot be read: ${(error as Error).message}`,
-        "",
-        "Restore it, or write it again with 'kerangka pkg lock'."
-      );
+    if (hasFilesystem()) {
+      const lockfilePath = path.join(basePath, LOCKFILE_NAME);
+      try {
+        lockfile = readLockfile(lockfilePath);
+      } catch (error) {
+        unreadable = true;
+        this.addError(
+          "LOCKFILE_INVALID",
+          `'${LOCKFILE_NAME}' cannot be read: ${(error as Error).message}`,
+          "",
+          "Restore it, or write it again with 'kerangka pkg lock'."
+        );
+      }
     }
     if (lockfile !== undefined) {
       const lockVerification = verifyLockfile(lockfile, pkgResolution);
       for (const diag of lockVerification.diagnostics) {
         this.addError(diag.code, diag.message, diag.path, diag.hint);
       }
-    } else if (this.options.checkLockfile && !unreadable) {
+    } else if (this.options.checkLockfile && !unreadable && hasFilesystem()) {
       this.addError(
         "LOCKFILE_MISSING",
         `Missing '${LOCKFILE_NAME}' lockfile in '${basePath}'`,

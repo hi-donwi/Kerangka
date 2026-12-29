@@ -10,7 +10,6 @@
  * a request that is still in flight (IDEMPOTENCY_IN_PROGRESS).
  */
 
-import { createHash } from "node:crypto";
 import type { ActorContext } from "@kerangka/engine-ts";
 
 export interface CachedResponse {
@@ -139,9 +138,13 @@ export class MemoryIdempotencyStore implements IdempotencyStore {
  * The key an answer is stored under: the caller's own key, within the caller. Without the caller
  * in it, anyone who sent a key another caller had used was answered with that caller's record.
  */
-export function scopedIdempotencyKey(app: string | undefined, actor: ActorContext | undefined, key: string): string {
+export async function scopedIdempotencyKey(
+  app: string | undefined,
+  actor: ActorContext | undefined,
+  key: string
+): Promise<string> {
   const caller = { ...actor, roles: [...(actor?.roles ?? [])].sort() };
-  return JSON.stringify([computeRequestFingerprint("CONTEXT", app ?? "", caller), key]);
+  return JSON.stringify([await computeRequestFingerprint("CONTEXT", app ?? "", caller), key]);
 }
 
 /** Claims a key. A store without `begin` only replays: it cannot tell a conflict or a request in flight. */
@@ -176,13 +179,18 @@ export function stableStringify(value: unknown): string {
   return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableStringify(v)}`).join(",")}}`;
 }
 
+/** The SHA-256 digest of a text as hex, through Web Crypto so it runs in a Worker. */
+export async function sha256Hex(text: string): Promise<string> {
+  const bytes = new TextEncoder().encode(text);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 /**
  * Computes a deterministic fingerprint of an idempotent request: method, path,
  * and the exact body payload. Identical retries must produce identical bodies
  * (semantically — object key order does not matter).
  */
-export function computeRequestFingerprint(method: string, path: string, body: unknown): string {
-  return createHash("sha256")
-    .update(`${method.toUpperCase()} ${path} ${stableStringify(body ?? null)}`)
-    .digest("hex");
+export async function computeRequestFingerprint(method: string, path: string, body: unknown): Promise<string> {
+  return sha256Hex(`${method.toUpperCase()} ${path} ${stableStringify(body ?? null)}`);
 }

@@ -15,8 +15,8 @@ import {
   compile,
   diffDatabaseSchema,
   loadSqlSchemaSource,
-  loadSqliteSchema,
 } from "@kerangka/compiler";
+import { loadSqliteSchema } from "@kerangka/compiler/node";
 
 export interface DBDiffCommandOptions {
   dialect?: string;

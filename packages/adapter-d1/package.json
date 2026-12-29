@@ -1,0 +1,29 @@
+{
+  "name": "@kerangka/adapter-d1",
+  "version": "0.10.0",
+  "description": "Cloudflare D1 store adapter for Kerangka with physical-table and indexed-JSON layouts",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "clean": "rm -rf dist"
+  },
+  "dependencies": {
+    "@kerangka/compiler": "0.10.0",
+    "@kerangka/ports": "0.10.0"
+  },
+  "license": "Apache-2.0",
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22.23.4 <23 || >=24.22.1 <25 || >=26.12.1 <27"
+  }
+}
