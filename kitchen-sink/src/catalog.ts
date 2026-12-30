@@ -1,5 +1,6 @@
 import { OFFICIAL_PACKS } from "../../packages/std/src/packs";
 import { STD_PACKAGE } from "../../packages/std/src/std-package";
+import { erpPresetUsage } from "./erp-preset-usage";
 import { agentMissionPresetUsage } from "./mission-preset-usage";
 
 export interface StarterFile {
@@ -180,6 +181,8 @@ export function logicPresetUsage(preset: LogicPreset): string {
       if (preset.kind === "lint preset") {
         return document({ lint: { extends: [preset.id] } });
       }
+      const erpUsage = erpPresetUsage(preset.id);
+      if (erpUsage !== undefined) return erpUsage;
       const missionUsage = agentMissionPresetUsage(preset.id);
       if (missionUsage !== undefined) return missionUsage;
       throw new Error(`No model usage preview is defined for ${preset.id}`);
