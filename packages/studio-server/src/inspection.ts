@@ -30,7 +30,7 @@ function trustedModuleRoots(): string[] {
   // The sibling libraries sit beside this one in the workspace (packages/), in node_modules/@kerangka,
   // and in the public package (lib/). A computed specifier would not survive the public package's
   // import rewrite, so the layout is read from the path instead.
-  for (const name of ["compiler", "k1", "std", "uidl-projector"]) {
+  for (const name of ["compiler", "k1", "ports", "std", "uidl-projector"]) {
     roots.add(realpathSync(join(dirname(packageRoot), name)));
   }
   return [...roots];
