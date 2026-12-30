@@ -73,7 +73,8 @@ export class D1Store implements StorePort {
     await this.layout.initSchema();
   }
 
-  private ensureInternal(): Promise<void> {
+  /** Creates or upgrades the internal tables, once per store. */
+  ensureInternal(): Promise<void> {
     if (!this.internal) {
       this.internal = ensureInternalTables(this.d1).catch((err: unknown) => {
         this.internal = undefined;
@@ -91,6 +92,13 @@ export class D1Store implements StorePort {
 
   private withScope(scope: TxScope): D1Store {
     return Object.create(this, { scope: { value: scope } }) as D1Store;
+  }
+
+  /** Adds a statement to the batch of the open transaction, to be stored with its other writes. */
+  async stage(item: Statement): Promise<void> {
+    const scope = this.activeScope();
+    if (!scope) throw new Error("A statement is staged inside a transaction only.");
+    scope.statements.push(item);
   }
 
   private async runStatements(statements: readonly Statement[]): Promise<D1Result[]> {

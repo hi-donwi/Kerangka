@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Cloudflare port adapters in `@kerangka/adapter-d1` cover consumers, schedules and files.**
+  `consumeQueueBatch` and `applyOnce` store a D1 effect and its receipt in one batch; `redriveUnreceived`
+  sends again what a queue took and no consumer finished; `dispatchDueJobs` starts one Workflows instance
+  per due job; `promoteR2Object`, `readFileRefFromR2`, `reconcileR2Scope` and `purgeR2Object` handle the
+  quarantine and verified areas; `assertCloudflareBindings` refuses a Worker with a missing binding.
+  The D1 store adds the `_receipts` table and the `_outbox.redrives` column on its first use.
 - **A package may declare decision tables**, called by name like those of the model (ADR-0078).
 - **A package may offer policies**, as templates of type `policy`. A model takes one with
   `{ "use": "<package>:<name>", "with": { ... } }` under `policies`; one that is not taken has no effect.

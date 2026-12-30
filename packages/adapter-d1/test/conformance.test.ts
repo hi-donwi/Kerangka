@@ -5,8 +5,8 @@
  */
 
 import { compile } from "@kerangka/compiler";
-import { StoreScheduler } from "@kerangka/ports";
-import { createSchedulerTestKit, createStoreTestKit, storeTestKitModel } from "@kerangka/ports/test-kits";
+import { DatabaseOutboxBus, StoreScheduler } from "@kerangka/ports";
+import { createBusTestKit, createSchedulerTestKit, createStoreTestKit, storeTestKitModel } from "@kerangka/ports/test-kits";
 import { D1Store } from "../src/index.js";
 import { FakeD1Database } from "./fake-d1.js";
 
@@ -30,4 +30,8 @@ createStoreTestKit("D1Store json with a model", async () => {
 
 createSchedulerTestKit("StoreScheduler over D1", async () => {
   return new StoreScheduler(new D1Store({ d1: new FakeD1Database() }));
+});
+
+createBusTestKit("DatabaseOutboxBus over D1", () => {
+  return new DatabaseOutboxBus({ store: new D1Store({ d1: new FakeD1Database() }) });
 });

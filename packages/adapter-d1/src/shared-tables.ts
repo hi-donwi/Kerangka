@@ -52,6 +52,12 @@ CREATE TABLE IF NOT EXISTS "_timers" (
   attempts INTEGER NOT NULL DEFAULT 0,
   last_error TEXT
 );
+CREATE TABLE IF NOT EXISTS "_receipts" (
+  consumer TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  applied_at TEXT NOT NULL,
+  PRIMARY KEY (consumer, message_id)
+);
 CREATE INDEX IF NOT EXISTS "_outbox_pending" ON "_outbox" (created_at) WHERE dispatched_at IS NULL;
 CREATE INDEX IF NOT EXISTS "_timers_pending" ON "_timers" (trigger_at) WHERE dispatched_at IS NULL;
 CREATE TABLE IF NOT EXISTS "_kerangka_guard_version" (
@@ -81,6 +87,7 @@ export async function ensureInternalTables(d1: D1DatabaseLike): Promise<void> {
   for (const table of ["_outbox", "_timers"]) {
     for (const [column, definition] of CLAIM_COLUMNS) await addColumnIfMissing(d1, table, column, definition);
   }
+  await addColumnIfMissing(d1, "_outbox", "redrives", "INTEGER NOT NULL DEFAULT 0");
 }
 
 export async function addColumnIfMissing(
@@ -89,9 +96,17 @@ export async function addColumnIfMissing(
   column: string,
   definition: string
 ): Promise<void> {
-  const info = await d1.prepare(`PRAGMA table_info("${table}")`).all<{ name: string }>();
-  if (info.results.some((row) => row.name === column)) return;
-  await execSqlScript(d1, `ALTER TABLE "${table}" ADD COLUMN "${column}" ${definition};`);
+  const exists = async () => {
+    const info = await d1.prepare(`PRAGMA table_info("${table}")`).all<{ name: string }>();
+    return info.results.some((row) => row.name === column);
+  };
+  if (await exists()) return;
+  try {
+    await execSqlScript(d1, `ALTER TABLE "${table}" ADD COLUMN "${column}" ${definition};`);
+  } catch (err) {
+    // Another Worker may have added it between the check and here.
+    if (!(await exists())) throw err;
+  }
 }
 
 export function after(milliseconds: number): string {

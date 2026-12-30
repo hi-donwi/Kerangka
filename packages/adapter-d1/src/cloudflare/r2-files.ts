@@ -14,6 +14,8 @@ export interface R2HttpMetadata {
 export interface R2PutOptions {
   httpMetadata?: R2HttpMetadata;
   customMetadata?: Record<string, string>;
+  /** Hex digest that R2 checks the received bytes against. */
+  sha256?: string;
 }
 
 export interface R2ObjectLike {
