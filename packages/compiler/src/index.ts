@@ -33,6 +33,7 @@ export * from "./access-matrix.js";
 export { EVERYONE, FIELD_PERMISSION_OPERATIONS, PERMISSION_OPERATIONS, writtenFilter } from "./access.js";
 export * from "./base-path.js";
 export * from "./packages/index.js";
+export * from "./registry/index.js";
 export { suggestion } from "./diagnostics.js";
 
 import { Compiler } from "./compiler.js";

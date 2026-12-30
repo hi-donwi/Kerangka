@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **A host can publish a submitted model without a deployment** (ADR-0080). `validateModel` compiles it without a
+  filesystem and gives it a content-derived cache key; `analyzeImpact` and `evaluatePublication` hold what is
+  breaking, widens access or cannot be classified until it is approved. `CompilerOptions.hermetic` reads no
+  lockfile.
 - **A package may declare decision tables**, called by name like those of the model (ADR-0078).
 - **A package may offer policies**, as templates of type `policy`. A model takes one with
   `{ "use": "<package>:<name>", "with": { ... } }` under `policies`; one that is not taken has no effect.

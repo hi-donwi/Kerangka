@@ -12,6 +12,8 @@ export interface CompilerOptions {
   sourceFile?: string;
   validateSchema?: boolean;
   checkLockfile?: boolean;
+  /** Read no lockfile, so that the result depends on the document alone. */
+  hermetic?: boolean;
 }
 
 export interface CompilerDiagnostic {

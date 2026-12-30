@@ -15,6 +15,7 @@ import {
   StdTypeDefinition,
 } from "@kerangka/std";
 import { parse as parseYaml } from "yaml";
+import { sortKeys } from "../canonical-json.js";
 import { pointer } from "../diagnostics.js";
 import { currentDirectory, fs, hasFilesystem, isDeepStrictEqual, path } from "../node-runtime.js";
 import { sha256Hex } from "../sha256.js";
@@ -48,11 +49,7 @@ export interface PackageResolutionResult {
 
 /** A hash of everything a package holds. The order in which its keys are written does not count. */
 export function computePackageIntegrity(manifest: StdPackageManifest): string {
-  const serialized = JSON.stringify(manifest, (_key, value: unknown) =>
-    value !== null && typeof value === "object" && !Array.isArray(value)
-      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)))
-      : value
-  );
+  const serialized = JSON.stringify(manifest, sortKeys);
   return `sha256-${sha256Hex(serialized)}`;
 }
 

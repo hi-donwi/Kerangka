@@ -7,6 +7,7 @@
 
 import { FIELD_PERMISSION_OPERATIONS } from "../access.js";
 import { ACCESS_OPERATIONS, accessMatrix, conditionMeaning, fieldAccess, operationAccess, type AccessCell } from "../access-matrix.js";
+import { sortKeys } from "../canonical-json.js";
 import { normalizeField } from "../shorthand.js";
 import { KIRDocument, ActionDefinition, EntityDefinition, FieldDefinition } from "../types.js";
 
@@ -692,12 +693,7 @@ function normalizeActionInput(
 
 /** Key order is not a change, so compare the structure rather than the text. */
 function canonical(value: unknown): string {
-  return value === undefined ? "undefined" : JSON.stringify(value, (_k, v) => {
-    if (v && typeof v === "object" && !Array.isArray(v)) {
-      return Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : 1)));
-    }
-    return v;
-  });
+  return value === undefined ? "undefined" : JSON.stringify(value, sortKeys);
 }
 
 /** An event's fields are stored as written, so normalise them before comparing. */
