@@ -1,0 +1,109 @@
+{
+  "kerangka": "0.1",
+  "app": "erp-core",
+  "meta": {
+    "title": "ERP Core Reference",
+    "timezone": "UTC"
+  },
+  "packages": {
+    "@kerangka/erp-core": "^0.1"
+  },
+  "roles": [
+    "admin",
+    "sales-rep",
+    "warehouse-staff",
+    "inventory-manager",
+    "accountant",
+    "auditor",
+    "system"
+  ],
+  "multitenancy": {
+    "strategy": "discriminator",
+    "field": "tenantId"
+  },
+  "entities": {
+    "Item": { "use": "erp-core:item" },
+    "PriceVersion": { "use": "erp-core:priceVersion" },
+    "StockLot": { "use": "erp-core:stockLot" },
+    "InventoryLedger": { "use": "erp-core:inventoryLedger" },
+    "SalesOrderLine": { "use": "erp-core:salesOrderLine" },
+    "SalesOrder": { "use": "erp-core:salesOrder" },
+    "JournalLine": { "use": "erp-core:journalLine" },
+    "JournalEntry": { "use": "erp-core:journalEntry" }
+  },
+  "views": {
+    "items": {
+      "list": "Item",
+      "columns": ["sku", "name", "unitPrice", "currency", "active"]
+    },
+    "stock": {
+      "list": "StockLot",
+      "columns": ["lotCode", "warehouse", "onHand", "reserved", "available", "active"]
+    },
+    "orders": {
+      "list": "SalesOrder",
+      "columns": ["orderNumber", "customerRef", "subtotal", "taxAmount", "total", "status"],
+      "filters": ["status"]
+    },
+    "journals": {
+      "list": "JournalEntry",
+      "columns": ["entryNumber", "sourceType", "totalDebit", "totalCredit", "status"],
+      "filters": ["status"]
+    }
+  },
+  "navigation": ["items", "stock", "orders", "journals"],
+  "examples": [
+    {
+      "name": "reserving available stock succeeds and updates available balance",
+      "run": "StockLot.reserve",
+      "record": { "item": "item-1", "warehouse": "WH-1", "lotCode": "LOT-1", "onHand": 10, "reserved": 2, "active": true },
+      "input": { "qty": 5 },
+      "actor": { "id": "u-sys", "roles": ["system"] },
+      "expect": { "ok": true, "record": { "reserved": 7, "available": 3 } }
+    },
+    {
+      "name": "reserving beyond available stock is rejected",
+      "run": "StockLot.reserve",
+      "record": { "item": "item-1", "warehouse": "WH-1", "lotCode": "LOT-2", "onHand": 5, "reserved": 2, "active": true },
+      "input": { "qty": 4 },
+      "actor": { "id": "u-sys", "roles": ["system"] },
+      "expect": { "ok": false, "error": "GUARD_FAILED" }
+    },
+    {
+      "name": "balanced journal entry posts cleanly",
+      "run": "JournalEntry.post",
+      "record": {
+        "entryNumber": "JE-1001",
+        "currency": "USD",
+        "sourceType": "sales_order",
+        "sourceRef": "SO-1001",
+        "description": "Recognize sales revenue",
+        "status": "draft",
+        "lines": [
+          { "accountCode": "1100", "debit": 66.57, "credit": 0, "debitMinor": 6657, "creditMinor": 0 },
+          { "accountCode": "4000", "debit": 0, "credit": 66.57, "debitMinor": 0, "creditMinor": 6657 }
+        ]
+      },
+      "actor": { "id": "u-acc", "roles": ["accountant"] },
+      "expect": { "ok": true, "record": { "status": "posted", "totalDebit": 66.57, "totalCredit": 66.57 } }
+    },
+    {
+      "name": "unbalanced journal entry is rejected",
+      "run": "JournalEntry.post",
+      "record": {
+        "entryNumber": "JE-1002",
+        "currency": "USD",
+        "sourceType": "manual",
+        "sourceRef": "MANUAL-1",
+        "description": "Out of balance",
+        "status": "draft",
+        "lines": [
+          { "accountCode": "1100", "debit": 100, "credit": 0, "debitMinor": 10000, "creditMinor": 0 },
+          { "accountCode": "4000", "debit": 0, "credit": 99.99, "debitMinor": 0, "creditMinor": 9999 }
+        ]
+      },
+      "actor": { "id": "u-acc", "roles": ["accountant"] },
+      "expect": { "ok": false, "error": "GUARD_FAILED" }
+    }
+  ]
+}

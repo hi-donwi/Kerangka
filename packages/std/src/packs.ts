@@ -14,6 +14,9 @@
  */
 
 import type { StdPackageManifest } from "./types.js";
+import { ERP_CORE_PACKAGE } from "./erp-pack.js";
+
+export { ERP_CORE_PACKAGE } from "./erp-pack.js";
 
 export const IDENTITY_PACKAGE: StdPackageManifest = {
   package: "@kerangka/identity",
@@ -123,4 +126,5 @@ export const ADMIN_PACKAGE: StdPackageManifest = {
 export const OFFICIAL_PACKS: Record<string, StdPackageManifest> = {
   [IDENTITY_PACKAGE.package]: IDENTITY_PACKAGE,
   [ADMIN_PACKAGE.package]: ADMIN_PACKAGE,
+  [ERP_CORE_PACKAGE.package]: ERP_CORE_PACKAGE,
 };

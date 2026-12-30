@@ -15,6 +15,7 @@ import {
   type FieldDefinition,
 } from "@kerangka/compiler";
 import { RecipeProjector, type ScreenView, type Viewer } from "@kerangka/uidl-projector";
+import { OFFICIAL_PACKS, STD_PACKAGE } from "@kerangka/std";
 import {
   PROJECT_BYTES,
   SOURCE_BYTES,
@@ -203,7 +204,7 @@ function inspect(input: SourceSnapshot): InspectionResult {
       (!record(raw.packages) ||
         Object.entries(raw.packages).some(
           ([name, version]) =>
-            !["std", "@kerangka/std", "@kerangka/identity", "@kerangka/admin"].includes(name) ||
+            !(name === "std" || name === STD_PACKAGE.package || Object.hasOwn(OFFICIAL_PACKS, name)) ||
             typeof version !== "string" ||
             !/^[0-9^~*<>= .|+-]{1,64}$/.test(version),
         ))
