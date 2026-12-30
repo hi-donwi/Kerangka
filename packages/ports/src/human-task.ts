@@ -9,6 +9,8 @@ import { ActorContextError, assertActorSurface, type ActorContext } from "./acto
 
 export const HUMAN_TASK_STATUSES = ["open", "claimed", "escalated", "decided", "cancelled"] as const;
 export type HumanTaskStatus = (typeof HUMAN_TASK_STATUSES)[number];
+export const HUMAN_TASK_READ_PERMISSION = "tasks:read";
+export const HUMAN_TASK_WRITE_PERMISSION = "tasks:write";
 export const HUMAN_TASK_ADMIN_PERMISSION = "tasks:admin";
 export const CLAIMABLE_STATUSES: readonly HumanTaskStatus[] = ["open", "escalated"];
 export const ESCALATABLE_STATUSES: readonly HumanTaskStatus[] = ["open", "claimed", "escalated"];
