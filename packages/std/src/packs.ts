@@ -14,8 +14,10 @@
  */
 
 import type { StdPackageManifest } from "./types.js";
+import { AGENT_MISSIONS_PACKAGE } from "./mission-pack.js";
 import { ERP_CORE_PACKAGE } from "./erp-pack.js";
 
+export { AGENT_MISSIONS_PACKAGE } from "./mission-pack.js";
 export { ERP_CORE_PACKAGE } from "./erp-pack.js";
 
 export const IDENTITY_PACKAGE: StdPackageManifest = {
@@ -127,4 +129,5 @@ export const OFFICIAL_PACKS: Record<string, StdPackageManifest> = {
   [IDENTITY_PACKAGE.package]: IDENTITY_PACKAGE,
   [ADMIN_PACKAGE.package]: ADMIN_PACKAGE,
   [ERP_CORE_PACKAGE.package]: ERP_CORE_PACKAGE,
+  [AGENT_MISSIONS_PACKAGE.package]: AGENT_MISSIONS_PACKAGE,
 };

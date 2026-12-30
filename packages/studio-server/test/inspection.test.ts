@@ -97,6 +97,13 @@ describe("bounded Studio inspection subprocess", () => {
     expect(result.inspection?.app).toBe("erp-core");
   });
 
+  it("inspects the shipped @kerangka/agent-missions reference model without errors", async () => {
+    const text = await readFile(new URL("../../../examples/agent-missions.kerangka.json", import.meta.url), "utf8");
+    const result = await inspectProject(snapshot(text));
+    expect(result.diagnostics.filter((item) => item.severity === "error")).toEqual([]);
+    expect(result.inspection?.app).toBe("agent-missions");
+  });
+
   it("rejects deep parse graphs before semantic compilation", async () => {
     const text = '{"kerangka":"0.1","app":"deep","meta":{"data":' + "[".repeat(40) + "0" + "]".repeat(40) + "}}";
     const { inspection, diagnostics } = await inspectProject(snapshot(text));

@@ -1,0 +1,154 @@
+{
+  "kerangka": "0.1",
+  "app": "agent-missions",
+  "meta": {
+    "title": "Agent Missions Reference",
+    "timezone": "UTC"
+  },
+  "packages": {
+    "@kerangka/agent-missions": "^0.1"
+  },
+  "roles": [
+    "admin",
+    "reviewer",
+    "operator",
+    "agent-executor",
+    "research-agent",
+    "auditor",
+    "system"
+  ],
+  "multitenancy": {
+    "strategy": "discriminator",
+    "field": "tenantId"
+  },
+  "entities": {
+    "AgentMission": { "use": "agent-missions:agentMission" },
+    "MissionStep": { "use": "agent-missions:missionStep" },
+    "EvidenceItem": { "use": "agent-missions:evidenceItem" },
+    "ArtifactVersion": { "use": "agent-missions:artifactVersion" },
+    "Playbook": { "use": "agent-missions:playbook" },
+    "CampaignBrief": { "use": "agent-missions:campaignBrief" },
+    "ExperimentRecord": { "use": "agent-missions:experimentRecord" }
+  },
+  "views": {
+    "missions": {
+      "list": "AgentMission",
+      "columns": ["missionKey", "title", "status", "requiresHumanApproval"],
+      "filters": ["status"]
+    },
+    "steps": {
+      "list": "MissionStep",
+      "columns": ["stepKey", "sequence", "title", "stepKind", "writeAllowed", "status"],
+      "filters": ["stepKind", "status"]
+    },
+    "evidence": {
+      "list": "EvidenceItem",
+      "columns": ["evidenceKey", "sourceRef", "audience", "revoked"],
+      "filters": ["audience", "revoked"]
+    },
+    "artifacts": {
+      "list": "ArtifactVersion",
+      "columns": ["artifactKey", "version", "reviewStatus", "approvedBy"],
+      "filters": ["reviewStatus"]
+    },
+    "playbooks": {
+      "list": "Playbook",
+      "columns": ["playbookKey", "version", "title", "status"],
+      "filters": ["status"]
+    }
+  },
+  "navigation": ["missions", "steps", "evidence", "artifacts", "playbooks"],
+  "examples": [
+    {
+      "name": "read-only research step succeeds when writeAllowed is false",
+      "run": "MissionStep.succeed",
+      "record": {
+        "mission": "m-1",
+        "stepKey": "step-research-1",
+        "sequence": 1,
+        "title": "Collect public references",
+        "stepKind": "research",
+        "writeAllowed": false,
+        "requiresHumanApproval": true,
+        "status": "running"
+      },
+      "actor": { "id": "u-exec", "roles": ["agent-executor"] },
+      "expect": { "ok": true, "record": { "status": "succeeded" } }
+    },
+    {
+      "name": "research step with writeAllowed true is rejected",
+      "run": "MissionStep.succeed",
+      "record": {
+        "mission": "m-1",
+        "stepKey": "step-research-bad",
+        "sequence": 2,
+        "title": "Invalid writable research step",
+        "stepKind": "research",
+        "writeAllowed": true,
+        "requiresHumanApproval": true,
+        "status": "running"
+      },
+      "actor": { "id": "u-exec", "roles": ["agent-executor"] },
+      "expect": { "ok": false, "error": "GUARD_FAILED" }
+    },
+    {
+      "name": "action step cannot auto-succeed without human review",
+      "run": "MissionStep.succeed",
+      "record": {
+        "mission": "m-1",
+        "stepKey": "step-action-1",
+        "sequence": 3,
+        "title": "Publish approved campaign",
+        "stepKind": "action",
+        "writeAllowed": true,
+        "requiresHumanApproval": true,
+        "status": "running"
+      },
+      "actor": { "id": "u-exec", "roles": ["agent-executor"] },
+      "expect": { "ok": false, "error": "GUARD_FAILED" }
+    },
+    {
+      "name": "action step succeeds after human reviewer approval",
+      "run": "MissionStep.approveAndSucceed",
+      "record": {
+        "mission": "m-1",
+        "stepKey": "step-action-2",
+        "sequence": 4,
+        "title": "Publish approved campaign",
+        "stepKind": "action",
+        "writeAllowed": true,
+        "requiresHumanApproval": true,
+        "status": "waiting_human"
+      },
+      "actor": { "id": "u-rev", "roles": ["reviewer"] },
+      "expect": { "ok": true, "record": { "status": "succeeded" } }
+    },
+    {
+      "name": "playbook promotion to active records human reviewer",
+      "run": "Playbook.promote",
+      "record": {
+        "playbookKey": "pb-launch",
+        "version": 1,
+        "title": "Standard Launch Playbook",
+        "contentHash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "status": "review"
+      },
+      "actor": { "id": "u-rev", "roles": ["reviewer"] },
+      "expect": { "ok": true, "record": { "status": "active", "promotedBy": "u-rev" } }
+    },
+    {
+      "name": "research-agent cannot approve an artifact version",
+      "run": "ArtifactVersion.approve",
+      "record": {
+        "mission": "m-1",
+        "artifactKey": "art-brief",
+        "version": 1,
+        "mediaType": "text/markdown",
+        "contentHash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "reviewStatus": "in_review"
+      },
+      "actor": { "id": "u-res", "roles": ["research-agent"] },
+      "expect": { "ok": false, "error": "PERMISSION_DENIED" }
+    }
+  ]
+}
