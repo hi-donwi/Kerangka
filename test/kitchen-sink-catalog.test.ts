@@ -1,3 +1,4 @@
+import { expectedPresetIds } from "./logic-preset-ids.js";
 import { describe, expect, it } from "vitest";
 import { listStarters, renderStarter } from "../packages/cli/src/starters.js";
 import { compile } from "../packages/compiler/src/index.js";
@@ -29,17 +30,7 @@ describe("Kitchen Sink catalogs", () => {
   });
 
   it("exposes every standard and official-pack logic preset without copying definitions", () => {
-    const expectedIds = [
-      ...Object.keys(STD_PACKAGE.types ?? {}).map((name) => `std:${name}`),
-      ...Object.keys(STD_PACKAGE.traits ?? {}).map((name) => `std:${name}`),
-      ...Object.keys(STD_PACKAGE.templates ?? {}).map((name) => `std:${name}`),
-      ...Object.keys(STD_PACKAGE.presets ?? {}),
-      ...Object.values(OFFICIAL_PACKS).flatMap((pack) =>
-        Object.keys(pack.templates ?? {}).map((name) => `${pack.package.slice("@kerangka/".length)}:${name}`)
-      ),
-    ];
-
-    expect(logicPresetCatalog.map((preset) => preset.id)).toEqual(expectedIds);
+    expect(logicPresetCatalog.map((preset) => preset.id)).toEqual(expectedPresetIds);
     expect(logicPresetCatalog.find((preset) => preset.id === "std:approval")?.definition)
       .toBe(STD_PACKAGE.templates?.approval);
     expect(logicPresetCatalog.find((preset) => preset.id === "identity:member")?.definition)

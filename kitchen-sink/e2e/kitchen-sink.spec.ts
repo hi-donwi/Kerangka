@@ -1,3 +1,4 @@
+import { checkPresetCatalog } from "./preset-catalog.js";
 import { expect, test } from "@playwright/test";
 import manifest from "../../samples/manifest.json" with { type: "json" };
 import docsRelease from "../../docs-site/release.json" with { type: "json" };
@@ -145,19 +146,7 @@ test.describe("kitchen sink execution", () => {
     await expect(page.locator(".starter-preview")).toContainText("contexts/orders/context.kerangka.json");
     await search.fill("");
     await expect(page.getByRole("article")).toHaveCount(8);
-    await page.getByRole("button", { name: /Logic presets/ }).click();
-    await expect(page).toHaveURL(/\?sample=approval&catalog=presets$/);
-    await expect(page.getByRole("heading", { name: "Logic preset catalog" })).toBeVisible();
-    await expect(resultCount).toHaveText("12 of 12 logic presets");
-    await expect(page.locator('[aria-live="polite"]')).toHaveCount(1);
-    await expect(page.getByRole("article")).toHaveCount(12);
-    await expect(page.locator(".preset-preview")).toHaveCount(12);
-    await expect(page.getByRole("heading", { name: "std:approval", exact: true })).toBeVisible();
-    await expect(page.getByText("Presentation recipes and widgets remain owned by UIDL Runtime.")).toBeVisible();
-    await search.fill("approval");
-    await expect(page.getByRole("article")).toHaveCount(1);
-    await expect(page.getByRole("heading", { name: "std:approval", exact: true })).toBeVisible();
-    await expect(page.locator(".preset-preview")).toContainText('"use": "std:approval"');
+    await checkPresetCatalog(page, resultCount, search);
   });
 
   test("catalog views survive reload and remain usable without horizontal overflow", async ({ page }) => {
