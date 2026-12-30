@@ -22,6 +22,7 @@ export * from "./connectors.js";
 export * from "./secrets.js";
 export * from "./telemetry.js";
 export * from "./client-store.js";
+export * from "./studio-storage.js";
 
 // In-Memory Test Adapters
 export * from "./memory/memory-store.js";
@@ -29,6 +30,7 @@ export * from "./memory/memory-bus.js";
 export * from "./memory/memory-cache.js";
 export * from "./memory/memory-secrets.js";
 export * from "./memory/memory-scheduler.js";
+export * from "./memory/memory-studio-storage.js";
 
 // Built-in Connectors & Registry
 export * from "./connectors/http.js";
