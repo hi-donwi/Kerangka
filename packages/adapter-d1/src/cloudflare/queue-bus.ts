@@ -58,7 +58,10 @@ export interface DispatchOutboxToQueueOptions {
   readonly leaseMs?: number;
   readonly limit?: number;
   readonly delaySeconds?: number;
-  /** Optional external registry of already-sent idempotency keys to guard replay duplicates. */
+  /**
+   * Optional external registry of already-sent idempotency keys to guard replay duplicates. Leave it
+   * out where `redriveUnreceived` is used: a redrive sends the same key again on purpose.
+   */
   readonly sentKeys?: Set<string>;
   readonly onError?: (err: unknown, message: OutboxMessage) => void;
 }
