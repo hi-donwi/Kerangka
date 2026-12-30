@@ -16,3 +16,4 @@ export * from "./merge-patch.js";
 export * from "./record-access.js";
 export * from "./hono-app.js";
 export * from "./api-page.js";
+export * from "./studio-routes.js";

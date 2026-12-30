@@ -51,6 +51,8 @@ export function getDefaultTitle(status: number, code: string): string {
       return "Domain Invariant Violated";
     case "IDEMPOTENCY_CONFLICT":
       return "Idempotency Conflict";
+    case "PRECONDITION_REQUIRED":
+      return "Precondition Required";
     default:
       if (status >= 500) return "Internal Server Error";
       if (status === 404) return "Not Found";
@@ -58,6 +60,7 @@ export function getDefaultTitle(status: number, code: string): string {
       if (status === 401) return "Unauthorized";
       if (status === 409) return "Conflict";
       if (status === 422) return "Unprocessable Entity";
+      if (status === 428) return "Precondition Required";
       return "Bad Request";
   }
 }
