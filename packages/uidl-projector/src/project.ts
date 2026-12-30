@@ -38,6 +38,14 @@ import {
   type ShellMeta,
   type StateTransition,
 } from "uidl-runtime/recipes";
+import { buildActionFormScreen, type ActionFormRequest } from "./action-form.js";
+import {
+  assertActorCanReadEntity,
+  assertNoUnsafeMarkup,
+  verifyProjectionActor,
+  viewerFromActor,
+  type VerifiedProjectionOptions,
+} from "./actor-scope.js";
 
 /** The document type the recipes return, without importing the React-bearing entry. */
 export type Screen = ReturnType<typeof compileListPage> & { presentationPreset?: PresentationPresetReference };
@@ -202,6 +210,61 @@ export class RecipeProjector {
       { hostCapabilities: this.capabilities(), uiPolicy: { lang: this.lang }, docId: viewId }
     );
     return this.inShell(this.withPresentationPreset({ ...document, route: view.route }, view.presentationPreset), view.route, viewer);
+  }
+
+  /** Projects a dashboard screen after validating ActorContext and optional surface (fail-closed). */
+  projectDashboard(viewId: string, results: KpiResult[], options: VerifiedProjectionOptions): Screen {
+    const actor = verifyProjectionActor(options?.actor, options?.surface);
+    const screen = this.dashboard(viewId, results, viewerFromActor(actor, options));
+    assertNoUnsafeMarkup(screen, viewId);
+    return screen;
+  }
+
+  /** Projects a list screen after validating ActorContext, surface, and entity read access (fail-closed). */
+  projectList(viewId: string, options: VerifiedProjectionOptions): Screen {
+    const actor = verifyProjectionActor(options?.actor, options?.surface);
+    const view = this.require(viewId, "list");
+    assertActorCanReadEntity(actor, view.entity, this.kir.entities[view.entity]!, this.kir.access);
+    const screen = this.list(viewId, viewerFromActor(actor, options));
+    assertNoUnsafeMarkup(screen, viewId);
+    return screen;
+  }
+
+  /** Projects a form screen after validating ActorContext, surface, and entity read access (fail-closed). */
+  projectForm(viewId: string, options: VerifiedProjectionOptions, record?: RecordToEdit, defaults?: Record<string, unknown>): Screen {
+    const actor = verifyProjectionActor(options?.actor, options?.surface);
+    const view = this.require(viewId, "form");
+    assertActorCanReadEntity(actor, view.entity, this.kir.entities[view.entity]!, this.kir.access);
+    const screen = this.form(viewId, record, viewerFromActor(actor, options), defaults);
+    assertNoUnsafeMarkup(screen, viewId);
+    return screen;
+  }
+
+  /** Compiles a parameterized action form screen using uidl-runtime's official form recipe. */
+  actionForm(request: ActionFormRequest): Screen {
+    const listView = this.listFor(request.entity);
+    const listRoute = listView ? `/${listView.id}` : "/";
+    const screen = buildActionFormScreen(
+      {
+        kir: this.kir,
+        request,
+        lang: this.lang,
+        capabilities: this.capabilities(),
+        listRoute,
+        fieldMeta,
+        humanize,
+        labelFieldOf,
+      },
+      (message) => new ScreenNotFoundError(message),
+    );
+    const viewer = request.actor ? viewerFromActor(verifyProjectionActor(request.actor, request.surface)) : undefined;
+    return this.inShell(screen, listRoute, viewer);
+  }
+
+  /** Projects a parameterized action form screen enforcing ActorContext, surface, and action roles (fail-closed). */
+  projectActionForm(request: Omit<ActionFormRequest, "actor" | "surface">, options: VerifiedProjectionOptions): Screen {
+    const actor = verifyProjectionActor(options?.actor, options?.surface);
+    return this.actionForm({ ...request, actor, surface: options.surface });
   }
 
   /** The list screen for a list view. */
