@@ -6,7 +6,6 @@
  */
 
 import { compileExpression, ExprNode } from "@kerangka/k1";
-import { parse as parseYaml } from "yaml";
 import { AccessRules, withKnownActor } from "./access.js";
 import { offsetToPosition, pointer, SourceLocator, suggestion } from "./diagnostics.js";
 import { declaredDefs, nameDefs, resolveDefs } from "./defs.js";
@@ -14,6 +13,7 @@ import { computeOrder } from "./computed.js";
 import { validateModelStructure, validateTraitStructure } from "./meta-schema.js";
 import { currentDirectory, hasFilesystem, path } from "./node-runtime.js";
 import { KerangkaLockfile, LOCKFILE_NAME, PackageResolver, readLockfile, verifyLockfile } from "./packages/index.js";
+import { parseModelText } from "./parse-document.js";
 import { normalizeField } from "./shorthand.js";
 import { mergeDecisions, nameTableOwners } from "./packages/tables.js";
 import { expandDocumentTemplates } from "./templates.js";
@@ -62,7 +62,7 @@ export class Compiler {
     let doc: RawKerangkaDocument;
     if (text !== undefined) {
       try {
-        doc = (text.trim().startsWith("{") ? JSON.parse(text) : parseYaml(text)) as RawKerangkaDocument;
+        doc = parseModelText(text) as RawKerangkaDocument;
       } catch (err) {
         const diagnostic: CompilerDiagnostic = {
           severity: "error",
@@ -167,7 +167,8 @@ export class Compiler {
     // Verify kerangka.lock if present or requested
     let lockfile: KerangkaLockfile | undefined;
     let unreadable = false;
-    if (hasFilesystem()) {
+    const disk = !this.options.hermetic && hasFilesystem();
+    if (disk) {
       const lockfilePath = path.join(basePath, LOCKFILE_NAME);
       try {
         lockfile = readLockfile(lockfilePath);
@@ -186,7 +187,7 @@ export class Compiler {
       for (const diag of lockVerification.diagnostics) {
         this.addError(diag.code, diag.message, diag.path, diag.hint);
       }
-    } else if (this.options.checkLockfile && !unreadable && hasFilesystem()) {
+    } else if (this.options.checkLockfile && !unreadable && disk) {
       this.addError(
         "LOCKFILE_MISSING",
         `Missing '${LOCKFILE_NAME}' lockfile in '${basePath}'`,

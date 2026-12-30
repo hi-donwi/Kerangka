@@ -82,3 +82,4 @@ This directory records all significant architectural, semantic, and structural d
 | [0077](0077-a-missing-attribute-of-the-actor-grants-nothing.md) | A Missing Attribute of the Actor Grants Nothing | Accepted | 2026-12-25 |
 | [0078](0078-a-package-carries-what-a-model-reuses.md) | A Package Carries What a Model Reuses, and `pkg install` Fetches It | Accepted | 2026-12-25 |
 | [0079](0079-studio-shows-access-as-a-matrix.md) | Studio Shows Access as a Matrix and Manages Roles | Accepted | 2026-12-25 |
+| [0080](0080-a-model-is-published-only-when-its-impact-is-known.md) | A Model Is Published Only When Its Impact Is Known | Proposed | 2026-12-30 |
