@@ -12,3 +12,4 @@ export * from "./layout.js";
 export * from "./store.js";
 export * from "./cloudflare/index.js";
 export * from "./studio-storage.js";
+export * from "./human-task.js";
