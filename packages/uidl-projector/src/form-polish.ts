@@ -1,10 +1,11 @@
 /** What a generated form asks of the form recipe beyond its fields' names. */
 
 import type { KIRDocument } from "@kerangka/compiler";
-import type { FieldMeta } from "uidl-runtime/recipes";
-import { mapNodes, type UiNode } from "./nodes.js";
+import type { FieldMeta, LocalizedText } from "uidl-runtime/recipes";
+import { humanize } from "./labels.js";
 
 type Entity = KIRDocument["entities"][string];
+type Workflow = NonNullable<Entity["workflow"]>;
 
 /** The server moves the workflow's state by a transition only, so a form shows it and no more. */
 export function withFixedState(field: FieldMeta, entity: Entity): FieldMeta {
@@ -22,18 +23,15 @@ export function inViewOrder<T extends { name: string }>(items: T[], declared: un
   return [...items].sort((a, b) => at(a) - at(b));
 }
 
-/** An email field asks the browser for the email keyboard and its own check. */
-export function withInputTypes<T extends { root: unknown }>(document: T, entity: Entity): T {
-  const emails = new Set(
-    Object.entries(entity.fields)
-      .filter(([, field]) => field.type === "email")
-      .map(([name]) => `state.${name}`),
-  );
-  if (emails.size === 0) return document;
-  const typed = (node: UiNode): UiNode => {
-    const bound = (node.props?.value as { $bind?: unknown } | undefined)?.$bind;
-    if (node.type !== "TextField" || typeof bound !== "string" || !emails.has(bound)) return node;
-    return { ...node, props: { ...node.props, type: "email" } };
+/** A step into a state that no step leaves cannot be undone, so its button asks first. */
+export function finalStep(to: string, workflow: Workflow): { confirm?: LocalizedText } {
+  const leaves = Object.values(workflow.transitions ?? {}).some(({ from }) => [from].flat().includes(to));
+  if (leaves) return {};
+  const state = humanize(to);
+  return {
+    confirm: {
+      id: `Langkah ini tidak bisa dibatalkan. Status akhirnya "${state}".`,
+      en: `This cannot be undone. The final status is "${state}".`,
+    },
   };
-  return { ...document, root: mapNodes(document.root as UiNode, typed) };
 }

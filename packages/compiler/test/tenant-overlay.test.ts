@@ -52,7 +52,7 @@ describe("a tenant overlay", () => {
   });
 
   it("refuses another entity, unknown keys and values that are no overlay", () => {
-    const refused = [
+    const refused: unknown[] = [
       { base, entities: { Secret: {} } }, { base, entities: { constructor: {} } }, { base, access: "open" },
       { base, roles: ["admin"] }, { entities: {} }, null, undefined, [], "x_a",
     ];

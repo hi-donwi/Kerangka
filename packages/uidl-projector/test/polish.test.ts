@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { compile } from "@kerangka/compiler";
-import { RecipeProjector, type Screen } from "../src/index.js";
+import { RecipeProjector, type Screen, type Viewer } from "../src/index.js";
 import { humanize } from "../src/labels.js";
 
 type Node = { id: string; type: string; props?: Record<string, unknown>; children?: Node[] };
@@ -26,11 +26,14 @@ const kir = compile(
         },
         workflow: {
           field: "status",
-          transitions: { void: { from: "draft", to: "void" }, send: { from: "draft", to: "sent" } },
+          transitions: { void: { from: ["draft", "sent"], to: "void" }, send: { from: "draft", to: "sent" } },
         },
       },
     },
-    views: { order: { form: "PurchaseOrder", actions: ["send", "void"] } },
+    views: {
+      order: { form: "PurchaseOrder", actions: ["send", "void"] },
+      orders: { list: "PurchaseOrder", filters: ["status", "name"] },
+    },
   }),
 );
 const projector = new RecipeProjector(kir);
@@ -45,7 +48,7 @@ describe("labels", () => {
 });
 
 describe("a scaffolded list", () => {
-  const list = projector.list("purchaseorder-list");
+  const list = new RecipeProjector({ ...kir, views: {} }).list("purchaseorder-list");
 
   it("puts the naming field first and the status last, without long text", () => {
     expect(columns(list).map((column) => column.key)).toEqual(["name", "total", "weight", "contactEmail", "status"]);
@@ -63,8 +66,24 @@ describe("a scaffolded list", () => {
   });
 
   it("words the create button in Indonesian", () => {
-    const create = nodes(new RecipeProjector(kir, { lang: "id" }).list("purchaseorder-list")).find((node) => node.id === "create-new-btn");
+    const create = nodes(new RecipeProjector(kir, { lang: "id" }).list("orders")).find((node) => node.id === "create-new-btn");
     expect(create?.props?.label).toBe("+ Buat purchase order");
+  });
+});
+
+describe("a declared filter", () => {
+  const filtered = (withheld: Partial<Viewer> = {}) => {
+    const { rows } = projector.list("orders", { roles: [], ...withheld }).dataSources as Record<string, { $query: { filters?: unknown[] } }>;
+    return rows!.$query.filters;
+  };
+
+  it("offers the values of an enum and asks for nothing until one is chosen", () => {
+    expect(filtered()).toEqual([{ field: "status", op: "eq", value: { $bind: "state.filter_status" }, omitWhenEmpty: true }]);
+  });
+
+  it("is left out for a viewer who may not read the field of every record", () => {
+    expect(filtered({ hidden: ["status"] })).toBeUndefined();
+    expect(filtered({ unsorted: ["status"] })).toBeUndefined();
   });
 });
 
@@ -77,11 +96,17 @@ describe("a generated form", () => {
   });
 
   it("asks for an email address as one", () => {
-    expect(bound("state.contactEmail")?.props?.type).toBe("email");
+    expect(bound("state.contactEmail")?.props?.valueType).toBe("email");
   });
 
   it("orders the transitions as the view lists its actions", () => {
     const ids = nodes(form).map((node) => node.id).filter((id) => id.startsWith("transition-"));
     expect(ids).toEqual(["transition-send", "transition-void"]);
+  });
+
+  it("asks before a step that no other step can undo, and only then", () => {
+    const confirmed = (id: string) => nodes(form).find((node) => node.id === `transition-${id}`)?.props?.confirm;
+    expect(confirmed("send")).toBeUndefined();
+    expect(confirmed("void")).toEqual({ title: "Void", content: 'This cannot be undone. The final status is "Void".' });
   });
 });

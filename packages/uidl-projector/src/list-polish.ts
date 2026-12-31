@@ -1,9 +1,8 @@
 /** What a generated list asks of the list recipe beyond its columns' names. */
 
 import type { FieldDefinition, KIRDocument } from "@kerangka/compiler";
-import type { FieldMeta } from "uidl-runtime/recipes";
-import { humanize, inSentence } from "./labels.js";
-import { mapNodes, type UiNode } from "./nodes.js";
+import type { FieldMeta, ListFilter, ListPageMeta } from "uidl-runtime/recipes";
+import { both, humanize, inSentence } from "./labels.js";
 
 type Entity = KIRDocument["entities"][string];
 
@@ -36,18 +35,28 @@ export function defaultColumnOrder(entity: Entity, keys: string[], naming: strin
 }
 
 /** The create button and the empty message name one record, not the view. */
-export function withListCopy<T extends { root: unknown }>(document: T, entityName: string, lang: "id" | "en"): T {
+export function listCopy(entityName: string): Pick<ListPageMeta, "createLabel" | "emptyMessage"> {
   const record = inSentence(humanize(entityName));
-  const create = lang === "id" ? `+ Buat ${record}` : `+ New ${record}`;
-  const empty =
-    lang === "id"
-      ? "Belum ada data untuk ditampilkan. Ubah pencarian, atau tambahkan data baru."
-      : "Nothing to show. Change the search, or add a new record.";
-  const polish = (node: UiNode): UiNode => {
-    if (node.id === "create-new-btn") return { ...node, props: { ...node.props, label: create } };
-    // A running number identifies no record, so the column is left out.
-    if (node.type === "DataTable") return { ...node, props: { ...node.props, showIndex: false, emptyMessage: empty } };
-    return node;
+  return {
+    createLabel: { id: `+ Buat ${record}`, en: `+ New ${record}` },
+    emptyMessage: {
+      id: "Belum ada data untuk ditampilkan. Ubah pencarian, atau tambahkan data baru.",
+      en: "Nothing to show. Change the search, or add a new record.",
+    },
   };
-  return { ...document, root: mapNodes(document.root as UiNode, polish) };
+}
+
+/**
+ * The declared filters that a list can offer: an enum, by its values. A `withheld` field is none,
+ * because the rows that a filter leaves tell its value.
+ */
+export function listFilters(entity: Entity, declared: unknown, withheld: readonly string[]): { filters?: ListFilter[] } {
+  if (!Array.isArray(declared)) return {};
+  const filters = declared.flatMap((key: unknown): ListFilter[] => {
+    const field = typeof key === "string" ? entity.fields[key] : undefined;
+    if (typeof key !== "string" || field?.type !== "enum" || withheld.includes(key)) return [];
+    const options = (field.values ?? []).map((value) => ({ value, label: humanize(value) }));
+    return [{ field: key, widget: "Select", label: both(humanize(key)), options }];
+  });
+  return filters.length > 0 ? { filters } : {};
 }

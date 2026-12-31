@@ -49,9 +49,9 @@ import {
   type VerifiedProjectionOptions,
 } from "./actor-scope.js";
 import { withDateInputs, withEmbeddedRows, withHeaderTitle } from "./form-nodes.js";
-import { inViewOrder, withFixedState, withInputTypes } from "./form-polish.js";
+import { finalStep, inViewOrder, withFixedState } from "./form-polish.js";
 import { both, humanize, inSentence } from "./labels.js";
-import { asColumn, defaultColumnOrder, isAmount, statusFieldOf, withListCopy } from "./list-polish.js";
+import { asColumn, defaultColumnOrder, isAmount, listCopy, listFilters, statusFieldOf } from "./list-polish.js";
 
 /** The document type the recipes return, without importing the React-bearing entry. */
 export type Screen = ReturnType<typeof compileListPage> & { presentationPreset?: PresentationPresetReference };
@@ -281,6 +281,8 @@ export class RecipeProjector {
       columns: plan.columns.map((field) => ({ field })),
       defaultSort: { field: stored, dir: "asc" },
       ...this.statusColumn(view.entity, hidden),
+      ...listCopy(view.entity),
+      ...listFilters(this.kir.entities[view.entity]!, declared.filters, [...hidden, ...unsorted]),
     };
     const formView = this.formFor(view.entity, typeof declared.open === "string" ? declared.open : undefined);
     const document = compileListPage(meta, {
@@ -292,8 +294,7 @@ export class RecipeProjector {
       rowOpenActions: [{ navigate: { route: { $bind: "event.route" } } }],
       createNewActions: formView ? [{ navigate: { route: `/${formView.id}/new` } }] : [],
     });
-    const worded = withListCopy(document, view.entity, this.lang);
-    return this.inShell(this.withPresentationPreset({ ...worded, route: view.route }, view.presentationPreset), `/${viewId}`, viewer);
+    return this.inShell(this.withPresentationPreset({ ...document, route: view.route }, view.presentationPreset), `/${viewId}`, viewer);
   }
 
   /**
@@ -344,8 +345,7 @@ export class RecipeProjector {
       if (type === "date") kinds.set(field.key, "date");
       else if (type === "datetime" || type === "instant") kinds.set(field.key, "datetime");
     }
-    const typed = withInputTypes(document, entity);
-    const picked = kinds.size > 0 ? withDateInputs(typed, kinds) : typed;
+    const picked = kinds.size > 0 ? withDateInputs(document, kinds) : document;
     const editors = this.rowEditorsOf(entity, sections).filter(({ field }) => !hidden.includes(field) && !locked.includes(field));
     const rowed = editors.length > 0 ? withEmbeddedRows(picked, editors, sections?.flat(), safeData) : picked;
     const titled = named ? withHeaderTitle(rowed, `${meta.label[this.lang]}: ${named}`) : rowed;
@@ -640,6 +640,7 @@ export class RecipeProjector {
       label: both(humanize(name)),
       from: Array.isArray(t.from) ? t.from : [t.from],
       to: t.to,
+      ...finalStep(t.to, workflow),
     }));
     return {
       field: workflow.field ?? "status",
@@ -809,9 +810,11 @@ export function fieldMeta(key: string, field: FieldDefinition, refLabel = "id"):
       return widget("Currency", { format: "number" });
     case "int":
     case "integer":
-      return widget("TextField", { format: "integer" });
+      return widget("TextField", { format: "integer", inputMode: "numeric", width: "short" });
     case "float":
-      return widget("TextField", { format: "number" });
+      return widget("TextField", { format: "number", inputMode: "decimal", width: "short" });
+    case "email":
+      return widget("TextField", { inputType: "email" });
     case "date":
       return widget("Date", { format: "date" });
     case "datetime":

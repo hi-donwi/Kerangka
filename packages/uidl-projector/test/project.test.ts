@@ -552,7 +552,7 @@ describe("navigation for a viewer (ADR-0052)", () => {
     navigation: [{ view: "approvals", roles: ["manager"] }, { view: "requests", roles: ["employee", "manager"] }, "home"],
   }));
   const projector = new RecipeProjector(kir);
-  const navIds = (screen: Screen) => [...new Set((JSON.stringify(screen).match(/-nav-[a-z]+"/g) ?? []).map((id) => id.slice(5, -1)))];
+  const navIds = (screen: Screen) => [...new Set([...JSON.stringify(screen).matchAll(/"id":"[^"]*-nav-([a-z]+)"/g)].map(([, id]) => id))];
 
   it("lists every item without a viewer, and only the viewer's items with one", () => {
     expect(projector.navigation().map((item) => item.view)).toEqual(["approvals", "requests", "home"]);

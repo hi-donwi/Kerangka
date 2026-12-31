@@ -260,7 +260,7 @@ describe("navigation and landing for the actor (ADR-0052)", () => {
   } as never);
   const server = new KerangkaServer(leave, { port, store: new MemoryStore(), quiet: true });
   const get = (p: string, headers: Record<string, string> = {}) => fetch(`${base}${p}`, { headers });
-  const navIds = (doc: unknown) => [...new Set((JSON.stringify(doc).match(/-nav-[a-z]+"/g) ?? []).map((id) => id.slice(5, -1)))];
+  const navIds = (doc: unknown) => [...new Set([...JSON.stringify(doc).matchAll(/"id":"[^"]*-nav-([a-z]+)"/g)].map(([, id]) => id))];
 
   beforeAll(async () => {
     await server.start();

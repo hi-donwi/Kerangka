@@ -37,7 +37,9 @@ All notable changes to this project are documented here. The format follows
 - **Generated pages are easier to read.** Labels use sentence case, and a reference column is named "Customer" and
   not "Customer Name". Lists format amounts, show the status as a badge, leave out the `#` column and say what to do
   next when they are empty. A form shows the field that a workflow owns and no longer lets it be changed; the server
-  already refused that edit.
+  already refused that edit. A list filters on its choice fields, except one the caller may not read; a transition into
+  a state that nothing leaves asks for confirmation first; an email and a number field bring up the right keyboard.
+  This needs the `uidl-runtime` release that adds these recipe options.
 - Studio has one set of tokens and controls, with visible field borders and larger targets on touch screens. Long
   request flows continue on a second line, and the canvas and the inspector no longer overlap at 1100px and below.
 - **A package manifest with a key that nothing reads is refused.** Remove the key, or follow the hint.
