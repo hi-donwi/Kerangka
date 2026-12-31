@@ -125,7 +125,7 @@ export function EmbeddedRows({ field, label, addLabel, columns, value, errors, o
                 {columns.map((column) => {
                   const problem = problems[`${field}.${index}.${column.key}`];
                   return (
-                    <td key={column.key} className={problem ? "has-problem" : undefined}>
+                    <td key={column.key} className={problem ? "has-problem" : undefined} data-kind={column.kind} data-label={column.required ? `${column.label} *` : column.label}>
                       {control(column, row, index)}
                       {problem ? <div className="rows-problem">{problem}</div> : null}
                     </td>

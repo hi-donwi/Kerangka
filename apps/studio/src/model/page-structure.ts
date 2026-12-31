@@ -17,7 +17,7 @@ export function columnFields(entity: ModelEntity): string[] {
   return entity.fields.filter((field) => !isList(field.definition.type)).map((field) => field.name);
 }
 
-/** The columns a list shows when it declares none: its first five fields after `id`, as the projector picks them. */
+/** A stand-in for the columns of a list that declares none, for when its document cannot be read. */
 export function defaultColumns(entity: ModelEntity): string[] {
   return formFields(entity).slice(0, 5);
 }
@@ -26,9 +26,6 @@ export function defaultColumns(entity: ModelEntity): string[] {
 export function formFields(entity: ModelEntity): string[] {
   return entity.fields.filter((field) => field.name !== "id" && !isList(field.definition.type)).map((field) => field.name);
 }
-
-/** A related column (`customer.name`) reads through a reference; the generated list does not draw it. */
-export const isRelatedColumn = (column: string) => column.includes(".");
 
 export function moveItem<T>(items: readonly T[], index: number, delta: -1 | 1): T[] {
   const target = index + delta;

@@ -24,6 +24,9 @@ All notable changes to this project are documented here. The format follows
 - Studio has an Access canvas (ADR-0079): the access matrix of the compiler, the grant behind each cell, and roles
   that can be added, described, renamed everywhere, and deleted with their places listed first. It needs version
   0.11.0.
+- Studio edits the nodes of an authored page. A node is picked in the preview or in a list, and its component
+  props, styles per screen width, visibility, bindings, events and repeat are changed as draft operations. The
+  fields and the checks are the editor contract that `uidl-runtime` exports, so this needs its next release.
 
 ### Changed
 

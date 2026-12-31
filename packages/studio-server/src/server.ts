@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { loadEditorCatalog } from "./editor-catalog.js";
+import { isUidlNodeGroup } from "./uidl-property-edit.js";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import {
   PROJECT_BYTES,
@@ -221,6 +222,13 @@ function parseUidlOperation(entry: Record<string, unknown>): UidlDraftOperation 
     if (typeof breakpoint !== "string" || breakpoint.length < 1 || breakpoint.length > 16)
       throw new StudioError("STUDIO_DRAFT_REQUEST");
     return { op: "uidlSetNodeResponsive", source, node, field, breakpoint, value: entry.value };
+  }
+  if (entry.op === "uidlSetNodeGroup") {
+    const { node, group, value } = entry;
+    if (typeof node !== "string" || node.length < 1 || node.length > 64 || !isUidlNodeGroup(group))
+      throw new StudioError("STUDIO_DRAFT_REQUEST");
+    if (value !== null && (typeof value !== "object" || Array.isArray(value))) throw new StudioError("STUDIO_DRAFT_REQUEST");
+    return { op: "uidlSetNodeGroup", source, node, group, value: value as Record<string, unknown> | null };
   }
   if (entry.op === "uidlCopyNode") {
     const node = entry.node;

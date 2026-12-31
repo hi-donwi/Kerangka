@@ -11,13 +11,20 @@ type Synthetic = Record<string, Array<Record<string, unknown>>>;
  * opaque origin and no network, sent a policy-checked copy of the screen over its own channel.
  * The frame shows one document, so mount this with a key per screen, viewer, and revision.
  */
-export function PreviewFrame({ screen, revision, synthetic }: { screen: ScreenInfo; revision: string; synthetic: Synthetic }) {
+interface PreviewFrameProps {
+  screen: ScreenInfo;
+  revision: string;
+  synthetic: Synthetic;
+  /** The node selected in the preview or beside it. The frame marks it so the author sees it. */
+  selected: string | null;
+  onSelect: (node: string | null) => void;
+}
+
+export function PreviewFrame({ screen, revision, synthetic, selected, onSelect }: PreviewFrameProps) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [channel] = useState(() => crypto.randomUUID());
   const [height, setHeight] = useState(480);
   const [failed, setFailed] = useState(false);
-  /** The node selected in the preview. The frame marks it so the author sees it. */
-  const [selected, setSelected] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   const admission = useMemo<{ payload?: ReturnType<typeof previewPayload>; refusal?: string }>(() => {
     try {
@@ -27,8 +34,11 @@ export function PreviewFrame({ screen, revision, synthetic }: { screen: ScreenIn
     }
   }, [screen, revision, synthetic, channel]);
   const payload = admission.payload ?? null;
+  const mark = () => frame.current?.contentWindow?.postMessage(previewHighlightMessage(channel, revision, selected), "*");
   const send = () => {
-    if (payload) frame.current?.contentWindow?.postMessage(payload, "*");
+    if (!payload) return;
+    frame.current?.contentWindow?.postMessage(payload, "*");
+    mark();
   };
 
   useEffect(() => {
@@ -41,7 +51,7 @@ export function PreviewFrame({ screen, revision, synthetic }: { screen: ScreenIn
       if (data.type === "studio.preview.ready") send();
       else if (data.type === "studio.preview.select") {
         const nodeId = readPreviewSelection(data, channel, revision);
-        if (nodeId) setSelected(nodeId);
+        if (nodeId) onSelect(nodeId);
       } else if (
         data.type === "studio.preview.height" &&
         typeof data.height === "number" &&
@@ -54,12 +64,10 @@ export function PreviewFrame({ screen, revision, synthetic }: { screen: ScreenIn
     };
     window.addEventListener("message", receive);
     return () => window.removeEventListener("message", receive);
-    // `send` reads the payload, which changes only with the screen.
-  }, [channel, revision, payload]);
+    // `send` reads the payload, which changes only with the screen, and the selected node.
+  }, [channel, revision, payload, selected, onSelect]);
 
-  useEffect(() => {
-    if (selected) frame.current?.contentWindow?.postMessage(previewHighlightMessage(channel, revision, selected), "*");
-  }, [channel, revision, selected]);
+  useEffect(mark, [channel, revision, selected]);
 
   if (!payload)
     return (
@@ -80,7 +88,7 @@ export function PreviewFrame({ screen, revision, synthetic }: { screen: ScreenIn
           className="button"
           onClick={() => {
             setFailed(false);
-            setSelected(null);
+            onSelect(null);
             setReload((value) => value + 1);
           }}
         >

@@ -1,5 +1,5 @@
 import { createRoot } from "react-dom/client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { UIDocumentRenderer, createDocumentState, type DocumentStateStore, type UIDLDocument } from "uidl-runtime";
 import { readOnlyAdapter } from "./preview-adapter";
 import { preparePreview } from "./preview-policy";
@@ -11,6 +11,8 @@ import "./preview.css";
 const element = document.getElementById("root")!;
 /** The revision the frame is currently showing. A selection belongs to one of them. */
 let currentRevision = "";
+/** The node the console inspects, marked again whenever a document is drawn. */
+let highlighted: string | null = null;
 const channel = new URLSearchParams(location.hash.slice(1)).get("channel");
 const parentOrigin = new URL(location.href).origin;
 const notify = (type: string, extra: Record<string, unknown> = {}) =>
@@ -43,6 +45,7 @@ function ReadOnlyDocument({
     };
   });
   const [adapter] = useState(() => readOnlyAdapter(seed));
+  useEffect(() => markSelected(highlighted), []);
   const theme = editorThemes.find((entry) => entry.id === document.theme) ?? editorThemes[0];
   return <UIDocumentRenderer document={document} theme={theme} dataAdapter={adapter} stateStore={stateStore} />;
 }
@@ -58,7 +61,9 @@ window.addEventListener("message", (event: MessageEvent<unknown>) => {
   const data = event.data as Record<string, unknown>;
   if (data.type === PREVIEW_HIGHLIGHT) {
     const selected = readPreviewHighlight(data, channel ?? "", currentRevision);
-    if (selected !== undefined) markSelected(selected);
+    if (selected === undefined) return;
+    highlighted = selected;
+    markSelected(selected);
     return;
   }
   if (data.type !== "studio.preview.render" || data.channel !== channel || typeof data.revision !== "string") return;

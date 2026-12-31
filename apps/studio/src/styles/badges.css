@@ -1,0 +1,75 @@
+/* Short labels: tags and HTTP method badges. Each also carries its text, never colour alone. */
+
+.tag {
+  display: inline-block;
+  font: 600 11px / 1.6 var(--mono);
+  letter-spacing: 0.02em;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.tag-teal {
+  background: var(--teal-soft);
+  border-color: #a9d3ca;
+  color: var(--teal-hover);
+}
+
+.tag-orange {
+  background: var(--orange-soft);
+  border-color: #e9c3a0;
+  color: var(--orange);
+}
+
+.tag-purple {
+  background: var(--purple-soft);
+  border-color: #cdbdf0;
+  color: var(--purple);
+}
+
+.tag-red {
+  background: var(--red-soft);
+  border-color: #efb8b1;
+  color: var(--red);
+}
+
+.tag-blue {
+  background: var(--blue-soft);
+  border-color: #b7c8f0;
+  color: var(--blue);
+}
+
+.method {
+  display: inline-block;
+  min-width: 56px;
+  text-align: center;
+  font: 700 11px / 1.8 var(--mono);
+  letter-spacing: 0.02em;
+  border-radius: 4px;
+  padding: 0 5px;
+  flex: none;
+}
+
+.method-get {
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+
+.method-post {
+  background: var(--teal-soft);
+  color: var(--teal-hover);
+}
+
+.method-put,
+.method-patch {
+  background: var(--orange-soft);
+  color: var(--orange);
+}
+
+.method-delete {
+  background: var(--red-soft);
+  color: var(--red);
+}

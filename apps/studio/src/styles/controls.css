@@ -1,0 +1,149 @@
+/* Buttons and fields: every view takes them from here. */
+
+input:not([type="checkbox"], [type="radio"], [type="file"]),
+select,
+textarea {
+  min-width: 0;
+  max-width: 100%;
+  min-height: var(--control-height);
+  padding: 6px 10px;
+  border: 1px solid var(--control);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+textarea {
+  resize: vertical;
+}
+
+input:not([type="checkbox"], [type="radio"]):hover:not(:disabled),
+select:hover:not(:disabled),
+textarea:hover:not(:disabled) {
+  border-color: var(--control-hover);
+}
+
+input:not([type="checkbox"], [type="radio"]):disabled,
+select:disabled,
+textarea:disabled {
+  border-style: dashed;
+  background: var(--sunken);
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
+[aria-invalid="true"] {
+  border-color: var(--red) !important;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--muted);
+}
+
+input[type="checkbox"],
+input[type="radio"] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  flex: none;
+  accent-color: var(--teal);
+}
+
+.check,
+.form-checks label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 24px;
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: var(--control-height);
+  padding: 6px 12px;
+  border: 1px solid var(--control);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.button:hover:not(:disabled) {
+  border-color: var(--control-hover);
+  background: var(--surface-2);
+}
+
+.button.primary {
+  background: var(--teal);
+  border-color: var(--teal);
+  color: #fff;
+  font-weight: 600;
+}
+
+.button.primary:hover:not(:disabled) {
+  background: var(--teal-hover);
+}
+
+.button.danger {
+  color: var(--red);
+  border-color: var(--red);
+}
+
+/* A destructive action stands apart from the ones beside it. */
+.form-actions .button.danger {
+  margin-left: auto;
+}
+
+/* Unavailable looks flat and grey, so it is not read as a faint version of the action. */
+.button:disabled,
+.button.primary:disabled,
+.icon-button:disabled {
+  background: var(--sunken);
+  border-color: var(--line);
+  color: #7a7468;
+  cursor: not-allowed;
+}
+
+.button.problems.has-errors {
+  color: var(--red);
+  border-color: var(--red);
+  background: var(--red-soft);
+}
+
+.icon-button {
+  display: inline-grid;
+  place-items: center;
+  width: var(--control-height);
+  height: var(--control-height);
+  border: 1px solid var(--control);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  cursor: pointer;
+  flex: none;
+}
+
+.icon-button:hover:not(:disabled) {
+  background: var(--sunken);
+}
+
+.link-button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 24px;
+  border: 0;
+  background: none;
+  padding: 2px 0;
+  color: var(--teal);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.link-button:hover {
+  text-decoration: underline;
+}

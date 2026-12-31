@@ -48,6 +48,10 @@ import {
   viewerFromActor,
   type VerifiedProjectionOptions,
 } from "./actor-scope.js";
+import { withDateInputs, withEmbeddedRows, withHeaderTitle } from "./form-nodes.js";
+import { inViewOrder, withFixedState, withInputTypes } from "./form-polish.js";
+import { both, humanize, inSentence } from "./labels.js";
+import { asColumn, defaultColumnOrder, isAmount, statusFieldOf, withListCopy } from "./list-polish.js";
 
 /** The document type the recipes return, without importing the React-bearing entry. */
 export type Screen = ReturnType<typeof compileListPage> & { presentationPreset?: PresentationPresetReference };
@@ -148,14 +152,6 @@ export interface RecordToEdit {
 }
 
 type ViewDef = Record<string, unknown>;
-
-const humanize = (name: string): string =>
-  name
-    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-    .replace(/[-_]+/g, " ")
-    .replace(/^./, (c) => c.toUpperCase());
-
-const both = (text: string): LocalizedText => ({ id: text, en: text });
 
 export class RecipeProjector {
   private readonly lang: "id" | "en";
@@ -281,9 +277,10 @@ export class RecipeProjector {
       name: view.entity,
       label: both(humanize(viewId)),
       titleField: stored,
-      fields: [...this.fieldsOf(view.entity).filter((field) => !hidden.includes(field.key)), ...plan.extraFields],
+      fields: [...this.columnFieldsOf(view.entity, hidden), ...plan.extraFields],
       columns: plan.columns.map((field) => ({ field })),
       defaultSort: { field: stored, dir: "asc" },
+      ...this.statusColumn(view.entity, hidden),
     };
     const formView = this.formFor(view.entity, typeof declared.open === "string" ? declared.open : undefined);
     const document = compileListPage(meta, {
@@ -295,7 +292,8 @@ export class RecipeProjector {
       rowOpenActions: [{ navigate: { route: { $bind: "event.route" } } }],
       createNewActions: formView ? [{ navigate: { route: `/${formView.id}/new` } }] : [],
     });
-    return this.inShell(this.withPresentationPreset({ ...document, route: view.route }, view.presentationPreset), `/${viewId}`, viewer);
+    const worded = withListCopy(document, view.entity, this.lang);
+    return this.inShell(this.withPresentationPreset({ ...worded, route: view.route }, view.presentationPreset), `/${viewId}`, viewer);
   }
 
   /**
@@ -317,8 +315,9 @@ export class RecipeProjector {
     const fields = this.fieldsOf(view.entity, sections, declared.sectionTitles as string[] | undefined, record ? undefined : defaults)
       .filter((field) => (sections !== undefined || !isSystem(entity.fields[field.key])) && !hidden.includes(field.key))
       .map((field) => (locked.includes(field.key) ? { ...field, readOnly: true } : field))
+      .map((field) => withFixedState(field, entity))
       .map(startingBlank);
-    const states = this.statesOf(view.entity);
+    const states = this.statesOf(view.entity, declared.actions);
     const meta: FormPageMeta = {
       name: view.entity,
       label: both(humanize(view.entity)),
@@ -345,7 +344,8 @@ export class RecipeProjector {
       if (type === "date") kinds.set(field.key, "date");
       else if (type === "datetime" || type === "instant") kinds.set(field.key, "datetime");
     }
-    const picked = kinds.size > 0 ? withDateInputs(document, kinds) : document;
+    const typed = withInputTypes(document, entity);
+    const picked = kinds.size > 0 ? withDateInputs(typed, kinds) : typed;
     const editors = this.rowEditorsOf(entity, sections).filter(({ field }) => !hidden.includes(field) && !locked.includes(field));
     const rowed = editors.length > 0 ? withEmbeddedRows(picked, editors, sections?.flat(), safeData) : picked;
     const titled = named ? withHeaderTitle(rowed, `${meta.label[this.lang]}: ${named}`) : rowed;
@@ -429,7 +429,20 @@ export class RecipeProjector {
     const source = entry.sum ?? entry.avg ?? "";
     const [entity, field] = source.split(".");
     const type = entity && field ? this.kir.entities[entity]?.fields[field]?.type : undefined;
+    if (isAmount(entity && field ? this.kir.entities[entity]?.fields[field] : undefined)) return "currency";
     return typeof entry.sum === "string" && (type === "int" || type === "integer") ? "integer" : "number";
+  }
+
+  private columnFieldsOf(entityName: string, hidden: readonly string[]): FieldMeta[] {
+    const fields = this.kir.entities[entityName]!.fields;
+    return this.fieldsOf(entityName)
+      .filter((field) => !hidden.includes(field.key))
+      .map((field) => asColumn(field, fields[field.key]));
+  }
+
+  private statusColumn(entityName: string, hidden: readonly string[]): { statusField?: string } {
+    const field = statusFieldOf(this.kir.entities[entityName]!);
+    return field && !hidden.includes(field) ? { statusField: field } : {};
   }
 
   private formFor(entity: string, preferred?: string): ScreenView | undefined {
@@ -530,14 +543,15 @@ export class RecipeProjector {
       const key = `${head}.${name}`;
       if (!columns.includes(key)) {
         columns.push(key);
-        extraFields.push({ key, label, widget: meta.widget, ...(meta.format ? { format: meta.format } : {}) });
+        const { format } = asColumn(meta, targetField);
+        extraFields.push({ key, label, widget: meta.widget, ...(format ? { format } : {}) });
       }
       const known = references.find((reference) => reference.field === head);
       if (!known) references.push({ field: head, entity: target, fields: [name] });
       else if (!known.fields.includes(name)) known.fields.push(name);
       return true;
     };
-    const shown = declared ?? this.fieldsOf(entityName).filter((f) => !isSystem(entity.fields[f.key])).map((f) => f.key);
+    const shown = declared ?? this.defaultColumnsOf(entityName);
     for (const name of shown) {
       if (!declared && columns.length >= 5) break;
       const [head = "", tail, ...deeper] = name.split(".");
@@ -548,10 +562,18 @@ export class RecipeProjector {
         const naming = target ? labelFieldOf(this.kir.entities[target]!.fields) : "id";
         if (!target || naming === "id" || !showTarget(head, target, naming, both(humanize(head)))) columns.push(name);
       } else if (target && tail !== "id") {
-        showTarget(head, target, tail, both(`${humanize(head)} ${humanize(tail)}`));
+        // The target's naming field stands for the reference itself, so it takes its name.
+        const named = tail === labelFieldOf(this.kir.entities[target]!.fields);
+        showTarget(head, target, tail, both(named ? humanize(head) : `${humanize(head)} ${inSentence(humanize(tail))}`));
       }
     }
     return { columns, extraFields, references };
+  }
+
+  private defaultColumnsOf(entityName: string): string[] {
+    const entity = this.kir.entities[entityName]!;
+    const keys = this.fieldsOf(entityName).filter((f) => !isSystem(entity.fields[f.key])).map((f) => f.key);
+    return defaultColumnOrder(entity, keys, labelFieldOf(entity.fields));
   }
 
   private holdsValue(field: FieldDefinition): boolean {
@@ -588,7 +610,7 @@ export class RecipeProjector {
         });
       }
       if (columns.length === 0) continue;
-      editors.push({ field: key, label: humanize(key), addLabel: `Add ${humanize(targetName!)}`, columns });
+      editors.push({ field: key, label: humanize(key), addLabel: `${this.lang === "id" ? "Tambah" : "Add"} ${inSentence(humanize(targetName!))}`, columns });
     }
     return editors;
   }
@@ -609,7 +631,7 @@ export class RecipeProjector {
     return text.length > 60 ? `${text.slice(0, 59)}\u2026` : text;
   }
 
-  private statesOf(entityName: string): FormPageMeta["states"] | undefined {
+  private statesOf(entityName: string, order?: unknown): FormPageMeta["states"] | undefined {
     const workflow = this.kir.entities[entityName]?.workflow;
     if (!workflow) return undefined;
     const states = workflow.states ?? [];
@@ -623,7 +645,7 @@ export class RecipeProjector {
       field: workflow.field ?? "status",
       values: states,
       initial: workflow.initial ?? states[0] ?? "",
-      transitions,
+      transitions: inViewOrder(transitions, order),
     };
   }
 
@@ -717,7 +739,7 @@ function isSystem(field: object | undefined): boolean {
   return (field as { system?: boolean } | undefined)?.system === true;
 }
 
-interface RowEditor {
+export interface RowEditor {
   field: string;
   label: string;
   addLabel: string;
@@ -732,128 +754,6 @@ function rowKindOf(field: FieldDefinition, widget: FieldWidget): EmbeddedRowColu
   if (widget === "Currency") return "decimal";
   if (field.type === "int" || field.type === "integer" || field.type === "float") return "number";
   return "text";
-}
-
-type TitledNode = { id?: string; type?: string; props?: Record<string, unknown>; children?: TitledNode[] };
-
-type Action = { mutate?: { operation?: string; payload?: Record<string, unknown> } } & Record<string, unknown>;
-type ActionNode = TitledNode & { events?: Record<string, Action[]> };
-
-/**
- * Adds an `EmbeddedRows` node for each list of embedded rows to a form, where the model's sections
- * put it (after the last field that comes before it, else at the top), seeds its rows into the
- * state, and makes a create or update send them. The recipe's own form edits fields only.
- *
- * The node is a `custom` one: the host supplies the component named `EmbeddedRows`. A host that
- * does not shows a labelled empty slot, and the form saves as it did without the rows.
- */
-function withEmbeddedRows<T extends { root: unknown; state?: unknown }>(
-  document: T,
-  editors: RowEditor[],
-  order: string[] | undefined,
-  data: Record<string, unknown> | undefined,
-): T {
-  const nodeFor = (editor: RowEditor): TitledNode => ({
-    id: `rows-${editor.field}`,
-    type: "custom",
-    props: {
-      component: "EmbeddedRows",
-      field: editor.field,
-      label: editor.label,
-      addLabel: editor.addLabel,
-      columns: editor.columns,
-      value: { $bind: `state.${editor.field}` },
-      errors: { $bind: "state.formErrors" },
-    },
-  });
-  const sends = Object.fromEntries(editors.map((editor) => [editor.field, { $expr: { path: `state.${editor.field}` } }]));
-  const send = (action: Action): Action => {
-    const mutate = action.mutate;
-    if (!mutate?.payload || (mutate.operation !== "create" && mutate.operation !== "update")) return action;
-    return { ...action, mutate: { ...mutate, payload: { ...mutate.payload, ...sends } } };
-  };
-  const place = (children: TitledNode[]): TitledNode[] => {
-    const out = [...children];
-    for (const editor of editors) {
-      const before = order ? order.slice(0, Math.max(order.indexOf(editor.field), 0)) : undefined;
-      const anchor = before ? [...before].reverse().map((key) => out.findIndex((child) => child.id === `row-${key}`)).find((i) => i >= 0) : undefined;
-      const header = out.findIndex((child) => child.id === "form-header");
-      const actions = out.findIndex((child) => child.id === "form-actions");
-      const at = anchor !== undefined ? anchor + 1 : order ? header + 1 : actions >= 0 ? actions : out.length;
-      out.splice(at, 0, nodeFor(editor));
-    }
-    return out;
-  };
-  const visit = (node: ActionNode): ActionNode => {
-    const children = node.children?.map(visit);
-    const events = node.events
-      ? Object.fromEntries(Object.entries(node.events).map(([name, actions]) => [name, actions.map(send)]))
-      : undefined;
-    const next: ActionNode = { ...node, ...(children ? { children } : {}), ...(events ? { events } : {}) };
-    return node.id === "form-shell" && children ? { ...next, children: place(children) } : next;
-  };
-  const seeded = Object.fromEntries(
-    editors.map((editor) => {
-      const held = data?.[editor.field];
-      return [editor.field, Array.isArray(held) ? structuredClone(held) : []];
-    }),
-  );
-  return {
-    ...document,
-    state: { ...(document.state as Record<string, unknown> | undefined), ...seeded },
-    root: visit(document.root as ActionNode),
-  };
-}
-
-/**
- * The recipe draws a date as a text box. A `date` field takes the browser's own picker by saying
- * so (`type: "date"`; its value is already `YYYY-MM-DD`). A `datetime` field holds a UTC instant,
- * which no native input shows as it is stored, so the box is wrapped in a `custom` node the host
- * answers with `DateTimeInput` (local time in the picker, the UTC instant in the record). The text
- * box stays inside as the child: a host without that component shows it and types the instant.
- */
-function withDateInputs<T extends { root: unknown }>(document: T, kinds: Map<string, "date" | "datetime">): T {
-  const boundKey = (node: TitledNode): string | undefined => {
-    const path = (node.props?.value as { $bind?: unknown } | undefined)?.$bind;
-    return typeof path === "string" && path.startsWith("state.") ? path.slice("state.".length) : undefined;
-  };
-  const visit = (node: TitledNode): TitledNode => {
-    const key = node.type === "TextField" ? boundKey(node) : undefined;
-    const kind = key === undefined ? undefined : kinds.get(key);
-    if (key !== undefined && kind === "date") {
-      const props: Record<string, unknown> = { ...node.props, type: "date" };
-      delete props.placeholder;
-      return { ...node, props };
-    }
-    if (key !== undefined && kind === "datetime") {
-      const held = node.props ?? {};
-      return {
-        id: `${node.id ?? key}-picker`,
-        type: "custom",
-        props: {
-          component: "DateTimeInput",
-          field: key,
-          label: held["aria-label"],
-          value: held.value,
-          error: held.error,
-          ...(held.readOnly ? { readOnly: true } : {}),
-          ...(held.disabled ? { disabled: true } : {}),
-        },
-        children: [node],
-      };
-    }
-    return node.children ? { ...node, children: node.children.map(visit) } : node;
-  };
-  return { ...document, root: visit(document.root as TitledNode) };
-}
-
-/** The form recipe titles an edit form `Label (id)`, in the page and in its header; this gives both a title a person can read. */
-function withHeaderTitle<T extends { name?: unknown; root: unknown }>(document: T, title: string): T {
-  const retitle = (node: TitledNode): TitledNode => {
-    if (node.id === "form-header-title") return { ...node, props: { ...node.props, value: title } };
-    return node.children ? { ...node, children: node.children.map(retitle) } : node;
-  };
-  return { ...document, name: title, root: retitle(document.root as TitledNode) };
 }
 
 /**

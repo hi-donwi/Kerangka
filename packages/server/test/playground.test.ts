@@ -231,7 +231,7 @@ describe("the playground looks like Kerangka Studio", () => {
 
   it("uses Studio's colour tokens and stays light, as Studio does", () => {
     const html = renderPlayground(describeModel());
-    const studio = hexTokens(studioFile("style.css"));
+    const studio = hexTokens(studioFile("styles/tokens.css"));
     const page = hexTokens(html.slice(html.indexOf("<style>"), html.indexOf("</style>")));
 
     expect(page.size).toBeGreaterThanOrEqual(15);

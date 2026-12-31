@@ -1,3 +1,4 @@
+import type { ComponentPropDescriptor } from "uidl-runtime";
 import type {
   DraftRequest,
   DraftResponse,
@@ -91,6 +92,25 @@ export async function readProject(token: string, signal: AbortSignal): Promise<S
     throw new Error(message);
   }
   return (await response.json()) as StudioResponse;
+}
+
+/** The components of the installed runtime with the props each declares, as the build recorded them. */
+export type EditorComponents = Record<string, { props: ComponentPropDescriptor[] } | undefined>;
+
+let editorComponents: Promise<EditorComponents> | undefined;
+
+/** Read once: it changes only with the build. A failed read can be repeated. */
+export function readEditorComponents(): Promise<EditorComponents> {
+  editorComponents ??= fetch(`${studioBase()}editor-metadata.json`, { credentials: "omit", referrerPolicy: "no-referrer" })
+    .then(async (response) => {
+      if (!response.ok) throw new Error("The component descriptions are unavailable.");
+      return ((await response.json()) as { components: EditorComponents }).components;
+    })
+    .catch((error: unknown) => {
+      editorComponents = undefined;
+      throw error;
+    });
+  return editorComponents;
 }
 
 export function submitDraft(token: string, request: DraftRequest, signal?: AbortSignal): Promise<DraftResponse> {

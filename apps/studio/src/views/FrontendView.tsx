@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   Background,
   Controls,
@@ -43,6 +43,8 @@ import type { Workspace } from "./workspace";
 // Fetched when the preview is first opened: it checks a document against the UIDL schema, and
 // that brings the schema library with it.
 const previewFrame = lazyPart(async () => (await import("./PreviewFrame")).PreviewFrame);
+// The same library checks what is typed for a page node, so it is fetched with an authored page.
+const nodeProperties = lazyPart(async () => (await import("./NodeProperties")).NodeProperties);
 
 type GateData = { selected: boolean };
 type RoleData = { role: FlowRole; selected: boolean };
@@ -126,6 +128,9 @@ export function FrontendView({ workspace, focusScreen }: { workspace: Workspace;
   const [mode, setMode] = useState<"flow" | "preview">("flow");
   /** The role the preview draws the screen for, or none for every navigation entry. */
   const [viewer, setViewer] = useState("");
+  /** The page node the preview marks and the details edit. It belongs to one screen. */
+  const [node, setNode] = useState<string | null>(null);
+  useEffect(() => setNode(null), [selected]);
 
   useEffect(() => {
     if (focusScreen) setSelected(flowScreenNode(focusScreen));
@@ -227,6 +232,8 @@ export function FrontendView({ workspace, focusScreen }: { workspace: Workspace;
             onScreen={(id) => setSelected(flowScreenNode(id))}
             viewer={viewer}
             onViewer={setViewer}
+            node={node}
+            onNode={setNode}
           />
         ) : (
           <div className="flow" data-testid="frontend-canvas">
@@ -256,7 +263,7 @@ export function FrontendView({ workspace, focusScreen }: { workspace: Workspace;
         </ul>
       </section>
       <aside className="inspector" aria-label="Frontend details">
-        <FrontendDetails workspace={workspace} flow={flow} selected={selected} />
+        <FrontendDetails workspace={workspace} flow={flow} selected={selected} node={node} onNode={setNode} />
       </aside>
     </div>
   );
@@ -269,6 +276,8 @@ function ScreenPreview({
   onScreen,
   viewer,
   onViewer,
+  node,
+  onNode,
 }: {
   workspace: Workspace;
   flow: FrontendFlow;
@@ -276,6 +285,8 @@ function ScreenPreview({
   onScreen: (id: string) => void;
   viewer: string;
   onViewer: (role: string) => void;
+  node: string | null;
+  onNode: (node: string | null) => void;
 }) {
   const { model, inspection, revision } = workspace;
   const screen = flow.screens.find((item) => flowScreenNode(item.id) === selected) ?? flow.screens[0]!;
@@ -345,6 +356,8 @@ function ScreenPreview({
               screen={shown}
               revision={revision}
               synthetic={inspection.synthetic}
+              selected={node}
+              onSelect={onNode}
             />
           )}
         </LazyView>
@@ -359,14 +372,21 @@ interface DetailsProps {
   workspace: Workspace;
   flow: FrontendFlow;
   selected: string | null;
+  node: string | null;
+  onNode: (node: string | null) => void;
 }
 
-function FrontendDetails({ workspace, flow, selected }: DetailsProps) {
+function FrontendDetails({ workspace, flow, selected, node, onNode }: DetailsProps) {
   if (selected === GATE) return <GateDetails workspace={workspace} />;
   const role = flow.roles.find((item) => roleNode(item.name) === selected);
   if (role) return <RoleDetails workspace={workspace} flow={flow} role={role} />;
   const screen = flow.screens.find((item) => flowScreenNode(item.id) === selected);
-  if (screen) return <ScreenDetails workspace={workspace} flow={flow} screen={screen} />;
+  if (screen)
+    return (
+      <ScreenDetails workspace={workspace} flow={flow} screen={screen}>
+        {screen.kind === "authored" ? <PageNodes workspace={workspace} screen={screen} node={node} onNode={onNode} /> : null}
+      </ScreenDetails>
+    );
   return <Legend flow={flow} />;
 }
 
@@ -551,7 +571,27 @@ function reachedFrom(flow: FrontendFlow, screen: FlowScreen): string[] {
     });
 }
 
-function ScreenDetails({ workspace, flow, screen }: { workspace: Workspace; flow: FrontendFlow; screen: FlowScreen }) {
+/** The nodes of an authored page, from the document the current revision has. */
+function PageNodes({ workspace, screen, node, onNode }: { workspace: Workspace; screen: FlowScreen } & Pick<DetailsProps, "node" | "onNode">) {
+  const page = workspace.inspection?.screens.find((item) => item.kind === "authored" && flowScreenId(item) === screen.id);
+  if (!page) return null;
+  return (
+    <LazyView part={nodeProperties} name="page nodes">
+      {(NodeProperties) => (
+        <NodeProperties workspace={workspace} source={page.source} document={page.document} selected={node} onSelect={onNode} />
+      )}
+    </LazyView>
+  );
+}
+
+interface ScreenDetailsProps {
+  workspace: Workspace;
+  flow: FrontendFlow;
+  screen: FlowScreen;
+  children?: ReactNode;
+}
+
+function ScreenDetails({ workspace, flow, screen, children }: ScreenDetailsProps) {
   const { model } = workspace;
   const sources = reachedFrom(flow, screen);
   return (
@@ -609,6 +649,7 @@ function ScreenDetails({ workspace, flow, screen }: { workspace: Workspace; flow
         </section>
         <NavigationSection workspace={workspace} screen={screen} />
         <PageStructure workspace={workspace} screen={screen} />
+        {children}
         {screen.kind === "form" ? <ActionsSection screen={screen} /> : null}
         {screen.entity ? (
           <button type="button" className="button" onClick={() => workspace.open("api", { entity: screen.entity })}>

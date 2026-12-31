@@ -20,8 +20,10 @@ export async function serveAsset(
   }
   const preview = url === `${prefix}/preview.html`;
   const html = url === `${prefix}/` || preview;
-  const asset = url.startsWith(`${prefix}/assets/`) ? url.slice(`${prefix}/`.length) : "";
-  if (!html && !/^assets\/[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(?:js|css|md|woff2|svg)$/.test(asset)) return false;
+  // The generated description of the installed runtime: public build data, never project data.
+  const catalog = url === `${prefix}/editor-metadata.json`;
+  const asset = catalog || url.startsWith(`${prefix}/assets/`) ? url.slice(`${prefix}/`.length) : "";
+  if (!html && !catalog && !/^assets\/[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(?:js|css|md|woff2|svg)$/.test(asset)) return false;
   if (asset.includes("..")) return false;
   const path = join(assetsRoot, html ? (preview ? "preview.html" : "index.html") : asset);
   try {
@@ -60,7 +62,9 @@ export async function serveAsset(
               ? "image/svg+xml"
               : asset.endsWith(".woff2")
                 ? "font/woff2"
-                : "text/plain; charset=utf-8",
+                : catalog
+                  ? "application/json; charset=utf-8"
+                  : "text/plain; charset=utf-8",
       );
     }
     response.writeHead(200);

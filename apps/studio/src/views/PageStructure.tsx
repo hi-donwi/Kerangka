@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { DraftOperation } from "../../../../packages/studio-server/src/contracts.js";
 import { DownIcon, PlusIcon, TrashIcon, UpIcon } from "../icons";
+import { isDrawn, screenColumns } from "../model/drawn-columns";
 import type { FlowScreen } from "../model/frontend";
 import {
   MAX_SECTIONS,
@@ -9,7 +10,6 @@ import {
   columnFields,
   defaultColumns,
   formFields,
-  isRelatedColumn,
   moveItem,
   placeField,
   removeSection,
@@ -51,7 +51,7 @@ export function PageStructure({ workspace, screen }: { workspace: Workspace; scr
   const apply = (label: string, operation: DraftOperation) => void workspace.apply(label, [operation]);
   const locked = !workspace.canEdit || workspace.busy;
   return screen.kind === "list" ? (
-    <ListStructure view={view} entity={entity} forms={model.views.filter((item) => item.kind === "form" && item.entity === entity.name)} locked={locked} apply={apply} />
+    <ListStructure drawn={screenColumns(workspace.inspection?.screens, screen.id)} view={view} entity={entity} forms={model.views.filter((item) => item.kind === "form" && item.entity === entity.name)} locked={locked} apply={apply} />
   ) : (
     <FormStructure view={view} entity={entity} locked={locked} apply={apply} />
   );
@@ -64,9 +64,9 @@ interface EditProps {
   apply: (label: string, operation: DraftOperation) => void;
 }
 
-function ListStructure({ view, entity, forms, locked, apply }: EditProps & { forms: ModelView[] }) {
+function ListStructure({ view, entity, forms, drawn, locked, apply }: EditProps & { forms: ModelView[]; drawn?: string[] }) {
   const declared = view.columns !== undefined;
-  const columns = view.columns ?? defaultColumns(entity);
+  const columns = view.columns ?? drawn?.map((key) => key.split(".")[0]!) ?? defaultColumns(entity);
   const remaining = columnFields(entity).filter((field) => !columns.includes(field));
   const [adding, setAdding] = useState("");
   const pick = remaining.includes(adding) ? adding : (remaining[0] ?? "");
@@ -75,14 +75,12 @@ function ListStructure({ view, entity, forms, locked, apply }: EditProps & { for
     <>
       <section className="section" aria-label="Columns">
         <h3>Columns</h3>
-        <p className="muted">
-          {declared ? "Declared on this view, in this order." : "None declared, so the list shows its first five fields."}
-        </p>
+        <p className="muted">{declared ? "Declared on this view, in this order." : "None declared, so the list picks up to five fields."}</p>
         <ol className="structure-list">
           {columns.map((column, index) => (
             <li key={column} className="structure-row">
               <code>{column}</code>
-              {isRelatedColumn(column) ? <Tag tone="orange">NOT DRAWN</Tag> : null}
+              {drawn && !isDrawn(column, drawn) ? <Tag tone="orange">NOT DRAWN</Tag> : null}
               <span className="row-actions">
                 <button
                   type="button"
@@ -118,8 +116,8 @@ function ListStructure({ view, entity, forms, locked, apply }: EditProps & { for
             </li>
           ))}
         </ol>
-        {columns.some(isRelatedColumn) ? (
-          <p className="muted">The generated list does not draw a related column (one with a dot); it stays in the model.</p>
+        {drawn && columns.some((column) => !isDrawn(column, drawn)) ? (
+          <p className="muted">A column marked as not drawn stays in the model, and the generated list leaves it out.</p>
         ) : null}
         <div className="form-actions">
           {remaining.length ? (
@@ -183,9 +181,9 @@ function FormStructure({ view, entity, locked, apply }: EditProps) {
           write(placeField(layout, field, value === "off" || value === "new" ? value : Number(value)));
         }}
       >
-        {layout.titles.map((title, index) => (
-          <option key={title} value={String(index)} disabled={index !== at && layout.sections[index]!.length >= MAX_SECTION_FIELDS}>
-            {title}
+        {layout.sections.map((section, index) => (
+          <option key={index} value={String(index)} disabled={index !== at && section.length >= MAX_SECTION_FIELDS}>
+            {layout.titles[index] || `Section ${index + 1}`}
           </option>
         ))}
         <option value="new" disabled={layout.sections.length >= MAX_SECTIONS}>
@@ -219,7 +217,7 @@ function FormStructure({ view, entity, locked, apply }: EditProps) {
                   <button
                     type="button"
                     className="icon-button"
-                    aria-label={`Remove section ${layout.titles[index]}`}
+                    aria-label={`Remove section ${layout.titles[index] || index + 1}`}
                     title={layout.sections.length > 1 ? "Remove; its fields join the next section up" : "Remove; the form shows every field"}
                     disabled={locked || (layout.sections.length > 1 && merged > MAX_SECTION_FIELDS)}
                     onClick={() => write(removeSection(layout, index))}
@@ -312,6 +310,7 @@ function SectionTitle({
     <div className="structure-title">
       <input
         aria-label={`Title of section ${index + 1}`}
+        placeholder={`Section ${index + 1}, no heading`}
         value={text}
         disabled={locked}
         maxLength={64}

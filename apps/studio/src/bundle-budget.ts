@@ -30,12 +30,16 @@ export interface Step {
 
 const KIB = 1024;
 const FRAME = "/src/views/PreviewFrame.tsx";
+const NODES = "/src/views/NodeProperties.tsx";
+/** The parts that check a document against the UIDL schema, each fetched when an author opens it. */
+const CHECKED = [FRAME, NODES];
 
 /** In the order a person causes them. A file counts once, in the first step that fetches it. */
 const STEPS = [
   { name: "Open the console", module: "/index.html", limit: 280 * KIB },
   { name: "Show the first canvas", module: "/src/views/MapView.tsx", limit: 210 * KIB },
   { name: "Open the preview", module: FRAME, limit: 125 * KIB },
+  { name: "Edit a page node", module: NODES, limit: 20 * KIB },
 ];
 
 const SCHEMA_AND_RENDERER = /\/node_modules\/(?:zod|uidl-runtime)\/.*\.m?js$/;
@@ -55,7 +59,7 @@ export function checkBundle(chunks: readonly BuiltChunk[]): { steps: Step[]; pro
       seen.add(chunk);
       for (const file of [...chunk.imports, ...(later ? chunk.dynamicImports : [])]) {
         const next = byFile.get(file);
-        if (next && !(later && next.facadeModuleId?.endsWith(FRAME))) queue.push(next);
+        if (next && !(later && CHECKED.some((part) => next.facadeModuleId?.endsWith(part)))) queue.push(next);
       }
     }
     return seen;
@@ -87,6 +91,7 @@ export function checkBundle(chunks: readonly BuiltChunk[]): { steps: Step[]; pro
   forbid("The first load", reach(madeFor("/index.html")), CANVAS);
   forbid("The console outside the preview", reach(madeFor("/index.html"), true), SCHEMA_AND_RENDERER);
   forbid("The console side of the preview", reach(madeFor(FRAME)), RENDERER);
+  forbid("The page node editor", reach(madeFor(NODES)), RENDERER);
   return { steps, problems };
 }
 

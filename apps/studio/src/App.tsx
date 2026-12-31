@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import markUrl from "./mark.svg";
 import { AlertIcon, ApiIcon, BoltIcon, ShieldIcon, CloseIcon, DatabaseIcon, ExportIcon, ImportIcon, MapIcon, RedoIcon, SaveIcon, ScreenIcon, UndoIcon } from "./icons";
 import { readEndpoints } from "./model/endpoints";
@@ -9,6 +9,7 @@ import { useLayout } from "./useLayout";
 import { useProject, type Notice, type Project } from "./useProject";
 import { LazyView } from "./lazy-part";
 import { DiagnosticList, Tag } from "./ui";
+import { AccessGate, Opening } from "./views/Gate";
 import { FIRST_CANVAS, canvases, type CanvasFocus } from "./views/canvases";
 import type { Canvas, Workspace } from "./views/workspace";
 
@@ -30,52 +31,8 @@ canvases[FIRST_CANVAS].load().catch(() => undefined);
 export function App() {
   const project = useProject();
   if (!project.token) return <AccessGate onOpen={project.setToken} />;
-  if (!project.response) {
-    return (
-      <main className="gate">
-        <img src={markUrl} alt="" width={40} height={40} />
-        {project.loadError ? (
-          <div role="alert" className="gate-card">
-            <h1>Studio could not open this project</h1>
-            <p>{project.loadError}</p>
-            <button type="button" className="button primary" onClick={project.reload}>
-              Try again
-            </button>
-          </div>
-        ) : (
-          <p className="muted" role="status">
-            Opening the project
-          </p>
-        )}
-      </main>
-    );
-  }
+  if (!project.response) return <Opening error={project.loadError} onRetry={project.reload} />;
   return <Studio project={project} />;
-}
-
-function AccessGate({ onOpen }: { onOpen: (token: string) => void }) {
-  const [value, setValue] = useState("");
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    if (value.trim()) onOpen(value.trim());
-  };
-  return (
-    <main className="gate">
-      <img src={markUrl} alt="" width={40} height={40} />
-      <form className="gate-card" aria-label="Studio access" onSubmit={submit}>
-        <h1>Access needed</h1>
-        <p>
-          Open Studio from the link the <code>kerangka studio</code> command prints. That link carries the access token for
-          this session.
-        </p>
-        <label htmlFor="studio-token">Access token</label>
-        <input id="studio-token" type="password" autoComplete="off" value={value} onChange={(event) => setValue(event.target.value)} />
-        <button type="submit" className="button primary" disabled={!value.trim()}>
-          Open project
-        </button>
-      </form>
-    </main>
-  );
 }
 
 function Studio({ project }: { project: Project }) {
@@ -160,6 +117,7 @@ function Studio({ project }: { project: Project }) {
               type="button"
               className="tab"
               aria-pressed={tab === item.id}
+              aria-current={tab === item.id ? "page" : undefined}
               onClick={() => setTab(item.id)}
             >
               <item.icon />

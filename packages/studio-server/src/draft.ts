@@ -29,6 +29,7 @@ import { applyNavigation } from "./navigation-edit.js";
 import { applyListLayout } from "./view-edit.js";
 import { sourceRevision } from "./revision.js";
 import { uidlDocument } from "./uidl-document.js";
+import { applyUidlProperty, isUidlPropertyOperation } from "./uidl-property-edit.js";
 
 export interface DraftResult {
   revision: string;
@@ -544,9 +545,9 @@ function applyUidlOperation(
       }
       summary = `uidlUseDefinition ${operation.node}`;
     }
-  } else if (operation.op === "uidlSetNodeStyle" || operation.op === "uidlSetNodeResponsive") {
+  } else if (isUidlPropertyOperation(operation)) {
     const found = findTreeNode(source.text, tree, operation.node);
-    if (!found || found.node.kind !== "object") {
+    if (!found) {
       diagnostics.push({
         severity: "error",
         code: "STUDIO_OPERATION_TARGET",
@@ -555,82 +556,13 @@ function applyUidlOperation(
       });
       return undefined;
     }
-    const field = operation.op === "uidlSetNodeStyle" ? operation.field : operation.field;
-    if (!/^[A-Za-z][A-Za-z0-9]*$/.test(field)) {
-      diagnostics.push({
-        severity: "error",
-        code: "STUDIO_OPERATION_TARGET",
-        source: path,
-        message: `'${field}' is not a field a node can carry.`,
-      });
+    const edit = applyUidlProperty(source.text, found.node, operation, catalog);
+    if ("problem" in edit) {
+      diagnostics.push({ severity: "error", code: "STUDIO_UIDL_PROPERTY", source: path, message: edit.problem });
       return undefined;
     }
-    const valueText = JSON.stringify(operation.value, null, 2);
-    try {
-      if (operation.op === "uidlSetNodeStyle") {
-        const style = found.node.entries.find((entry) => entry.key === "style");
-        const existing = style && style.value.kind === "object" ? style.value.entries.find((entry) => entry.key === field) : undefined;
-        if (existing) {
-          text = setValue(source.text, existing.value, valueText);
-        } else if (style && style.value.kind === "object") {
-          text = insertEntry(source.text, style.value, field, valueText);
-        } else {
-          // A node that carries no style yet gets one. The value is what was asked for,
-          // and the rest of the node is untouched.
-          text = insertEntry(source.text, found.node, "style", JSON.stringify({ [field]: operation.value }, null, 2));
-        }
-        summary = `uidlSetNodeStyle ${operation.node}.${field}`;
-      } else {
-        const responsive = found.node.entries.find((entry) => entry.key === "responsive");
-        const fieldEntry =
-          responsive && responsive.value.kind === "object"
-            ? responsive.value.entries.find((entry) => entry.key === field)
-            : undefined;
-        if (!fieldEntry) {
-          // A node with no responsive value for this field gets one. The values it
-          // already has for other fields are kept.
-          if (responsive && responsive.value.kind === "object") {
-            text = insertEntry(
-              source.text,
-              responsive.value,
-              field,
-              JSON.stringify({ [operation.breakpoint]: operation.value }, null, 2),
-            );
-          } else {
-            text = insertEntry(
-              source.text,
-              found.node,
-              "responsive",
-              JSON.stringify({ [field]: { [operation.breakpoint]: operation.value } }, null, 2),
-            );
-          }
-          summary = `uidlSetNodeResponsive ${operation.node}.${field}.${operation.breakpoint}`;
-          return text;
-        }
-        if (fieldEntry.value.kind !== "object") {
-          diagnostics.push({
-            severity: "error",
-            code: "STUDIO_OPERATION_TARGET",
-            source: path,
-            message: `The responsive value for '${field}' is not a set of breakpoints.`,
-          });
-          return undefined;
-        }
-        const breakpointEntry = fieldEntry.value.entries.find((entry) => entry.key === operation.breakpoint);
-        text = breakpointEntry
-          ? setValue(source.text, breakpointEntry.value, valueText)
-          : insertEntry(source.text, fieldEntry.value, operation.breakpoint, valueText);
-        summary = `uidlSetNodeResponsive ${operation.node}.${field}.${operation.breakpoint}`;
-      }
-    } catch (error) {
-      diagnostics.push({
-        severity: "error",
-        code: "STUDIO_DRAFT_PARSE",
-        source: path,
-        message: error instanceof Error ? error.message : "The document cannot be edited.",
-      });
-      return undefined;
-    }
+    text = edit.text;
+    summary = `${operation.op} ${operation.node}`;
   } else if (operation.op === "uidlCopyNode") {
     const found = findTreeNode(source.text, tree, operation.node);
     if (!found) {

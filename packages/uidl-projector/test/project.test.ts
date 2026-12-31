@@ -48,7 +48,7 @@ describe("RecipeProjector.list", () => {
   });
 
   it("reads a field of a reference from the key the bridge fills, and sorts by a stored column", () => {
-    expect(columnsOf(screen)[1]).toMatchObject({ key: "customer.name", label: "Customer Name", format: "text" });
+    expect(columnsOf(screen)[1]).toMatchObject({ key: "customer.name", label: "Customer", format: "text" });
     expect(json(screen.dataSources)).toContain('"sort":[{"field":{"$bind":"state.sortField"}');
     expect((screen as unknown as { state: Record<string, unknown> }).state.sortField).toBe("number");
   });
@@ -248,12 +248,12 @@ describe("RecipeProjector.form", () => {
         component: "EmbeddedRows",
         field: "lines",
         label: "Lines",
-        addLabel: "Add Line",
+        addLabel: "Add line",
         value: { $bind: "state.lines" },
         columns: [
           { key: "description", label: "Description", kind: "text", required: true },
           { key: "qty", label: "Qty", kind: "number", required: true, min: 1 },
-          { key: "unitPrice", label: "Unit Price", kind: "decimal", required: true, min: 0 },
+          { key: "unitPrice", label: "Unit price", kind: "decimal", required: true, min: 0 },
         ],
       });
     });
@@ -464,7 +464,7 @@ describe("RecipeProjector.dashboard", () => {
       const cell = find(root(screen), (n) => n.type === "Column" && (n.children ?? []).some((c) => c.props?.value === label));
       return cell?.children?.[1]?.props;
     };
-    expect(value("Outstanding")).toMatchObject({ value: "300.3", format: "number" });
+    expect(value("Outstanding")).toMatchObject({ value: "300.3", format: "currency" });
     expect(value("Overdue")).toMatchObject({ value: "1", format: "integer" });
   });
 
@@ -527,7 +527,7 @@ describe("fieldMeta", () => {
   });
 
   it("labels from the name, marks computed fields read-only, and keeps only literal defaults", () => {
-    expect(f("string")?.label).toEqual({ id: "Amount Due", en: "Amount Due" });
+    expect(f("string")?.label).toEqual({ id: "Amount due", en: "Amount due" });
     expect(f("decimal", { compute: { $expr: "+" } })?.readOnly).toBe(true);
     expect(f("enum", { values: ["a"], default: "a" })?.default).toBe("a");
     expect(f("date", { default: "today()" })).not.toHaveProperty("default");

@@ -1,0 +1,124 @@
+/* The editor of embedded rows (invoice lines), inside a form card. */
+.rows {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+}
+
+.rows-title {
+  margin-bottom: 8px;
+  color: var(--muted);
+}
+
+.rows table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.rows th {
+  padding: 4px 8px 4px 0;
+  text-align: left;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.rows td {
+  padding: 4px 8px 4px 0;
+  vertical-align: top;
+}
+
+.rows input:not([type="checkbox"]),
+.rows select {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 80px;
+  padding: 6px 8px;
+  border: 1px solid var(--control);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  min-height: 36px;
+}
+
+.rows input:focus-visible,
+.rows select:focus-visible,
+.rows button:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 1px;
+}
+
+.rows input[aria-invalid="true"],
+.rows select[aria-invalid="true"] {
+  border-color: var(--red);
+  background: var(--red-soft);
+}
+
+.rows-problem {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--red);
+}
+
+.rows-empty {
+  margin-bottom: 8px;
+  color: var(--muted);
+}
+
+.rows-add,
+.rows-remove {
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid var(--control);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+
+.rows-add {
+  margin-top: 8px;
+}
+
+.rows-add:hover,
+.rows-remove:hover {
+  background: var(--surface-2);
+}
+
+/* Figures line up on the right, as they do in the generated tables. */
+.rows td[data-kind="number"] input,
+.rows td[data-kind="decimal"] input {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* A phone cannot hold the columns side by side: each row becomes a labelled block. */
+@media (max-width: 600px) {
+  .rows thead {
+    display: none;
+  }
+
+  .rows table,
+  .rows tbody,
+  .rows tr,
+  .rows td {
+    display: block;
+  }
+
+  .rows tr {
+    padding: 8px 0;
+    border-top: 1px solid var(--line);
+  }
+
+  .rows td {
+    padding: 4px 0;
+  }
+
+  .rows td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    color: var(--muted);
+    font-size: 12px;
+  }
+}

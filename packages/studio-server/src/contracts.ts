@@ -255,6 +255,9 @@ export type FieldDefinitionInput = string | Record<string, unknown>;
  * Authoring operations Studio can apply to raw JSON source. The union grows as later
  * slices add constructs; an operation outside it is rejected with a diagnostic.
  */
+/** The property groups of a UIDL node that are written as a whole. */
+export type UidlNodeGroup = "visibility" | "bindings" | "events" | "repeat";
+
 export type UidlDraftOperation =
   | {
       op: "uidlAddNode";
@@ -276,6 +279,7 @@ export type UidlDraftOperation =
   | { op: "uidlSetNodeThemeRef"; source: string; node: string; themeRef: string }
   | { op: "uidlAddDefinition"; source: string; name: string; node: { id: string; type: string } }
   | { op: "uidlUseDefinition"; source: string; node: string; definition: string }
+  /** A `null` value takes the style value away. */
   | { op: "uidlSetNodeStyle"; source: string; node: string; field: string; value: unknown }
   | {
       op: "uidlSetNodeResponsive";
@@ -285,6 +289,8 @@ export type UidlDraftOperation =
       breakpoint: string;
       value: unknown;
     }
+  /** Write one whole property group of a node, or take it away with `null`. */
+  | { op: "uidlSetNodeGroup"; source: string; node: string; group: UidlNodeGroup; value: Record<string, unknown> | null }
   | { op: "uidlCopyNode"; source: string; node: string; parent: string; index: number };
 
 export type JourneyDraftOperation =

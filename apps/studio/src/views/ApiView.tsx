@@ -3,6 +3,7 @@ import { Background, Controls, Handle, MarkerType, Position, ReactFlow, type Edg
 import { ShieldIcon } from "../icons";
 import { groupEndpoints, type Endpoint } from "../model/endpoints";
 import { buildPipeline, type PipelineStep, type Refusal } from "../model/pipeline";
+import { refusalPosition, stepPosition } from "../model/pipeline-layout";
 import { findEntity } from "../model/source";
 import { Empty, MethodBadge, PanelHeader } from "../ui";
 import { StepInspector } from "./StepInspector";
@@ -77,10 +78,11 @@ export function ApiView({ workspace, focusEntity, focusEndpoint }: { workspace: 
     if (!pipeline) return [];
     const list: FlowNode[] = [];
     pipeline.steps.forEach((item, index) => {
+      const position = stepPosition(index, pipeline.steps.length, STEP_WIDTH);
       list.push({
         id: `step-${index}`,
         type: "step",
-        position: { x: index * STEP_WIDTH, y: 0 },
+        position,
         data: { step: item, index, selected: index === step },
         draggable: false,
       });
@@ -88,7 +90,7 @@ export function ApiView({ workspace, focusEntity, focusEndpoint }: { workspace: 
         list.push({
           id: `refuse-${index}`,
           type: "refusal",
-          position: { x: index * STEP_WIDTH + 30, y: 210 },
+          position: refusalPosition(position),
           data: { refusal: item.refusal, step: item.title },
           draggable: false,
           selectable: false,

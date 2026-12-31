@@ -84,7 +84,7 @@ function TableCard({ data }: NodeProps<Node<TableData, "table">>) {
 const nodeTypes = { screen: ScreenCard, api: ApiCard, table: TableCard };
 
 const COLUMN_X = { screen: 0, api: 340, table: 680 };
-const ROW = 170;
+const ROW = { screen: 112, api: 180, table: 130 }; // Per column: one shared pitch shrinks the map.
 
 export function MapView({ workspace }: { workspace: Workspace }) {
   const { model, endpoints, erd, inspection, layout } = workspace;
@@ -94,7 +94,7 @@ export function MapView({ workspace }: { workspace: Workspace }) {
 
   useEffect(() => {
     const place = (id: string, column: keyof typeof COLUMN_X, index: number) =>
-      layout.positions[mapKey(id)] ?? { x: COLUMN_X[column], y: index * ROW };
+      layout.positions[mapKey(id)] ?? { x: COLUMN_X[column], y: index * ROW[column] };
     setNodes([
       ...map.screens.map((screen, index): MapNode => ({
         id: screenNode(screen.id),
