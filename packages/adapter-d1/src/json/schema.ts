@@ -149,6 +149,11 @@ export class JsonSchema {
     return { fields, runtime };
   }
 
+  /** The fields the entity declares now. A row may hold more, written under an earlier or a later model. */
+  declared(entityName: string): string {
+    return JSON.stringify([this.keyOf(entityName), ...Object.keys(this.kir.entities[entityName]?.fields ?? {})]);
+  }
+
   /** The declared fields of a record the store handed out, for a patch to merge into. */
   dataOf(entityName: string, existing: Record<string, unknown>): Record<string, unknown> {
     const data: Record<string, unknown> = {};
@@ -164,7 +169,7 @@ export class JsonSchema {
   decodeRow(entityName: string, row: Record<string, unknown>): Record<string, unknown> {
     const data = JSON.parse(String(row.data ?? "{}")) as Record<string, unknown>;
     return {
-      ...data,
+      ...this.dataOf(entityName, data),
       [this.keyOf(entityName)]: String(row.id),
       version: Number(row.version ?? 1),
       deleted: Number(row.deleted ?? 0),

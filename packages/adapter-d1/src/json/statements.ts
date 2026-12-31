@@ -97,11 +97,32 @@ export function referenceStatements(
   return statements;
 }
 
+const CHILD_TABLES = ["_d1_fields", "_d1_unique", "_d1_refs"] as const;
+const DECLARED = `(SELECT value FROM json_each(?))`;
+
 export function childrenDeleteStatements(entityName: string, rowId: string): Statement[] {
-  return (["_d1_fields", "_d1_unique", "_d1_refs"] as const).map((table) =>
-    statement(`DELETE FROM "${table}" WHERE entity = ? AND row_id = ?`, entityName, rowId)
+  return CHILD_TABLES.map((table) => statement(`DELETE FROM "${table}" WHERE entity = ? AND row_id = ?`, entityName, rowId));
+}
+
+/** Clears what an update writes again: the declared fields only. */
+export function declaredDeleteStatements(schema: JsonSchema, entityName: string, rowId: string): Statement[] {
+  return CHILD_TABLES.map((table) =>
+    statement(
+      `DELETE FROM "${table}" WHERE entity = ? AND row_id = ? AND field IN ${DECLARED}`,
+      entityName,
+      rowId,
+      schema.declared(entityName)
+    )
   );
 }
+
+/**
+ * The new data of a row, bound first, with the fields the model does not declare, bound second as the
+ * declared ones. They stay as they are, so a model that declares them again finds their values.
+ */
+export const DATA_WITH_UNDECLARED = `json_patch(?, (
+  SELECT json_group_object(key, json("_d1_rows".data -> fullkey)) FROM json_each("_d1_rows".data) WHERE key NOT IN ${DECLARED}
+))`;
 
 export function rowColumns(
   id: string,

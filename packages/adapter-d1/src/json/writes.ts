@@ -10,6 +10,8 @@ import { statement, type Statement, type WritePlan } from "../statements.js";
 import type { JsonSchema } from "./schema.js";
 import {
   childrenDeleteStatements,
+  DATA_WITH_UNDECLARED,
+  declaredDeleteStatements,
   insertRowStatement,
   projectedStatements,
   referenceStatements,
@@ -80,8 +82,8 @@ export async function planUpdateJson(
   const updatedBy = (options?.actor?.id ?? existing.updated_by ?? null) as string | null;
   const tenant = options?.tenantId ?? ((existing[schema.tenantField()] as string | null) ?? null);
   const newVersion = Number(existing.version ?? 1) + 1;
-  const sets = [`data = ?`, `version = ?`, `updated_at = ?`, `updated_by = ?`, `_kerangka_op = ?`];
-  const params: unknown[] = [JSON.stringify(data), newVersion, now, updatedBy, token];
+  const sets = [`data = ${DATA_WITH_UNDECLARED}`, `version = ?`, `updated_at = ?`, `updated_by = ?`, `_kerangka_op = ?`];
+  const params: unknown[] = [JSON.stringify(data), schema.declared(entityName), newVersion, now, updatedBy, token];
   const deleted = runtime.deleted === undefined ? Number(existing.deleted ?? 0) : Number(Boolean(runtime.deleted));
   if (runtime.deleted !== undefined) {
     sets.push(`deleted = ?`);
@@ -114,7 +116,7 @@ export async function planUpdateJson(
     statements: [
       statement(sql, ...params),
       rowGuard(schema, entityName, id, token, options?.expectedVersion),
-      ...childrenDeleteStatements(entityName, String(id)),
+      ...declaredDeleteStatements(schema, entityName, String(id)),
       ...projectedStatements(schema, entityName, String(id), data),
       ...uniqueStatements(schema, entityName, String(id), tenant, data),
       ...referenceStatements(schema, entityName, String(id), tenant, data),
