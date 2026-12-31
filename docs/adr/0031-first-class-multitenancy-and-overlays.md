@@ -35,3 +35,10 @@ Multi-tenancy is declared at the document root with strategies: `discriminator` 
 The decision is recorded in [PLAN.md §22](../../PLAN.md). Conformance coverage and native
 engine support are cross-ADR release criteria tracked centrally in [PLAN.md §§11, 14, and
 19](../../PLAN.md), not separate tasks repeated on each decision record.
+
+A host evaluates the additions of one tenant with `evaluateTenantOverlay`. It accepts a title,
+descriptions and optional fields named `x_...`, and refuses every difference that the publication
+analysis of [ADR-0080](0080-a-model-is-published-only-when-its-impact-is-known.md) does not call
+safe. The host stores the overlay, serves the returned model to that tenant only, and keeps the
+tenant on its present model until the overlay is accepted for the next one. The `schema` and
+`database` strategies remain open.

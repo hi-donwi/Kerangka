@@ -24,12 +24,22 @@ All notable changes to this project are documented here. The format follows
 - Studio has an Access canvas (ADR-0079): the access matrix of the compiler, the grant behind each cell, and roles
   that can be added, described, renamed everywhere, and deleted with their places listed first. It needs version
   0.11.0.
+- **`evaluateTenantOverlay` in `@kerangka/compiler` serves one tenant a shared model with small additions**
+  (ADR-0031): a title, descriptions and optional fields whose names start with `x_`. Everything else is refused,
+  and nobody can approve an exception. An overlay names the exact model it was written for, so a tenant moves to a
+  new version only after its overlay is evaluated again.
 - Studio edits the nodes of an authored page. A node is picked in the preview or in a list, and its component
   props, styles per screen width, visibility, bindings, events and repeat are changed as draft operations. The
   fields and the checks are the editor contract that `uidl-runtime` exports, so this needs its next release.
 
 ### Changed
 
+- **Generated pages are easier to read.** Labels use sentence case, and a reference column is named "Customer" and
+  not "Customer Name". Lists format amounts, show the status as a badge, leave out the `#` column and say what to do
+  next when they are empty. A form shows the field that a workflow owns and no longer lets it be changed; the server
+  already refused that edit.
+- Studio has one set of tokens and controls, with visible field borders and larger targets on touch screens. Long
+  request flows continue on a second line, and the canvas and the inspector no longer overlap at 1100px and below.
 - **A package manifest with a key that nothing reads is refused.** Remove the key, or follow the hint.
 - **An installed package whose version your range does not accept is refused** (`PACKAGE_VERSION_MISMATCH`). Run
   `kerangka pkg install`, or change the range.

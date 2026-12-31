@@ -506,11 +506,6 @@
 .node-group textarea {
   width: 100%;
   min-width: 0;
-  padding: 6px 8px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--surface-2);
-  color: var(--ink);
   font-size: 13px;
 }
 
@@ -519,11 +514,6 @@
   font-family: var(--mono, ui-monospace, monospace);
   font-size: 12px;
   resize: vertical;
-}
-
-.node-field [aria-invalid="true"],
-.node-group [aria-invalid="true"] {
-  border-color: var(--red);
 }
 
 .node-style {
