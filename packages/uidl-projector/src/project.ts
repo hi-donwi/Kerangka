@@ -48,10 +48,11 @@ import {
   viewerFromActor,
   type VerifiedProjectionOptions,
 } from "./actor-scope.js";
+import { askFirst, isDestructive, stepLabel, withDangerSteps } from "./action-polish.js";
 import { withDateInputs, withEmbeddedRows, withHeaderTitle } from "./form-nodes.js";
-import { finalStep, inViewOrder, withFixedState } from "./form-polish.js";
+import { createTitle, finalStep, helpOf, inViewOrder, pickerPrompt, withFixedState, withTotalsLast } from "./form-polish.js";
 import { both, humanize, inSentence } from "./labels.js";
-import { asColumn, defaultColumnOrder, isAmount, listCopy, listFilters, statusFieldOf } from "./list-polish.js";
+import { asColumn, GROUPED_DECIMAL, defaultColumnOrder, defaultFilters, isAmount, listCopy, listFilters, statusFieldOf } from "./list-polish.js";
 
 /** The document type the recipes return, without importing the React-bearing entry. */
 export type Screen = ReturnType<typeof compileListPage> & { presentationPreset?: PresentationPresetReference };
@@ -275,14 +276,19 @@ export class RecipeProjector {
     const stored = plan.columns.find((key) => !key.includes(".") && !unsorted.includes(key)) ?? "id";
     const meta: ListPageMeta = {
       name: view.entity,
-      label: both(humanize(viewId)),
+      // A scaffolded list is titled by its entity; a declared view by the name its author gave it.
+      label: both(humanize(this.kir.views?.[viewId] ? viewId : view.entity)),
       titleField: stored,
       fields: [...this.columnFieldsOf(view.entity, hidden), ...plan.extraFields],
       columns: plan.columns.map((field) => ({ field })),
       defaultSort: { field: stored, dir: "asc" },
       ...this.statusColumn(view.entity, hidden),
       ...listCopy(view.entity),
-      ...listFilters(this.kir.entities[view.entity]!, declared.filters, [...hidden, ...unsorted]),
+      ...listFilters(
+        this.kir.entities[view.entity]!,
+        declared.filters ?? defaultFilters(this.kir.entities[view.entity]!),
+        [...hidden, ...unsorted],
+      ),
     };
     const formView = this.formFor(view.entity, typeof declared.open === "string" ? declared.open : undefined);
     const document = compileListPage(meta, {
@@ -338,7 +344,7 @@ export class RecipeProjector {
       extraHeaderActions: record ? this.actionButtons(view.entity, entity) : [],
     });
     const route = record ? `/${viewId}/${record.id}` : `/${viewId}/new`;
-    const named = safeData ? this.nameOf(view.entity, safeData) : undefined;
+    const named = safeData ? this.nameOf(view.entity, safeData, hidden) : undefined;
     const kinds = new Map<string, "date" | "datetime">();
     for (const field of fields) {
       const type = entity.fields[field.key]?.type;
@@ -348,7 +354,10 @@ export class RecipeProjector {
     const picked = kinds.size > 0 ? withDateInputs(document, kinds) : document;
     const editors = this.rowEditorsOf(entity, sections).filter(({ field }) => !hidden.includes(field) && !locked.includes(field));
     const rowed = editors.length > 0 ? withEmbeddedRows(picked, editors, sections?.flat(), safeData) : picked;
-    const titled = named ? withHeaderTitle(rowed, `${meta.label[this.lang]}: ${named}`) : rowed;
+    const computed = sections ? [] : fields.filter((f) => entity.fields[f.key]!.compute !== undefined).map((f) => f.key);
+    const ordered = withDangerSteps(withTotalsLast(rowed, computed));
+    const title = record ? named && `${meta.label[this.lang]}: ${named}` : createTitle(meta.label[this.lang], this.lang);
+    const titled = title ? withHeaderTitle(ordered, title) : ordered;
     return this.inShell(this.withPresentationPreset({ ...titled, route }, view.presentationPreset), listView ? `/${listView.id}` : route, viewer);
   }
 
@@ -430,6 +439,7 @@ export class RecipeProjector {
     const [entity, field] = source.split(".");
     const type = entity && field ? this.kir.entities[entity]?.fields[field]?.type : undefined;
     if (isAmount(entity && field ? this.kir.entities[entity]?.fields[field] : undefined)) return "currency";
+    if (typeof entry.sum === "string" && type === "decimal") return GROUPED_DECIMAL;
     return typeof entry.sum === "string" && (type === "int" || type === "integer") ? "integer" : "number";
   }
 
@@ -437,7 +447,7 @@ export class RecipeProjector {
     const fields = this.kir.entities[entityName]!.fields;
     return this.fieldsOf(entityName)
       .filter((field) => !hidden.includes(field.key))
-      .map((field) => asColumn(field, fields[field.key]));
+      .map((field) => asColumn(field, fields[field.key], this.lang));
   }
 
   private statusColumn(entityName: string, hidden: readonly string[]): { statusField?: string } {
@@ -543,8 +553,8 @@ export class RecipeProjector {
       const key = `${head}.${name}`;
       if (!columns.includes(key)) {
         columns.push(key);
-        const { format } = asColumn(meta, targetField);
-        extraFields.push({ key, label, widget: meta.widget, ...(format ? { format } : {}) });
+        const { format, options } = asColumn(meta, targetField, this.lang);
+        extraFields.push({ key, label, widget: meta.widget, ...(format ? { format } : {}), ...(options ? { options } : {}) });
       }
       const known = references.find((reference) => reference.field === head);
       if (!known) references.push({ field: head, entity: target, fields: [name] });
@@ -619,8 +629,12 @@ export class RecipeProjector {
    * What a person calls this record: its naming field, else its first required text field (an
    * expense's description), when the record has a value there. A long value is cut short.
    */
-  private nameOf(entityName: string, data: Record<string, unknown>): string | undefined {
-    const fields = this.kir.entities[entityName]!.fields;
+  private nameOf(entityName: string, data: Record<string, unknown>, hidden: readonly string[]): string | undefined {
+    // A field the viewer may not see names nothing, and neither does the field that scopes a tenant.
+    const scope = this.kir.multitenancy?.field;
+    const fields = Object.fromEntries(
+      Object.entries(this.kir.entities[entityName]!.fields).filter(([key]) => !hidden.includes(key) && key !== scope),
+    );
     const named = labelFieldOf(fields);
     const key = named !== "id"
       ? named
@@ -637,7 +651,7 @@ export class RecipeProjector {
     const states = workflow.states ?? [];
     const transitions: StateTransition[] = Object.entries(workflow.transitions ?? {}).map(([name, t]) => ({
       name,
-      label: both(humanize(name)),
+      label: stepLabel(name, entityName, this.lang),
       from: Array.isArray(t.from) ? t.from : [t.from],
       to: t.to,
       ...finalStep(t.to, workflow),
@@ -657,7 +671,7 @@ export class RecipeProjector {
       .map(([name]) => ({
         id: `action-${name}`,
         type: "Button",
-        props: { label: humanize(name), variant: "secondary" },
+        props: this.actionProps(name, entityName),
         events: {
           onClick: [
             {
@@ -676,6 +690,13 @@ export class RecipeProjector {
           ],
         },
       }));
+  }
+
+  private actionProps(name: string, entityName: string): Record<string, unknown> {
+    const label = stepLabel(name, entityName, this.lang)[this.lang];
+    if (!isDestructive(name)) return { label, variant: "secondary" };
+    const ask = askFirst(label);
+    return { label, variant: "danger", confirm: { title: ask.title[this.lang], content: ask.content[this.lang] } };
   }
 
   /**
@@ -770,6 +791,8 @@ function isLiteralDefault(value: unknown): boolean {
 const DATETIME_PLACEHOLDER = "YYYY-MM-DDTHH:MM:SSZ";
 
 const NAMING_FIELDS = ["name", "title", "displayName", "fullName", "label"];
+/** Indonesian names of a naming field. They are tried last, so a unique code keeps naming its records. */
+const NAMING_FIELDS_ID = ["nama", "namaLengkap", "judul"];
 const TEXT_TYPES = ["string", "text", "email"];
 
 /**
@@ -780,6 +803,7 @@ function labelFieldOf(fields: Record<string, FieldDefinition>): string {
   const isText = (key: string) => TEXT_TYPES.includes(fields[key]?.type ?? "");
   return NAMING_FIELDS.find(isText)
     ?? Object.keys(fields).find((key) => key !== "id" && fields[key]!.unique && isText(key))
+    ?? NAMING_FIELDS_ID.find(isText)
     ?? "id";
 }
 
@@ -795,6 +819,7 @@ export function fieldMeta(key: string, field: FieldDefinition, refLabel = "id"):
     ...(field.required ? { required: true } : {}),
     ...(field.compute !== undefined ? { readOnly: true } : {}),
     ...(isLiteralDefault(field.default) ? { default: field.default } : {}),
+    ...helpOf(field),
   };
   const widget = (w: FieldWidget, extra: Partial<FieldMeta> = {}): FieldMeta => ({ ...base, widget: w, ...extra });
   switch (field.type) {
@@ -824,7 +849,9 @@ export function fieldMeta(key: string, field: FieldDefinition, refLabel = "id"):
     case "text":
       return widget("Textarea");
     case "ref":
-      return field.target ? widget("Link", { options: { doctype: field.target, valueKey: "id", labelKey: refLabel } }) : widget("TextField");
+      return field.target
+        ? widget("Link", { ...pickerPrompt(label.en), options: { doctype: field.target, valueKey: "id", labelKey: refLabel } })
+        : widget("TextField");
     default:
       return widget("TextField");
   }

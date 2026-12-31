@@ -11,8 +11,25 @@ export function isAmount(field: FieldDefinition | undefined): boolean {
   return field?.type === "decimal" && field.scale === 2;
 }
 
-export function asColumn(meta: FieldMeta, field: FieldDefinition | undefined): FieldMeta {
-  return isAmount(field) ? { ...meta, format: "currency" } : meta;
+/**
+ * Groups the digits of a decimal that is no amount, and keeps every fraction digit. A runtime
+ * without this format prints the stored digits as they are.
+ */
+export const GROUPED_DECIMAL = "decimal" as NonNullable<FieldMeta["format"]>;
+
+export function asColumn(meta: FieldMeta, field: FieldDefinition | undefined, lang: "id" | "en"): FieldMeta {
+  if (isAmount(field)) return { ...meta, format: "currency" };
+  if (field?.type === "decimal") return { ...meta, format: GROUPED_DECIMAL };
+  // A list cell prints the label of a stored value; without these a boolean prints "True" or "False".
+  return meta.widget === "Checkbox" ? { ...meta, options: booleanLabels(lang) } : meta;
+}
+
+function booleanLabels(lang: "id" | "en") {
+  const [yes, no] = lang === "id" ? ["Ya", "Tidak"] : ["Yes", "No"];
+  return [
+    { value: "true", label: yes! },
+    { value: "false", label: no! },
+  ];
 }
 
 /** The field a list prints as a status badge: the workflow's, else an enum called `status`. */
@@ -44,6 +61,13 @@ export function listCopy(entityName: string): Pick<ListPageMeta, "createLabel" |
       en: "Nothing to show. Change the search, or add a new record.",
     },
   };
+}
+
+/** The filters of a view that declares none: its status, then its other choice fields, three at most. */
+export function defaultFilters(entity: Entity): string[] {
+  const status = statusFieldOf(entity);
+  const choices = Object.keys(entity.fields).filter((key) => entity.fields[key]!.type === "enum");
+  return [...choices.filter((key) => key === status), ...choices.filter((key) => key !== status)].slice(0, 3);
 }
 
 /**

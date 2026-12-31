@@ -54,8 +54,8 @@ describe("a scaffolded list", () => {
     expect(columns(list).map((column) => column.key)).toEqual(["name", "total", "weight", "contactEmail", "status"]);
   });
 
-  it("groups two-place decimals, keeps other precision, and prints the status as a badge", () => {
-    expect(columns(list).map((column) => column.format)).toEqual(["text", "currency", "number", "text", "status"]);
+  it("groups decimals, keeps other precision, and prints the status as a badge", () => {
+    expect(columns(list).map((column) => column.format)).toEqual(["text", "currency", "decimal", "text", "status"]);
   });
 
   it("names one record on the create button, says what to do when empty, and counts no rows", () => {

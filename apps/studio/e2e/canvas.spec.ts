@@ -202,3 +202,16 @@ test("keeps every canvas usable at 320px without a horizontal scrollbar", async 
   expect(await fits(), "Frontend details").toBe(true);
   await page.screenshot({ path: test.info().outputPath("canvas-320.png"), fullPage: true });
 });
+
+test("opens the problems over the canvas where a third column would squeeze it", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await open(page);
+  const canvas = page.getByRole("main");
+  const before = (await canvas.boundingBox())!;
+  await page.getByRole("button", { name: "No problems" }).click();
+  const panel = page.getByRole("complementary", { name: "Problems" });
+  await expect(panel).toBeInViewport();
+  expect((await canvas.boundingBox())!.width).toBe(before.width);
+  await panel.getByRole("button", { name: "Close problems" }).click();
+  await expect(panel).toHaveCount(0);
+});

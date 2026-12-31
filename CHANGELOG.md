@@ -21,6 +21,8 @@ All notable changes to this project are documented here. The format follows
   --ignore-scripts`, and then locks. `--dry-run` shows the command. `--frozen` writes nothing and fails unless
   `kerangka.lock` matches. `pkg lock` still downloads nothing.
 - `pkg list` shows defs, decision tables and policies.
+- `pack:public --uidl-runtime <tarball>` bundles a `uidl-runtime` build that is not released yet instead of the
+  published copy, and fails unless the package holds exactly that build.
 - Studio has an Access canvas (ADR-0079): the access matrix of the compiler, the grant behind each cell, and roles
   that can be added, described, renamed everywhere, and deleted with their places listed first. It needs version
   0.11.0.
@@ -34,6 +36,16 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- A generated list offers its status and choice fields as filters when the view declares none, and prints a
+  boolean as Yes or No (Ya or Tidak). A decimal that is no amount is grouped with the `decimal` cell format of
+  `uidl-runtime`; a runtime without it prints the stored digits.
+- A scaffolded list is titled by its entity and a create form as "New x" (Buat x). A record heading never uses
+  a hidden field or the tenant field. An entity with no other naming field is named by `nama` or `judul`.
+- A transition or action that cancels, rejects, voids or deletes is drawn as dangerous and names its record; an
+  action without input asks first. A field's description shows as help, a reference picker says what to select,
+  and a computed field follows the line rows where the model declares no sections.
+- Studio opens the problems list over the canvas below 1280 pixels, so it no longer squeezes the canvas or
+  opens below the page on a narrow screen.
 - **Generated pages are easier to read.** Labels use sentence case, and a reference column is named "Customer" and
   not "Customer Name". Lists format amounts, show the status as a badge, leave out the `#` column and say what to do
   next when they are empty. A form shows the field that a workflow owns and no longer lets it be changed; the server

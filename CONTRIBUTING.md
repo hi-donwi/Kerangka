@@ -53,3 +53,20 @@ We are committed to providing a friendly, safe, and welcoming environment for ev
    git commit -m "feat(spec): add support for range constraints on decimals"
    ```
 4. Push to your fork and submit a Pull Request. Maintainers will review and assist you!
+
+## Packing the public artifact
+
+`npm run pack:public` writes the `kerangka` tarball to `dist/`, with every third-party library
+taken from `package-lock.json`. To try a `uidl-runtime` build that is not released yet, and so
+can carry the same version as the published one, name its tarball. The pages for the browser are
+built from `node_modules`, so install that build there first:
+
+```bash
+tar -xzf uidl-runtime.tgz --strip-components=1 -C node_modules/uidl-runtime
+npm run build
+npm run pack:public -- dist --uidl-runtime uidl-runtime.tgz
+```
+
+Packing fails if the tarball is another package, is outside the declared range, declares other
+dependencies than the locked copy, or differs from the installed one. Release a new `uidl-runtime`
+version and update the lock before publishing: the option is for checking a candidate.

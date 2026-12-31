@@ -23,6 +23,7 @@ import {
   canActorExecuteAction,
   verifyProjectionActor,
 } from "./actor-scope.js";
+import { isDestructive, stepLabel } from "./action-polish.js";
 import type { RecordToEdit, Screen } from "./project.js";
 
 export interface ActionFormRequest {
@@ -113,7 +114,7 @@ function rewriteActionSubmit(params: {
   const payload = Object.fromEntries(inputKeys.map((key) => [key, { $expr: { path: `state.${key}` } }]));
   return {
     ...node,
-    props: { ...node.props, label },
+    props: { ...node.props, label, ...(isDestructive(action) ? { variant: "danger" } : {}) },
     events: {
       onClick: [
         {
@@ -168,7 +169,7 @@ export function buildActionFormScreen(
     labelFieldOf: params.labelFieldOf,
   });
   const returnRoute = request.returnRoute ?? listRoute;
-  const label = humanize(request.action);
+  const label = stepLabel(request.action, request.entity, lang)[lang];
   const meta: FormPageMeta = {
     name: request.entity,
     label: both(`${humanize(request.entity)}: ${label}`),

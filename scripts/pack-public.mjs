@@ -10,10 +10,14 @@ import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rename
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { differingFiles, openRuntimeTarball, replaceRuntime } from "./bundled-runtime.mjs";
 import { readWorkspacePackages } from "./build-order.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const output = resolve(process.argv[2] ?? join(root, "dist"));
+// `pack:public [output] [--uidl-runtime <tarball>]`: the option bundles that build, not the registry's.
+const { values, positionals } = parseArgs({ allowPositionals: true, options: { "uidl-runtime": { type: "string" } } });
+const output = resolve(positionals[0] ?? join(root, "dist"));
 const workspaces = readWorkspacePackages(root).filter((pkg) => !pkg.private);
 const byName = new Map(workspaces.map((pkg) => [pkg.name, pkg]));
 const cli = byName.get("kerangka");
@@ -64,6 +68,8 @@ function assertInstalledAsLocked() {
   }
   assert.deepEqual(behind, [], "Run `npm ci` and build again: the installed packages are not the locked ones");
 }
+
+let supplied;
 
 try {
   assertInstalledAsLocked();
@@ -168,6 +174,13 @@ try {
   execFileSync("npm", ["ci", "--ignore-scripts", "--omit=dev", "--no-audit", "--no-fund", "--prefer-offline"], {
     cwd: depsDir, stdio: ["ignore", "ignore", "inherit"],
   });
+  if (values["uidl-runtime"]) {
+    supplied = openRuntimeTarball({ tarball: resolve(values["uidl-runtime"]), range: external["uidl-runtime"] });
+    // The app page and Studio were built from the installed runtime, so it has to be this same build.
+    assert.deepEqual(differingFiles(supplied.path, join(root, "node_modules", "uidl-runtime")), [],
+      "Install the supplied uidl-runtime in node_modules and build again before packing");
+    replaceRuntime({ supplied: supplied.path, installed: join(depsDir, "node_modules", "uidl-runtime") });
+  }
   mkdirSync(join(stage, "node_modules"), { recursive: true });
   for (const name of readdirSync(join(depsDir, "node_modules"))) {
     if (name.startsWith(".")) continue;
@@ -184,7 +197,14 @@ try {
   const [result] = pack(["--pack-destination", output], stage);
   for (const name of manifest.bundleDependencies) assert.ok(result.bundled.includes(name), `Missing bundled dependency: ${name}`);
   assert.ok(result.files.some((f) => f.path === "lib/compiler/dist/index.js"), "Workspace libraries are missing from the tarball");
+  if (supplied) {
+    const unpacked = mkdtempSync(join(stage, "check-"));
+    execFileSync("tar", ["-xzf", join(output, result.filename), "-C", unpacked, "package/node_modules/uidl-runtime"]);
+    assert.deepEqual(differingFiles(supplied.path, join(unpacked, "package", "node_modules", "uidl-runtime")), [],
+      "The bundled uidl-runtime is not the supplied one");
+  }
   console.log(join(output, result.filename));
 } finally {
+  supplied?.close();
   rmSync(stage, { recursive: true, force: true });
 }
