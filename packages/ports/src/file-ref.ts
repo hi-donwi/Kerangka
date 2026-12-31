@@ -38,6 +38,14 @@ export interface FileAccessOptions {
   readonly surface: FileAccessSurface;
 }
 
+/**
+ * Request-scoped verifier for model fields that hold FilesPort object IDs. It returns true only
+ * when the current actor may use the canonical, clean FileRef; false does not reveal why access failed.
+ */
+export interface FileRefVerifier {
+  verifyFileRef(id: string): boolean;
+}
+
 const QUARANTINE_SET: ReadonlySet<string> = new Set(FILE_QUARANTINE_STATUSES);
 const VISIBILITY_SET: ReadonlySet<string> = new Set(FILE_VISIBILITIES);
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;

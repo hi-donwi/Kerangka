@@ -22,6 +22,7 @@ export * from "./projections/asyncapi.js";
 export * from "./projections/graphql.js";
 export * from "./projections/mcp.js";
 export * from "./projections/uidl.js";
+export * from "./projections/file-reference.js";
 export * from "./codegen/index.js";
 export * from "./diff/differ.js";
 export * from "./infra/compose.js";

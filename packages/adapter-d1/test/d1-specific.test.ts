@@ -9,7 +9,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { compile } from "@kerangka/compiler";
 import { execSqlScript, splitSqlStatements } from "../src/ddl.js";
-import { OutboxMessage, ReferenceConstraintError, UniqueConstraintError, VersionConflictError } from "@kerangka/ports";
+import { OutboxMessage, ReferenceConstraintError, UniqueConstraintError, VersionConflictError, type StorePort } from "@kerangka/ports";
 import { D1Store, type D1StoreOptions } from "../src/index.js";
 import { FakeD1Database } from "./fake-d1.js";
 
@@ -237,6 +237,125 @@ describe("D1 adapter: guarded batches and transactions", () => {
       raw.close();
     }
   );
+
+  it.each(layouts)("keeps nested record, outbox, timer, and afterCommit work scoped ($name) (U36, U62)", async ({ options }) => {
+    const d1 = new FakeD1Database();
+    const kir = compile({
+      kerangka: "0.1",
+      app: "nested-transaction-scope",
+      entities: {
+        Account: { fields: { id: "string!", balance: "int!" } },
+        AuditEntry: { fields: { id: "string!", note: "string!" } },
+      },
+    } as never);
+    const store = new D1Store(options(d1, kir));
+    await store.initSchema();
+    await store.create("Account", { id: "a1", balance: 100 });
+    const afterCommit: string[] = [];
+
+    await store.transaction(async (outer) => {
+      await outer.update("Account", "a1", { balance: 90 }, { expectedVersion: 1 });
+      await outer.create("AuditEntry", { id: "outer", note: "committed" });
+      await outer.enqueueOutbox({ id: "outer-message", eventType: "Changed", payload: {} });
+      await outer.enqueueTimer({ id: "outer-timer", target: "remind", triggerAt: "2020-01-01T00:00:00.000Z" });
+      await outer.afterCommit!(async () => void afterCommit.push("outer"));
+
+      await expect(outer.transaction(async (inner) => {
+        await inner.update("Account", "a1", { balance: 70 }, { expectedVersion: 2 });
+        await inner.create("AuditEntry", { id: "inner", note: "rolled back" });
+        await inner.enqueueOutbox({ id: "inner-message", eventType: "Changed", payload: {} });
+        await inner.enqueueTimer({ id: "inner-timer", target: "remind", triggerAt: "2020-01-01T00:00:00.000Z" });
+        await inner.afterCommit!(async () => void afterCommit.push("inner"));
+        throw new Error("rollback nested work");
+      })).rejects.toThrow("rollback nested work");
+
+      expect(await outer.get<Record<string, unknown>>("Account", "a1")).toMatchObject({ balance: 90, version: 2 });
+      expect(await outer.get("AuditEntry", "inner")).toBeNull();
+      expect(await outer.fetchPendingOutbox()).toMatchObject([{ id: "outer-message" }]);
+      expect(await outer.fetchDueTimers()).toMatchObject([{ id: "outer-timer" }]);
+      expect(afterCommit).toEqual([]);
+    });
+
+    expect(await store.get("AuditEntry", "inner")).toBeNull();
+    expect(await store.get("AuditEntry", "outer")).not.toBeNull();
+    expect((await store.fetchPendingOutbox()).map(({ id }) => id)).toEqual(["outer-message"]);
+    expect((await store.fetchDueTimers()).map(({ id }) => id)).toEqual(["outer-timer"]);
+    expect(afterCommit).toEqual(["outer"]);
+    d1.close();
+  });
+
+  it.each(layouts)("supports explicit nested scopes without AsyncLocalStorage ($name) (U45, U62)", async ({ options }) => {
+    const processLike = process as unknown as { getBuiltinModule?: (id: string) => unknown };
+    const original = processLike.getBuiltinModule;
+    processLike.getBuiltinModule = undefined;
+    const d1 = new FakeD1Database();
+    try {
+      const kir = compile({ kerangka: "0.1", app: "worker-transaction", entities: { Note: { fields: { id: "string!", text: "string" } } } } as never);
+      const store = new D1Store(options(d1, kir));
+      await store.initSchema();
+      const committed: string[] = [];
+      await store.transaction(async (outer) => {
+        await outer.create("Note", { id: "outer", text: "kept" });
+        await outer.transaction(async (inner) => {
+          await inner.create("Note", { id: "inner", text: "kept" });
+          await inner.afterCommit!(async () => void committed.push("inner"));
+        });
+      });
+      expect(await store.get("Note", "outer")).not.toBeNull();
+      expect(await store.get("Note", "inner")).not.toBeNull();
+      expect(committed).toEqual(["inner"]);
+    } finally {
+      processLike.getBuiltinModule = original;
+      d1.close();
+    }
+  });
+
+  it.each(layouts)("refuses overlapping nested scopes without AsyncLocalStorage ($name) (U45, U62)", async ({ options }) => {
+    const processLike = process as unknown as { getBuiltinModule?: (id: string) => unknown };
+    const original = processLike.getBuiltinModule;
+    processLike.getBuiltinModule = undefined;
+    const d1 = new FakeD1Database();
+    try {
+      const kir = compile({ kerangka: "0.1", app: "overlapping-worker-transaction", entities: { Note: { fields: { id: "string!" } } } } as never);
+      const store = new D1Store(options(d1, kir));
+      await store.initSchema();
+      await store.transaction(async (outer) => {
+        let release!: () => void;
+        let entered!: () => void;
+        const waiting = new Promise<void>((resolve) => { release = resolve; });
+        const started = new Promise<void>((resolve) => { entered = resolve; });
+        const first = outer.transaction(async () => {
+          entered();
+          await waiting;
+        });
+        await started;
+        await expect(outer.transaction(async () => undefined)).rejects.toThrow(/active nested transaction/i);
+        await expect(outer.get("Note", "missing")).rejects.toThrow(/active nested transaction/i);
+        release();
+        await first;
+      });
+    } finally {
+      processLike.getBuiltinModule = original;
+      d1.close();
+    }
+  });
+
+  it.each(layouts)("refuses an expired transaction store including afterCommit ($name) (U62)", async ({ options }) => {
+    const d1 = new FakeD1Database();
+    const kir = compile({ kerangka: "0.1", app: "expired-transaction", entities: { Note: { fields: { id: "string!" } } } } as never);
+    const store = new D1Store(options(d1, kir));
+    await store.initSchema();
+    let expired: StorePort | undefined;
+    await store.transaction(async (tx) => {
+      expired = tx;
+      await tx.create("Note", { id: "saved" });
+    });
+
+    await expect(expired!.get("Note", "saved")).rejects.toThrow(/transaction is over/i);
+    await expect(expired!.afterCommit!(async () => undefined)).rejects.toThrow(/transaction is over/i);
+    await expect(expired!.enqueueOutbox({ id: "expired", eventType: "Changed", payload: {} })).rejects.toThrow(/transaction is over/i);
+    d1.close();
+  });
 
   it("does not need initSchema for timers without a model", async () => {
     const store = new D1Store({ d1: new FakeD1Database() });

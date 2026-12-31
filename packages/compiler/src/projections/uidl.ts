@@ -22,6 +22,7 @@
 
 import { FieldDefinition, KIRDocument } from "../types.js";
 import { navigationEntries } from "../navigation.js";
+import { isFileRefField } from "./file-reference.js";
 
 export interface UIDLNode {
   id: string;
@@ -321,7 +322,8 @@ export class UIDLGenerator {
     const entityName = viewDef.list as string;
     const entity = kir.entities[entityName];
     const fields = entity ? entity.fields : {};
-    const columns = (viewDef.columns as string[]) || Object.keys(fields).slice(0, 5);
+    const requestedColumns = (viewDef.columns as string[]) || Object.keys(fields).slice(0, 5);
+    const columns = requestedColumns.filter((column) => !isFileRefField(fields[column]));
     const openTarget = (viewDef.open as string) || `${entityName.toLowerCase()}-form`;
     const route = `/${viewId}`;
 
@@ -440,7 +442,10 @@ export class UIDLGenerator {
     const actions = (viewDef.actions as string[]) || [];
     const sections = (viewDef.sections as string[][]) || [];
     const sectionTitles = (viewDef.sectionTitles as string[] | undefined) ?? [];
-    const hasLineTable = sections.some(fields => fields.some(name => entity?.fields[name]?.type === "list"));
+    const hasLineTable = sections.some((names) => names.some((name) => {
+      const field = entity?.fields[name];
+      return field?.type === "list" && !isFileRefField(field);
+    }));
     const route = `/${viewId}/:id`;
 
     const actionButtons: UIDLNode[] = actions.map((actionName) => ({
@@ -497,7 +502,9 @@ export class UIDLGenerator {
     // the route before mounting; the bridge then seeds `state.form` from `rows[0]` (or a blank
     // template when the id is `new`). Both are reads of document state, so they stay resolvable
     // in the runtime and reusable across hosts.
-    const recordQueryFields = entity ? Object.keys(entity.fields) : undefined;
+    const recordQueryFields = entity
+      ? Object.keys(entity.fields).filter((name) => !isFileRefField(entity.fields[name]))
+      : undefined;
 
     return {
       $schema: UIDLGenerator.SCHEMA_URI,
@@ -630,7 +637,7 @@ export class UIDLGenerator {
     kir: KIRDocument,
     within = "",
   ): UIDLNode | null {
-    if (!field) return null;
+    if (!field || isFileRefField(field)) return null;
     const label = UIDLGenerator.formatColumnHeader(fieldName);
     const path = `${within}${fieldName}`;
     const id = `field-${path.replace(/\./g, "-")}`;
@@ -718,7 +725,9 @@ export class UIDLGenerator {
   ): UIDLNode {
     const target = field.element?.target ?? field.element?.type;
     const childEntity = target ? (kir.entities[target] ?? kir.types?.[target]) : undefined;
-    const childFieldNames = childEntity ? Object.keys(childEntity.fields).slice(0, 5) : [];
+    const childFieldNames = childEntity
+      ? Object.keys(childEntity.fields).filter((name) => !isFileRefField(childEntity.fields[name])).slice(0, 5)
+      : [];
     const columns: Record<string, unknown>[] =
       childFieldNames.length > 0
         ? childFieldNames.map((key) => ({ key, label: UIDLGenerator.formatColumnHeader(key) }))

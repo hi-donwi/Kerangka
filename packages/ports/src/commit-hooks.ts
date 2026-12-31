@@ -35,9 +35,9 @@ export class CommitHooks {
    * Runs a transaction, and then what came to wait for it. The work of a nested one waits for the
    * outermost, and the work of one that fails is dropped.
    */
-  async transaction<R>(run: () => Promise<R>): Promise<R> {
+  async transaction<R>(run: () => Promise<R>, explicitNested = false): Promise<R> {
     const parent = this.open();
-    if (parent && !this.context.native) {
+    if (parent && !this.context.native && !explicitNested) {
       throw new Error("Overlapping CommitHooks.transaction() calls require AsyncLocalStorage in this runtime.");
     }
     const own: OpenTransaction = { parent, waiting: [], over: false };

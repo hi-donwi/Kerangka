@@ -13,11 +13,12 @@ export { compareNumeric, exactDecimal, isNumeric, sameScalar, type Numeric } fro
 export { STORE_OWNED_PROPERTIES, type WriteContext, type WriteDecision } from "./write-boundary.js";
 
 import { Engine } from "./engine.js";
+import type { EngineOptions } from "./types.js";
 
 /**
  * Creates and loads a new Kerangka execution engine from compiled KIR.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function loadEngine(ir: any): Engine {
-  return new Engine(ir);
+export function loadEngine(ir: any, options: EngineOptions = {}): Engine {
+  return new Engine(ir, options);
 }

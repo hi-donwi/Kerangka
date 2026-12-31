@@ -87,6 +87,7 @@ export class D1Store implements StorePort {
   /** The open transaction, refused once it is over. */
   private activeScope(): TxScope | undefined {
     if (this.scope?.over) throw new Error("The transaction is over, and its store cannot be used any more.");
+    if (this.scope?.nestedTransactionOpen) throw new Error("The transaction has an active nested transaction.");
     return this.scope;
   }
 
@@ -213,21 +214,26 @@ export class D1Store implements StorePort {
   async transaction<R>(fn: (txStore: StorePort) => Promise<R>): Promise<R> {
     await this.ensureInternal();
     const parent = this.activeScope();
-    return this.commits.transaction(async () => {
-      const scope = newScope(parent);
-      const tx = this.withScope(scope);
-      let result: R;
-      try {
-        result = await fn(tx);
-      } catch (err) {
+    if (parent) parent.nestedTransactionOpen = true;
+    try {
+      return await this.commits.transaction(async () => {
+        const scope = newScope(parent);
+        const tx = this.withScope(scope);
+        let result: R;
+        try {
+          result = await fn(tx);
+        } catch (err) {
+          scope.over = true;
+          throw err;
+        }
         scope.over = true;
-        throw err;
-      }
-      scope.over = true;
-      if (parent) mergeScope(parent, scope);
-      else await this.flush(scope);
-      return result;
-    });
+        if (parent) mergeScope(parent, scope);
+        else await this.flush(scope);
+        return result;
+      }, parent !== undefined);
+    } finally {
+      if (parent) parent.nestedTransactionOpen = false;
+    }
   }
 
   private async flush(scope: TxScope): Promise<void> {
@@ -239,8 +245,9 @@ export class D1Store implements StorePort {
     }
   }
 
-  afterCommit(work: () => Promise<void>): Promise<void> {
-    return this.commits.afterCommit(work);
+  async afterCommit(work: () => Promise<void>): Promise<void> {
+    this.activeScope();
+    await this.commits.afterCommit(work);
   }
 
   // Outbox and timers are delegated to the shared-work module.

@@ -24,6 +24,7 @@ import {
   type Numeric,
   withoutDecimals,
 } from "@kerangka/k1";
+import type { FileRefVerifier } from "@kerangka/ports";
 import {
   ActorContext,
   KpiDefinition,
@@ -55,6 +56,7 @@ import {
   TraceStep,
   ValidationErrorItem,
   ValidationResult,
+  EngineOptions,
 } from "./types.js";
 
 interface NormalizedArgs {
@@ -139,7 +141,7 @@ interface StatementContext {
 /** The field types a blank string is no value of: for these, "" means the field was left empty. */
 const BLANK_IS_ABSENT = new Set([
   "int", "integer", "float", "number", "double", "decimal", "bool", "boolean",
-  "date", "datetime", "instant", "time", "email", "url", "uuid", "enum", "ref",
+  "date", "datetime", "instant", "time", "email", "url", "uuid", "enum", "ref", "file",
 ]);
 
 /** The types of a field that hold a number. */
@@ -282,10 +284,12 @@ export class Engine {
 
   /** How many decision tables led to the one that is being asked. */
   private tablesAsked = 0;
+  private readonly fileRefVerifier?: FileRefVerifier;
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  constructor(ir: any) {
+  constructor(ir: any, options: EngineOptions = {}) {
     this.ir = ir;
+    this.fileRefVerifier = options.fileRefVerifier;
   }
 
   // ---------------------------------------------------------------------------
@@ -1060,6 +1064,10 @@ export class Engine {
       });
       return;
     }
+    if (f.type === "file" && val !== "" && !this.hasVerifiedFileRef(val as string)) {
+      errors.push({ field: path, message: `Field '${path}' does not reference an available file`, code: "REFERENCE_NOT_FOUND" });
+      return;
+    }
     const size = val === "" ? undefined : sizeOf(fieldTypeName(f), val);
     if (size !== undefined) {
       const unit = (count: number) => `${count} ${size.unit}${count === 1 ? "" : "s"}`;
@@ -1114,6 +1122,10 @@ export class Engine {
       case "string":
       case "text":
         return typeof value === "string" ? undefined : mismatch("text");
+      case "file":
+        return typeof value === "string" && value.trim() !== ""
+          ? undefined
+          : mismatch("a file reference id");
       case "email":
         if (typeof value !== "string") return mismatch("text");
         return EMAIL_SIMPLE.test(value) ? undefined : badFormat('an email address, such as "name@example.com"');
@@ -1151,6 +1163,15 @@ export class Engine {
         const embedded = this.ir.entities?.[type]?.embedded || this.ir.types?.[type];
         return embedded && !isPlainRecord(value) ? mismatch("an object") : undefined;
       }
+    }
+  }
+
+  /** Treat a verifier exception or an absent verifier as a denied reference. */
+  private hasVerifiedFileRef(id: string): boolean {
+    try {
+      return this.fileRefVerifier?.verifyFileRef(id) === true;
+    } catch {
+      return false;
     }
   }
 

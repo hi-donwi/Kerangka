@@ -9,6 +9,7 @@ import type { Statement, WriteContext } from "./statements.js";
 export interface TxScope {
   readonly parent?: TxScope;
   over: boolean;
+  nestedTransactionOpen: boolean;
   readonly statements: Statement[];
   readonly contexts: WriteContext[];
   readonly records: Map<string, Map<string, Record<string, unknown> | null>>;
@@ -20,6 +21,7 @@ export function newScope(parent?: TxScope): TxScope {
   return {
     parent,
     over: false,
+    nestedTransactionOpen: false,
     statements: [],
     contexts: [],
     records: new Map(),

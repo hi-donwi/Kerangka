@@ -150,6 +150,11 @@ function typeSchema(field: FieldDefinition, options: JsonSchemaFieldOptions): Re
       schema.type = "string";
       if (field.values && field.values.length > 0) schema.enum = field.values;
       break;
+    case "file":
+      schema.type = "string";
+      schema["x-kerangka-file-ref"] = true;
+      schema.description = "Verified FilesPort object id";
+      break;
     case "ref": {
       const target = field.target || "entity";
       if (options.embeddedTargets?.has(target)) {

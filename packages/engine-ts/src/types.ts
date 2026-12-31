@@ -6,6 +6,12 @@
  */
 
 import { ExprNode } from "@kerangka/k1";
+import type { FileRefVerifier } from "@kerangka/ports";
+
+/** Optional request-scoped verifier for FileRef IDs; absence denies file references. */
+export interface EngineOptions {
+  fileRefVerifier?: FileRefVerifier;
+}
 
 export interface ActorContext {
   id?: string;

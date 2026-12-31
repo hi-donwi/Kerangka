@@ -10,7 +10,7 @@ import { FieldDefinition } from "./types.js";
 /** Scalar field types (PLAN.md section 9.1), aliases included. */
 export const PRIMITIVE_TYPES: readonly string[] = [
   "string", "text", "int", "integer", "decimal", "float", "bool", "boolean",
-  "date", "datetime", "instant", "time", "uuid", "email", "url", "json",
+  "date", "datetime", "instant", "time", "uuid", "email", "url", "json", "file",
 ];
 
 /** Types that take parameters: `enum(...)`, `ref(E)`, `list(T)`. */

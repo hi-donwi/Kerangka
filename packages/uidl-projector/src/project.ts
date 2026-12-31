@@ -21,6 +21,8 @@ import {
   type KIRDocument,
   type NavigationViewer,
   type PresentationPresetReference,
+  isFileRefField,
+  withoutFileRefValues,
 } from "@kerangka/compiler";
 import {
   compileDashboardPage,
@@ -311,6 +313,7 @@ export class RecipeProjector {
     const sections = Array.isArray(declared.sections) ? (declared.sections as string[][]) : undefined;
     const { hidden = [], locked = [] } = viewer ?? {};
     // The audit and tenant fields are the server's. A form shows one only when its sections name it.
+    const safeData = record ? withoutFileRefValues(this.kir, entity.fields, record.data) : undefined;
     const fields = this.fieldsOf(view.entity, sections, declared.sectionTitles as string[] | undefined, record ? undefined : defaults)
       .filter((field) => (sections !== undefined || !isSystem(entity.fields[field.key])) && !hidden.includes(field.key))
       .map((field) => (locked.includes(field.key) ? { ...field, readOnly: true } : field))
@@ -330,12 +333,12 @@ export class RecipeProjector {
       routePolicy: this.routes(listView?.id, viewId),
       docId: record ? `${viewId}-${record.id}` : `${viewId}-new`,
       listRoute: listView ? `/${listView.id}` : "/",
-      ...(record ? { initialData: record.data } : {}),
+      ...(safeData ? { initialData: safeData } : {}),
       ...(record?.version !== undefined ? { initialVersion: record.version } : {}),
       extraHeaderActions: record ? this.actionButtons(view.entity, entity) : [],
     });
     const route = record ? `/${viewId}/${record.id}` : `/${viewId}/new`;
-    const named = record ? this.nameOf(view.entity, record.data) : undefined;
+    const named = safeData ? this.nameOf(view.entity, safeData) : undefined;
     const kinds = new Map<string, "date" | "datetime">();
     for (const field of fields) {
       const type = entity.fields[field.key]?.type;
@@ -344,7 +347,7 @@ export class RecipeProjector {
     }
     const picked = kinds.size > 0 ? withDateInputs(document, kinds) : document;
     const editors = this.rowEditorsOf(entity, sections).filter(({ field }) => !hidden.includes(field) && !locked.includes(field));
-    const rowed = editors.length > 0 ? withEmbeddedRows(picked, editors, sections?.flat(), record?.data) : picked;
+    const rowed = editors.length > 0 ? withEmbeddedRows(picked, editors, sections?.flat(), safeData) : picked;
     const titled = named ? withHeaderTitle(rowed, `${meta.label[this.lang]}: ${named}`) : rowed;
     return this.inShell(this.withPresentationPreset({ ...titled, route }, view.presentationPreset), listView ? `/${listView.id}` : route, viewer);
   }
@@ -539,7 +542,7 @@ export class RecipeProjector {
       if (!declared && columns.length >= 5) break;
       const [head = "", tail, ...deeper] = name.split(".");
       const field = entity.fields[head];
-      if (!field || field.type === "list" || deeper.length > 0 || hidden.includes(head)) continue;
+      if (!field || isFileRefField(field) || field.type === "list" || deeper.length > 0 || hidden.includes(head)) continue;
       const target = field.type === "ref" && field.target && this.kir.entities[field.target] ? field.target : undefined;
       if (tail === undefined) {
         const naming = target ? labelFieldOf(this.kir.entities[target]!.fields) : "id";
@@ -895,6 +898,7 @@ export function fieldMeta(key: string, field: FieldDefinition, refLabel = "id"):
   const widget = (w: FieldWidget, extra: Partial<FieldMeta> = {}): FieldMeta => ({ ...base, widget: w, ...extra });
   switch (field.type) {
     case "list":
+    case "file":
       return undefined;
     case "bool":
     case "boolean":
